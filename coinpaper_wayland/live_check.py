@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import traceback
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,11 +33,17 @@ from .check_w1 import (
 from .core import CORE_COMMIT, CORE_TAG
 from .engine import RenderEngine
 
-KIT_VERSION = "w3-live-2"
+KIT_VERSION = "w3-live-3"
 SCENE = "Aurora"
 DEFAULT_DURATION = 180.0
 FRACTIONAL_TARGETS = (1.25, 1.5, 1.75)
 ANALYSIS_WIDTH = 960
+COMPOSITORS = ("hyprland", "sway", "niri")
+RUNTIME_MARKERS = {
+    "hyprland": "HYPRLAND_INSTANCE_SIGNATURE",
+    "sway": "SWAYSOCK",
+    "niri": "NIRI_SOCKET",
+}
 
 _STOP_REQUESTED = False
 _RECORDER: "Recorder | None" = None
@@ -371,15 +378,39 @@ def _read_os_release() -> str:
     return "unknown"
 
 
-def _detect_compositor() -> str:
-    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
-    if "hyprland" in desktop or os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        return "hyprland"
-    if "niri" in desktop or os.environ.get("NIRI_SOCKET"):
-        return "niri"
-    if "sway" in desktop or os.environ.get("SWAYSOCK"):
-        return "sway"
-    return desktop or "unknown"
+def _compositor_environment(
+    env: Mapping[str, str] | None = None,
+) -> tuple[set[str], set[str]]:
+    env = os.environ if env is None else env
+    desktop = set()
+    for part in env.get("XDG_CURRENT_DESKTOP", "").replace(";", ":").split(":"):
+        value = part.strip().lower()
+        if not value:
+            continue
+        for compositor in COMPOSITORS:
+            if compositor in value:
+                desktop.add(compositor)
+    markers = {
+        compositor
+        for compositor, variable in RUNTIME_MARKERS.items()
+        if env.get(variable, "").strip()
+    }
+    return desktop, markers
+
+
+def _detect_compositor(env: Mapping[str, str] | None = None) -> str:
+    """Detect the active compositor, rejecting ambiguous nested environments."""
+    env = os.environ if env is None else env
+    raw_desktop = env.get("XDG_CURRENT_DESKTOP", "").strip()
+    desktop, markers = _compositor_environment(env)
+    if len(desktop) == 1:
+        active = next(iter(desktop))
+        # An inherited marker from an outer nested session is ignored only when
+        # the desktop identifies the active compositor and its marker is present.
+        return active if active in markers else "unknown"
+    if not raw_desktop and len(markers) == 1:
+        return next(iter(markers))
+    return "unknown"
 
 
 def compositor_matches(target: str, detected: str) -> bool:
@@ -1112,15 +1143,24 @@ def _run_live(args: argparse.Namespace) -> int:
             tools,
         )
         if not compositor_matches(args.target, detected):
+            desktop_tokens, runtime_markers = _compositor_environment()
+            detail = f"комплект предназначен для {args.target}, обнаружен {detected}"
+            if detected == "unknown":
+                detail += " (противоречивые или недостаточные данные окружения)"
             recorder.check(
                 "compositor:target",
                 False,
-                f"комплект предназначен для {args.target}, обнаружен {detected}",
-                {"target": args.target, "detected": detected},
+                detail,
+                {
+                    "target": args.target,
+                    "detected": detected,
+                    "desktop_tokens": sorted(desktop_tokens),
+                    "runtime_markers": sorted(runtime_markers),
+                },
             )
             raise LiveFailure(
-                f"запуск в другом композиторе запрещён: ожидался {args.target}, "
-                f"обнаружен {detected}"
+                f"запуск в другом или неопределённом композиторе запрещён: "
+                f"ожидался {args.target}, обнаружен {detected}"
             )
         recorder.check(
             "compositor:target",

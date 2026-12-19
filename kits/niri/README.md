@@ -18,7 +18,7 @@ Standalone kit for an agreed live check of the Aurora background layer in a Niri
 - Read-only `niri msg --json outputs` and `niri --version` are used for output information; no settings are changed. If the command format differs in your Niri version, raw output is saved and scale is estimated from `QScreen`/Qt DPR (and an external screenshot with `--external-screenshots`).
 - No network is used.
 
-The kit refuses to run when the detected compositor does not match its Niri target; a foreign compositor is recorded as a failed check.
+The kit refuses to run when the detected compositor does not match its Niri target; a foreign compositor is recorded as a failed check. The active compositor is determined from `XDG_CURRENT_DESKTOP` and its runtime marker (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK` or `NIRI_SOCKET`); an inherited marker from an outer nested session is ignored when `XDG_CURRENT_DESKTOP` uniquely identifies the active compositor and its marker is present. A contradictory environment (several recognised compositors, missing marker for the indicated compositor, an unrecognised desktop, or several markers without an unambiguous `XDG_CURRENT_DESKTOP`) yields `unknown` and a failed check instead of a false PASS.
 
 The first run builds the LayerShellQt helper into `.local/coinpaper-wayland/` inside the kit directory. No system packages are installed.
 

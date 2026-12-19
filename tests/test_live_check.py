@@ -38,6 +38,68 @@ class LiveCheckRegressionTests(unittest.TestCase):
         ):
             self.assertFalse(live.compositor_matches(target, detected))
 
+    def test_nested_sway_ignores_inherited_hyprland_marker(self) -> None:
+        env = {
+            "XDG_CURRENT_DESKTOP": "sway",
+            "HYPRLAND_INSTANCE_SIGNATURE": "inherited",
+            "SWAYSOCK": "nested",
+        }
+        self.assertEqual(live._detect_compositor(env), "sway")
+
+    def test_nested_hyprland_ignores_inherited_sway_marker(self) -> None:
+        env = {
+            "XDG_CURRENT_DESKTOP": "Hyprland",
+            "HYPRLAND_INSTANCE_SIGNATURE": "nested",
+            "SWAYSOCK": "inherited",
+        }
+        self.assertEqual(live._detect_compositor(env), "hyprland")
+
+    def test_nested_niri_ignores_inherited_markers(self) -> None:
+        env = {
+            "XDG_CURRENT_DESKTOP": "niri",
+            "NIRI_SOCKET": "nested",
+            "HYPRLAND_INSTANCE_SIGNATURE": "inherited",
+            "SWAYSOCK": "inherited",
+        }
+        self.assertEqual(live._detect_compositor(env), "niri")
+
+    def test_conflicting_compositor_environments_are_rejected(self) -> None:
+        cases = (
+            {
+                "XDG_CURRENT_DESKTOP": "sway",
+                "HYPRLAND_INSTANCE_SIGNATURE": "inherited",
+            },
+            {
+                "XDG_CURRENT_DESKTOP": "Hyprland",
+                "SWAYSOCK": "inherited",
+            },
+            {
+                "XDG_CURRENT_DESKTOP": "niri",
+                "SWAYSOCK": "inherited",
+                "HYPRLAND_INSTANCE_SIGNATURE": "inherited",
+            },
+            {
+                "XDG_CURRENT_DESKTOP": "Hyprland:sway",
+                "HYPRLAND_INSTANCE_SIGNATURE": "one",
+                "SWAYSOCK": "two",
+            },
+            {
+                "HYPRLAND_INSTANCE_SIGNATURE": "one",
+                "SWAYSOCK": "two",
+            },
+            {
+                "XDG_CURRENT_DESKTOP": "KDE",
+                "HYPRLAND_INSTANCE_SIGNATURE": "inherited",
+            },
+            {},
+        )
+        for env in cases:
+            with self.subTest(env=env):
+                detected = live._detect_compositor(env)
+                self.assertEqual(detected, "unknown")
+                for target in live.COMPOSITORS:
+                    self.assertFalse(live.compositor_matches(target, detected))
+
     def test_reconnect_requires_same_output_name(self) -> None:
         coverage = {
             "monitor_add_observed": False,
