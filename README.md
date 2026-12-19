@@ -95,3 +95,29 @@ The check uses an isolated headless Sway (`pixman`) with a private runtime/confi
 Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`). With fractional Sway scales 1.25, 1.5 and 1.75, Qt 6.12 reports `QScreen.devicePixelRatio() == 2.0` while the Sway logical rect is `physical / scale`; the adapter keeps engine `output_scale == 1.0` and the captured compositor frame equals the physical output mode, avoiding double scaling.
 
 Hyprland 0.57.2 and Niri are **not verified**. The Niri binary is not installed and system package installation is not permitted. Isolated Hyprland starts in this sandbox fail with `CBackend::create() failed!` because Aquamarine needs a DRM/GBM allocator or a dmabuf-capable parent, while the sandbox has no `/dev/dri` and Sway's GLES2 renderer also fails without a DRM fd. The active desktop session was not used. Coexistence was tested against an isolated synthetic background layer service, not a real `swaybg`/`hyprpaper`/`swww` daemon (none are installed). Physical monitors/GPU, real system suspend/VRAM loss and W4–W5 remain unverified.
+
+## Standalone live-verification kits (Hyprland and Niri)
+
+Ready-to-run archives for coordinated hardware testing can be built from this repository:
+
+```sh
+python3 tools/build-w3-kits.py
+```
+
+The build verifies Core `v0.1.0` (`923214f...`) and writes locally ignored archives to `dist/`:
+
+- `dist/coinpaper-wayland-w3-hyprland-kit.zip`
+- `dist/coinpaper-wayland-w3-niri-kit.zip`
+- `dist/coinpaper-wayland-w3-kits.sha256`
+
+Each archive is standalone and contains the Core runtime export with `core-manifest.json` (every file is SHA-256 checked by the runner), the engine, Layer Shell adapter, native helper source, deterministic fixture, `run-live-check.sh`, `kit.json` and bilingual instructions (`README.ru.md`, `README.md`). The native helper is compiled into `.local/` inside the extracted kit; no system packages or settings are changed. Instructions are also available in the repository at `kits/hyprland/README.ru.md` and `kits/niri/README.ru.md`.
+
+Extract the needed kit into a writable directory in the agreed test session, then run:
+
+```sh
+./run-live-check.sh --duration 300
+```
+
+Useful options: `--duration 0` until `Ctrl+C`; `--results-dir DIR`; `--require-full` (exit code 2 if required W3 coverage is incomplete). While it runs, the tester verifies that Aurora is visible on every monitor, temporarily changes output scale through compositor settings/commands to 125%, 150% and 175% with pauses, connects/disconnects/reconnects a second monitor, and puts the system to sleep and wakes it. The kit automatically saves results in `results/run-YYYYMMDD-HHMMSS-PID/`: `summary.json`, `report.md`, `events.jsonl`, `run.log` and `screenshots/` (external `grim` when available, otherwise internal `grabWindow`). It watches `QScreen` changes, recreates adapters after dismissal/hotplug, releases resources on monitor removal, detects sleep/wake by wall-clock versus monotonic time jump, and checks no double scaling (`output_scale == 1.0`, logical size equals `QScreen`).
+
+The kit runner was validated under isolated Sway without touching the active desktop: Core manifest verification, initial frame/motion checks, runtime 125/150/175% changes, adding/removing/reconnecting an output, resource release and result files all passed. Actual sleep/wake detection requires a real suspend cycle and was not exercised in the isolated session. Live Hyprland/Niri runs remain for the coordinator and user.
