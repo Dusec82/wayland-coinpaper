@@ -14,9 +14,11 @@ Standalone kit for an agreed live check of the Aurora background layer in a Hypr
 
 - Hyprland session with a working Wayland display (`WAYLAND_DISPLAY`); use an agreed test session or profile.
 - Python 3 with PySide6/Qt Quick 6.12.1, `g++`, `pkg-config`, Qt 6 headers and `layer-shell-qt`.
-- `grim` is recommended for external screenshots; if unavailable or failing, the runner falls back to `QQuickWindow::grabWindow()`.
-- Read-only `hyprctl -j monitors` and `hyprctl -j version` are used for output scales; no settings are changed. If unavailable, scale is estimated from screenshot dimensions and `QScreen`.
+- Internal `QQuickWindow::grabWindow()` frames are used by default and do not capture other windows. External `grim` screenshots are enabled only explicitly with `--external-screenshots`.
+- Read-only `hyprctl -j monitors` and `hyprctl -j version` are used for output scales; no settings are changed. If unavailable, scale is estimated from `QScreen`/Qt DPR (and an external screenshot with `--external-screenshots`).
 - No network is used.
+
+The kit refuses to run when the detected compositor does not match its Hyprland target; a foreign compositor is recorded as a failed check.
 
 The first run builds the LayerShellQt helper into `.local/coinpaper-wayland/` inside the kit directory. No system packages are installed.
 
@@ -31,7 +33,7 @@ cd coinpaper-wayland-w3-hyprland-kit
 ./run-live-check.sh --duration 300
 ```
 
-Useful options: `--duration 300` sets observation time in seconds (default 180); `--duration 0` waits until `Ctrl+C`; `--results-dir DIR` selects the results directory; `--require-full` returns exit code 2 when coverage is incomplete.
+Useful options: `--duration 300` sets observation time in seconds (default 180); `--duration 0` waits until `Ctrl+C`; `--results-dir DIR` selects the results directory; `--require-full` returns exit code 2 when coverage is incomplete (including interruption by `Ctrl+C`); `--external-screenshots` explicitly allows `grim` compositor captures (may include other windows; by default only internal `grabWindow` frames are saved).
 
 3. While it runs (usually 3–5 minutes):
    - confirm Aurora is visible on every monitor; the first frame is saved automatically;
@@ -52,9 +54,9 @@ Exit codes: `0` — all executed checks passed (and full coverage with `--requir
 
 - Aurora BTC/USD/24H startup using the Core v0.1.0 fixture without network;
 - for every `QScreen`: layer creation, engine logical size matching the screen, `output_scale == 1.0` (no double scaling), non-empty frame and motion at constant price;
-- output scale/geometry changes: re-synchronization, scale estimate from `hyprctl`/screenshot/Qt DPR, coverage of 125%, 150%, 175%;
+- output scale/geometry changes: re-synchronization, scale estimate from `hyprctl`/Qt DPR (and external screenshot with `--external-screenshots`), coverage of 125%, 150%, 175%;
 - simultaneous multi-monitor: separate engine and adapter per screen;
-- monitor disconnect/reconnect: dismissed layer, adapter close, `QQuickView` destruction after deferred deletion, signal cleanup and new adapter creation;
+- monitor disconnect/reconnect: dismissed layer, adapter close, `QQuickView` destruction after deferred deletion, signal cleanup and new adapter creation; reconnect counts only when an output with the same name returns, adding a different output does not count as reconnect;
 - sleep/wake: wall-clock vs monotonic jump detection and frame/motion verification after wake;
 - final release of all screen resources and absence of critical QML/shader messages.
 
@@ -63,5 +65,5 @@ Exit codes: `0` — all executed checks passed (and full coverage with `--requir
 - Live Hyprland and Niri runs were not executed in the developer sandbox: there is no `/dev/dri`/dmabuf parent and the active desktop was not used. The kit was validated in isolated Sway; hardware testing is coordinated by the coordinator with the user.
 - The kit does not change scale, monitor configuration, wallpaper or system settings. Scale, monitor and sleep events are triggered by the tester.
 - Sleep/wake detection relies on wall-clock versus monotonic time; if a VM or clock setup does not produce that jump, `coverage.sleep_wake_observed` stays `false`.
-- External `grim` captures may include private windows. Use a clean test session; results stay local.
+- External `grim` captures are enabled only by `--external-screenshots` and may include private windows. By default only internal layer frames are saved; results stay local.
 - Focus and input interception were verified separately in W2 in isolated Sway; this kit focuses on W3.

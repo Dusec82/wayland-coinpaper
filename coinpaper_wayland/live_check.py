@@ -32,7 +32,7 @@ from .check_w1 import (
 from .core import CORE_COMMIT, CORE_TAG
 from .engine import RenderEngine
 
-KIT_VERSION = "w3-live-1"
+KIT_VERSION = "w3-live-2"
 SCENE = "Aurora"
 DEFAULT_DURATION = 180.0
 FRACTIONAL_TARGETS = (1.25, 1.5, 1.75)
@@ -130,6 +130,7 @@ class Recorder:
         target: str,
         duration: float,
         require_full: bool,
+        external_screenshots: bool,
     ) -> None:
         results_root = Path(results_root).expanduser().resolve()
         results_root.mkdir(parents=True, exist_ok=True)
@@ -145,11 +146,13 @@ class Recorder:
         self._events_file = (self.run_dir / "events.jsonl").open(
             "a", encoding="utf-8", buffering=1
         )
+        self.external_screenshots = bool(external_screenshots)
         self.summary: dict[str, Any] = {
             "kit": {
                 "target": target,
                 "version": KIT_VERSION,
                 "require_full": require_full,
+                "external_screenshots": self.external_screenshots,
             },
             "started_at": _iso_now(),
             "finished_at": None,
@@ -377,6 +380,38 @@ def _detect_compositor() -> str:
     if "sway" in desktop or os.environ.get("SWAYSOCK"):
         return "sway"
     return desktop or "unknown"
+
+
+def compositor_matches(target: str, detected: str) -> bool:
+    """Return True only when the live compositor matches the kit target."""
+    return target == detected
+
+
+def register_screen_added(
+    coverage: dict[str, Any],
+    removed_names: set[str],
+    name: str,
+) -> bool:
+    """Update hotplug coverage; reconnect requires the same output name."""
+    reconnected = name in removed_names
+    coverage["monitor_add_observed"] = True
+    if reconnected:
+        coverage["reconnect_observed"] = True
+    removed_names.discard(name)
+    return reconnected
+
+
+def exit_code_for_result(
+    result: str,
+    complete: bool,
+    require_full: bool,
+) -> int:
+    """Map the finished summary to the kit process exit code."""
+    if result != "PASS":
+        return 1
+    if require_full and not complete:
+        return 2
+    return 0
 
 
 def _run_readonly(command: list[str], timeout: float = 4.0):
@@ -731,21 +766,31 @@ def _internal_capture(binding: ScreenBinding) -> tuple[QImage | None, str | None
 def _capture_for_check(
     binding: ScreenBinding,
 ) -> tuple[QImage | None, str, str | None, dict[str, Any]]:
-    external, external_error = _external_capture(binding.name)
+    external = None
+    if binding.recorder.external_screenshots:
+        external, external_error = _external_capture(binding.name)
+    else:
+        external_error = "внешние снимки отключены (--external-screenshots)"
     if external is not None:
-        return external, "grim", external_error, {
+        return external, "grim", None, {
             "external_error": None,
+            "external_enabled": True,
             "dimensions": [external.width(), external.height()],
         }
     internal, internal_error = _internal_capture(binding)
     if internal is not None:
         return internal, "qt-grab", internal_error, {
             "external_error": external_error,
+            "external_enabled": binding.recorder.external_screenshots,
             "dimensions": [internal.width(), internal.height()],
         }
     return None, "none", (
         f"grim: {external_error}; qt-grab: {internal_error}"
-    ), {"external_error": external_error, "internal_error": internal_error}
+    ), {
+        "external_error": external_error,
+        "internal_error": internal_error,
+        "external_enabled": binding.recorder.external_screenshots,
+    }
 
 
 def _motion_diff(binding: ScreenBinding) -> tuple[dict[str, Any], bool, str]:
@@ -756,6 +801,11 @@ def _motion_diff(binding: ScreenBinding) -> tuple[dict[str, Any], bool, str]:
         image, internal_error = _internal_capture(binding)
         if image is not None:
             return image, "qt-grab", None
+        if not binding.recorder.external_screenshots:
+            return None, "none", (
+                f"qt-grab: {internal_error}; "
+                "внешние снимки отключены (--external-screenshots)"
+            )
         image, external_error = _external_capture(binding.name)
         if image is not None:
             return image, "grim", None
@@ -1016,7 +1066,11 @@ def _run_live(args: argparse.Namespace) -> int:
     if results_root is None:
         results_root = Path(__file__).resolve().parents[1] / "results"
     recorder = Recorder(
-        results_root, args.target, args.duration, args.require_full
+        results_root,
+        args.target,
+        args.duration,
+        args.require_full,
+        args.external_screenshots,
     )
     _RECORDER = recorder
 
@@ -1057,10 +1111,23 @@ def _run_live(args: argparse.Namespace) -> int:
             core_manifest,
             tools,
         )
-        if args.target in ("hyprland", "niri") and detected != args.target:
-            recorder.note(
-                f"обнаружен композитор {detected}, а комплект предназначен для {args.target}"
+        if not compositor_matches(args.target, detected):
+            recorder.check(
+                "compositor:target",
+                False,
+                f"комплект предназначен для {args.target}, обнаружен {detected}",
+                {"target": args.target, "detected": detected},
             )
+            raise LiveFailure(
+                f"запуск в другом композиторе запрещён: ожидался {args.target}, "
+                f"обнаружен {detected}"
+            )
+        recorder.check(
+            "compositor:target",
+            True,
+            f"подтверждён композитор {detected}",
+            {"target": args.target, "detected": detected},
+        )
         recorder.log(
             "Проверка выполняется в текущем тестовом сеансе. "
             "Комплект не меняет настройки композитора и системы."
@@ -1259,18 +1326,18 @@ def _run_live(args: argparse.Namespace) -> int:
                 if name not in bindings:
                     if not shiboken6.isValid(screen):
                         continue
-                    reconnect_event = bool(removed_names)
+                    reconnect_event = register_screen_added(
+                        recorder.summary["coverage"],
+                        removed_names,
+                        name,
+                    )
                     recorder.event(
                         "screen_added",
                         screen=name,
                         reconnected=reconnect_event,
                         geometry=_screen_info(screen),
                     )
-                    recorder.summary["coverage"]["monitor_add_observed"] = True
-                    if reconnect_event:
-                        recorder.summary["coverage"]["reconnect_observed"] = True
                     seen_names.add(name)
-                    removed_names.discard(name)
                     create_binding(screen, "connected", motion=True)
                     if name in bindings:
                         recorder._write_summary()
@@ -1396,27 +1463,48 @@ def _run_live(args: argparse.Namespace) -> int:
         recorder.finish(
             interrupted=bool(recorder.summary["interrupted"]),
         )
-        if recorder.summary["result"] != "PASS":
-            return 1
-        if args.require_full and not recorder.summary["complete"]:
+        code = exit_code_for_result(
+            recorder.summary["result"],
+            recorder.summary["complete"],
+            args.require_full,
+        )
+        if code == 2:
             print(
                 "Неполное покрытие: нужны масштабы 125/150/175%, второй монитор, "
                 "переподключение, сон/возврат и освобождение ресурсов.",
                 flush=True,
             )
-            return 2
-        return 0
+        return code
     except KeyboardInterrupt:
         recorder.summary["interrupted"] = True
+        release_ok = True
+        release_count = 0
         for name in list(bindings):
             binding = bindings.pop(name)
-            ok, detail, data = binding.release("interrupt")
-            recorder.check(f"{name}:interrupt:release", ok, detail, data)
+            try:
+                ok, detail, data = binding.release("interrupt")
+                recorder.check(f"{name}:interrupt:release", ok, detail, data)
+                release_ok &= ok
+                release_count += 1
+            except Exception as error:
+                recorder.check(f"{name}:interrupt:release", False, str(error))
+                release_ok = False
         recorder.summary["coverage"]["resource_release_checked"] = bool(
-            bindings or recorder.summary["checks"]
+            release_ok and release_count > 0 and recorder.summary["checks"]
         )
         recorder.finish(interrupted=True)
-        return 0 if recorder.summary["result"] == "PASS" else 1
+        code = exit_code_for_result(
+            recorder.summary["result"],
+            recorder.summary["complete"],
+            args.require_full,
+        )
+        if code == 2:
+            print(
+                "Неполное покрытие: нужны масштабы 125/150/175%, второй монитор, "
+                "переподключение, сон/возврат и освобождение ресурсов.",
+                flush=True,
+            )
+        return code
     except (LiveFailure, RuntimeError, ValueError, OSError) as error:
         recorder.log(f"ERROR {error}")
         for name in list(bindings):
@@ -1486,6 +1574,11 @@ def main(argv: list[str] | None = None) -> int:
         "--require-full",
         action="store_true",
         help="return exit code 2 unless fractional scaling, multi-monitor, reconnect, sleep/wake and release coverage are all observed",
+    )
+    parser.add_argument(
+        "--external-screenshots",
+        action="store_true",
+        help="allow grim captures of compositor outputs (may include other windows); default uses internal QQuickView grabs",
     )
     args = parser.parse_args(argv)
     return _run_live(args)
