@@ -106,7 +106,13 @@ class _Helper:
 class LayerShellAdapter:
     """Attach the engine surface to a Wayland background layer."""
 
-    def __init__(self, engine: RenderEngine, *, scope: str = DEFAULT_SCOPE) -> None:
+    def __init__(
+        self,
+        engine: RenderEngine,
+        *,
+        scope: str = DEFAULT_SCOPE,
+        screen: QScreen | None = None,
+    ) -> None:
         app = QGuiApplication.instance()
         if app is None:
             raise RuntimeError("LayerShellAdapter requires QGuiApplication")
@@ -118,29 +124,79 @@ class LayerShellAdapter:
         surface = engine.surface
         if surface is None:
             raise RuntimeError("RenderEngine has been released")
-        screen = surface.screen() or app.primaryScreen()
+        fixed_screen = screen is not None
+        screen = screen or surface.screen() or app.primaryScreen()
         if screen is None:
             raise RuntimeError("Wayland screen is unavailable")
 
         self._engine = engine
         self._surface: QQuickView | None = surface
-        self._screen: QScreen | None = screen
+        self._screen: QScreen | None = None
+        self._screen_connection = None
+        self._surface_connections: list[tuple[object, object]] = []
         self._scope = scope
         self._closed = False
         self._syncing = False
+        self._shown = False
+        self._fixed_screen = fixed_screen
 
+        if surface.screen() is not screen:
+            surface.setScreen(screen)
         self._helper = _Helper()
         self._helper.configure(surface, screen, scope)
+        self._bind_screen(screen)
+        self._connect(surface.widthChanged, self._on_surface_resized)
+        self._connect(surface.heightChanged, self._on_surface_resized)
+        self._connect(surface.screenChanged, self._on_window_screen_changed)
         self._sync_geometry()
-        surface.widthChanged.connect(self._on_surface_resized)
-        surface.heightChanged.connect(self._on_surface_resized)
-        surface.screenChanged.connect(self._on_screen_changed)
-        screen.geometryChanged.connect(self._on_screen_changed)
+
+    def _connect(self, signal, slot) -> None:
+        signal.connect(slot)
+        self._surface_connections.append((signal, slot))
+
+    def _disconnect_surface(self) -> None:
+        for signal, slot in self._surface_connections:
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        self._surface_connections.clear()
+
+    def _disconnect_screen(self) -> None:
+        screen = self._screen
+        connection = self._screen_connection
+        self._screen_connection = None
+        if screen is not None and connection is not None and shiboken6.isValid(screen):
+            try:
+                screen.geometryChanged.disconnect(connection)
+            except (RuntimeError, TypeError):
+                pass
+        self._screen = None
+
+    def _bind_screen(self, screen: QScreen | None) -> None:
+        if screen is self._screen:
+            return
+        self._disconnect_screen()
+        if screen is None or not shiboken6.isValid(screen):
+            return
+        self._screen = screen
+        self._screen_connection = self._on_screen_geometry_changed
+        screen.geometryChanged.connect(self._screen_connection)
 
     def _on_surface_resized(self, *args) -> None:
         self._sync_geometry()
 
-    def _on_screen_changed(self, *args) -> None:
+    def _on_screen_geometry_changed(self, *args) -> None:
+        self._sync_geometry()
+
+    def _on_window_screen_changed(self, screen: QScreen | None) -> None:
+        if (
+            self._fixed_screen
+            and self._screen is not None
+            and shiboken6.isValid(self._screen)
+        ):
+            return
+        self._bind_screen(screen)
         self._sync_geometry()
 
     def _sync_geometry(self) -> None:
@@ -149,8 +205,16 @@ class LayerShellAdapter:
         surface = self._engine.surface
         if surface is None:
             return
-        screen = surface.screen() or self._screen
-        if screen is None:
+        screen = self._screen
+        if screen is None or not shiboken6.isValid(screen):
+            if self._fixed_screen:
+                self._disconnect_screen()
+                return
+            candidate = surface.screen()
+            if candidate is not None and shiboken6.isValid(candidate):
+                self._bind_screen(candidate)
+                screen = self._screen
+        if screen is None or not shiboken6.isValid(screen):
             return
         width = float(screen.size().width())
         height = float(screen.size().height())
@@ -181,13 +245,33 @@ class LayerShellAdapter:
             raise RuntimeError("LayerShellAdapter is closed")
         self._sync_geometry()
         self._surface.show()
+        self._shown = True
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
+        self._shown = False
+        self._disconnect_surface()
+        self._disconnect_screen()
         surface = self._engine.surface
         if surface is not None:
             surface.close()
         self._surface = None
-        self._screen = None
+
+    @property
+    def screen(self) -> QScreen | None:
+        return self._screen
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    @property
+    def dismissed(self) -> bool:
+        return bool(
+            self._shown
+            and not self._closed
+            and self._surface is not None
+            and not self._surface.isVisible()
+        )

@@ -2,7 +2,7 @@
 
 [По-русски](README.ru.md) · [Design and milestones](PLAN.md)
 
-Planned live wallpapers for Hyprland, Sway and Niri. The W1 offscreen prototype and W2 isolated Layer Shell output are implemented; W3–W5 and production desktop integration are still planned.
+Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output and W3 Sway scaling/monitor checks are implemented. Hyprland and Niri verification, W4–W5 and production desktop integration remain open.
 
 The first prototype uses Coinpaper Core v0.1.0, Aurora and offline market fixtures. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged.
 
@@ -65,4 +65,33 @@ Core is read from `../coinpaper-core` by default; override it with `./tools/chec
 
 ### W2 verified conditions and limitations
 
-Verified in the sandbox: Qt 6.12.1, Qt Quick `GraphicsApi.OpenGL` on Wayland via isolated Sway 1.12 headless/pixman, Mesa `llvmpipe` software rendering, output `1280x720 @2` (`640x360` logical), runtime changes to `960x540 @2` and `960x540 @1`. The headless Sway session has no `swaybg` and no real desktop wallpaper setting; preservation is checked by an unchanged isolated config sentinel and restored baseline. Pointer click-through is verified by the empty Wayland input region; the headless seat has no physical pointer device, so physical pointer injection was not tested. Hyprland, Niri, physical monitors/GPU, a live desktop session, GNOME Shell and W3 are not tested.
+Verified in the sandbox: Qt 6.12.1, Qt Quick `GraphicsApi.OpenGL` on Wayland via isolated Sway 1.12 headless/pixman, Mesa `llvmpipe` software rendering, output `1280x720 @2` (`640x360` logical), runtime changes to `960x540 @2` and `960x540 @1`. The headless Sway session has no `swaybg` and no real desktop wallpaper setting; preservation is checked by an unchanged isolated config sentinel and restored baseline. Pointer click-through is verified by the empty Wayland input region; the headless seat has no physical pointer device, so physical pointer injection was not tested. Hyprland, Niri, physical monitors/GPU, a live desktop session and GNOME Shell are not tested; W3 Sway checks are described below.
+
+## W3 scaling, monitors and coexistence
+
+`LayerShellAdapter` now tracks a per-screen `geometryChanged` subscription, switches that subscription when the Qt window's screen changes, and disconnects screen and window signals on `close()`. It accepts an explicit `screen` for per-output adapters, exposes `closed` and `dismissed`, and asks LayerShellQt to close on compositor dismissal. A Wayland layer surface is bound to one compositor output, so hotplug reconnection is handled by releasing a dismissed adapter/engine and creating a new adapter for the new `QScreen`.
+
+### Reproducible W3 check (Sway)
+
+Requirements: the W2 requirements (`sway`, `swaymsg`, `grim`, `g++`, `pkg-config`, Qt 6 and `layer-shell-qt`; `xvfb-run`, `foot` and `wtype` are not needed). From the repository root:
+
+```sh
+./tools/check-w3.sh
+```
+
+The check uses an isolated headless Sway (`pixman`) with a private runtime/config/cache/data directory and verifies:
+
+- coexistence with an already-running background layer service: the previous wallpaper is visible, Aurora maps above it while the service stays alive, the previous wallpaper is restored after Aurora exits, and the baseline returns after the previous service exits;
+- fractional scaling at 125% (`1280x720 -> 1024x576`), 150% (`1920x1080 -> 1280x720`) and 175% (`1680x840 -> 960x480`), including animation motion at 125%;
+- mixed scales and independent per-screen settings: Aurora at 125% and Zen at 150% on two simultaneous outputs, with pausing the second screen leaving the first animating;
+- disconnecting the second output: the layer is dismissed, `QQuickView` is destroyed, the screen subscription is cleared and the primary output stays intact;
+- reconnecting a new output at 175% and changing its scale to 150%, with the new adapter bound to the new `QScreen` and synchronized to logical geometry;
+- removing the primary screen: the default adapter rebinds its `geometryChanged` subscription to the surviving screen and releases cleanly;
+- simulated sleep/return with a Sway output `power off`/`power on` cycle plus engine pause/resume, restoring the frame and resuming motion;
+- unchanged isolated Sway background config sentinel and no Qt/QML messages.
+
+### W3 verified conditions and limitations
+
+Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`). With fractional Sway scales 1.25, 1.5 and 1.75, Qt 6.12 reports `QScreen.devicePixelRatio() == 2.0` while the Sway logical rect is `physical / scale`; the adapter keeps engine `output_scale == 1.0` and the captured compositor frame equals the physical output mode, avoiding double scaling.
+
+Hyprland 0.57.2 and Niri are **not verified**. The Niri binary is not installed and system package installation is not permitted. Isolated Hyprland starts in this sandbox fail with `CBackend::create() failed!` because Aquamarine needs a DRM/GBM allocator or a dmabuf-capable parent, while the sandbox has no `/dev/dri` and Sway's GLES2 renderer also fails without a DRM fd. The active desktop session was not used. Coexistence was tested against an isolated synthetic background layer service, not a real `swaybg`/`hyprpaper`/`swww` daemon (none are installed). Physical monitors/GPU, real system suspend/VRAM loss and W4–W5 remain unverified.

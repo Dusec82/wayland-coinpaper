@@ -24,6 +24,7 @@ extern "C" int coinpaper_layer_shell_configure(
     layer->setKeyboardInteractivity(
         LayerShellQt::Window::KeyboardInteractivityNone);
     layer->setActivateOnShow(false);
+    layer->setCloseOnDismissed(true);
     layer->setScope(QString::fromUtf8(scope ? scope : "coinpaper-wayland"));
     QScreen *screen = screen_ptr
         ? static_cast<QScreen *>(screen_ptr)
