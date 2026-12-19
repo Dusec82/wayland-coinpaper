@@ -1,6 +1,6 @@
 # Coinpaper Wayland · live W3 verification kit · Niri
 
-Standalone kit for an agreed live check of the Aurora background layer in a Niri test session. The kit does not start itself, install packages or change Niri settings, system wallpaper, autostart or user services. During the check it maps Layer Shell background layers and saves results to `results/`; resources are released on exit.
+Standalone kit for an agreed live check of the Aurora wallpaper layer in a Niri test session. The kit does not start itself, install packages or change Niri settings, system wallpaper, autostart or user services. During the check it maps Layer Shell `bottom` layers and saves results to `results/`; resources are released on exit.
 
 ## Contents
 
@@ -16,6 +16,7 @@ Standalone kit for an agreed live check of the Aurora background layer in a Niri
 - Python 3 with PySide6/Qt Quick 6.12.1, `g++`, `pkg-config`, Qt 6 headers and `layer-shell-qt`.
 - Internal `QQuickWindow::grabWindow()` frames are used by default and do not capture other windows. External `grim` screenshots are enabled only explicitly with `--external-screenshots`.
 - Read-only `niri msg --json outputs` and `niri --version` are used for output information; no settings are changed. If the command format differs in your Niri version, raw output is saved and scale is estimated from `QScreen`/Qt DPR (and an external screenshot with `--external-screenshots`).
+- Niri layer order is not queried by this kit: without `--external-screenshots` actual wallpaper visibility stays `UNVERIFIED` and does not count toward full coverage.
 - No network is used.
 
 The kit refuses to run when the detected compositor does not match its Niri target; a foreign compositor is recorded as a failed check. The active compositor is determined from `XDG_CURRENT_DESKTOP` and its runtime marker (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK` or `NIRI_SOCKET`); an inherited marker from an outer nested session is ignored when `XDG_CURRENT_DESKTOP` uniquely identifies the active compositor and its marker is present. A contradictory environment (several recognised compositors, missing marker for the indicated compositor, an unrecognised desktop, or several markers without an unambiguous `XDG_CURRENT_DESKTOP`) yields `unknown` and a failed check instead of a false PASS.
@@ -53,12 +54,14 @@ Exit codes: `0` — all executed checks passed (and full coverage with `--requir
 ## Checks
 
 - Aurora BTC/USD/24H startup using the Core v0.1.0 fixture without network;
-- for every `QScreen`: layer creation, engine logical size matching the screen, `output_scale == 1.0` (no double scaling), non-empty frame and motion at constant price;
+- for every `QScreen`: `bottom` layer creation, engine logical size matching the screen, `output_scale == 1.0` (no double scaling), non-empty internal frame and motion at constant price (`render`/`render:motion`);
+- actual wallpaper visibility separate from internal rendering (`visibility`): on Niri without `--external-screenshots` it is marked `UNVERIFIED`; with explicit `--external-screenshots` it is additionally confirmed by two external `grim` captures; occlusion or missing data never yields a false PASS;
 - output scale/geometry changes: re-synchronization, scale estimate from Niri output information/Qt DPR (and external screenshot with `--external-screenshots`), coverage of 125%, 150%, 175%;
 - simultaneous multi-monitor: separate engine and adapter per screen;
 - monitor disconnect/reconnect: dismissed layer, adapter close, `QQuickView` destruction after deferred deletion, signal cleanup and new adapter creation; reconnect counts only when an output with the same name returns, adding a different output does not count as reconnect;
 - sleep/wake: wall-clock vs monotonic jump detection and frame/motion verification after wake;
-- final release of all screen resources and absence of critical QML/shader messages.
+- final release of all screen resources and absence of critical QML/shader messages;
+- full `--require-full` coverage requires confirmed visibility (`visibility_confirmed`) and is not granted from `grabWindow()` alone.
 
 ## Limitations
 
@@ -66,4 +69,4 @@ Exit codes: `0` — all executed checks passed (and full coverage with `--requir
 - The kit does not change scale, monitor configuration, wallpaper or system settings. Scale, monitor and sleep events are triggered by the tester.
 - Sleep/wake detection relies on wall-clock versus monotonic time; if a VM or clock setup does not produce that jump, `coverage.sleep_wake_observed` stays `false`.
 - External `grim` captures are enabled only by `--external-screenshots` and may include private windows. By default only internal layer frames are saved; results stay local.
-- Focus and input interception were verified separately in W2 in isolated Sway; this kit focuses on W3.
+- Focus and input interception were verified separately in W2 in isolated Sway; this kit focuses on W3. The `bottom` layer sits above the system `background` regardless of surface creation order and below normal windows; the standard level is supported by Hyprland, Sway and Niri, but live Niri verification remains for the coordinator and user.

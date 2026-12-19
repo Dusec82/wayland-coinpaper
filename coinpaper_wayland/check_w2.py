@@ -510,7 +510,10 @@ def _parse_wayland_log(log_path: Path) -> dict[str, int]:
     surface_id = int(layer_match.group(2))
     layer_number = int(layer_match.group(4))
     scope = layer_match.group(5)
-    _require(layer_number == 0, f"layer surface uses layer {layer_number}, expected 0")
+    _require(
+        layer_number == 1,
+        f"layer surface uses layer {layer_number}, expected 1 (bottom)",
+    )
     _require(scope == SCOPE, f"layer scope is {scope!r}, expected {SCOPE!r}")
     _require(
         re.search(rf"zwlr_layer_surface_v1#{layer_id}\.set_anchor\(15\)", text)
@@ -966,8 +969,8 @@ def _run_layer_shell_check(core_repo: Path) -> None:
             sway_log.flush()
             sway_log_text = sway_log_path.read_text(encoding="utf-8", errors="replace")
             _require(
-                f"new layer surface: namespace {SCOPE} layer 0" in sway_log_text,
-                "Sway log has no background layer surface for this scope",
+                f"new layer surface: namespace {SCOPE} layer 1" in sway_log_text,
+                "Sway log has no bottom layer surface for this scope",
             )
 
             # W1 criteria on the Layer Shell adapter.
@@ -1199,7 +1202,7 @@ def _run_layer_shell_check(core_repo: Path) -> None:
             )
             _check_messages("Layer Shell release")
             print(
-                "PASS input/focus/protocol: background layer 0, anchors=15, "
+                "PASS input/focus/protocol: bottom layer 1, anchors=15, "
                 "exclusive=-1, keyboard=none, empty input region",
                 flush=True,
             )

@@ -1,4 +1,4 @@
-"""Layer Shell background adapter using the same render engine."""
+"""Layer Shell wallpaper adapter using the same render engine."""
 
 from __future__ import annotations
 
@@ -88,14 +88,22 @@ class _Helper:
             ctypes.c_void_p,
             ctypes.c_void_p,
             ctypes.c_char_p,
+            ctypes.c_char_p,
         ]
         self._configure.restype = ctypes.c_int
 
-    def configure(self, surface: QQuickView, screen: QScreen, scope: str) -> None:
+    def configure(
+        self,
+        surface: QQuickView,
+        screen: QScreen,
+        scope: str,
+        layer: str = "bottom",
+    ) -> None:
         result = self._configure(
             ctypes.c_void_p(_cpp_pointer(surface)),
             ctypes.c_void_p(_cpp_pointer(screen)),
             scope.encode("utf-8"),
+            layer.encode("utf-8"),
         )
         if result != 0:
             raise RuntimeError(
@@ -104,7 +112,7 @@ class _Helper:
 
 
 class LayerShellAdapter:
-    """Attach the engine surface to a Wayland background layer."""
+    """Attach the engine surface to a Wayland bottom wallpaper layer."""
 
     def __init__(
         self,

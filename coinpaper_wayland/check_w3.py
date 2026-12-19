@@ -105,12 +105,13 @@ def _uniform_color(image: QImage) -> set[int]:
 def _start_previous_service(
     root: Path,
     env: dict[str, str],
+    tag: str = "previous",
 ) -> tuple[subprocess.Popen, Path, Path]:
-    qml_file = root / "previous-wallpaper.qml"
+    qml_file = root / f"{tag}-wallpaper.qml"
     qml_file.write_text(PREVIOUS_QML, encoding="utf-8")
-    ready_file = root / "previous-ready"
-    stop_file = root / "previous-stop"
-    log_path = root / "previous.log"
+    ready_file = root / f"{tag}-ready"
+    stop_file = root / f"{tag}-stop"
+    log_path = root / f"{tag}.log"
     log = log_path.open("w")
     process = subprocess.Popen(
         [
@@ -234,7 +235,8 @@ def _run_previous_wallpaper(
         view.setScreen(screen)
     view.resize(screen.size().width(), screen.size().height())
     helper = _Helper()
-    helper.configure(view, screen, f"{SCOPE}-previous")
+    # Earlier wallpapers stay on the background layer; Coinpaper uses bottom.
+    helper.configure(view, screen, f"{SCOPE}-previous", layer="background")
     view.show()
     _pump_events(400)
     ready_file.write_text("ready\n", encoding="utf-8")
@@ -510,7 +512,7 @@ def _run_sway_check(core_repo: Path) -> None:
                 "Aurora did not cover the earlier background layer",
             )
             print(
-                "PASS coexistence: Aurora background layer mapped above the "
+                "PASS coexistence: Aurora bottom layer mapped above the "
                 f"running service ({over_stats['colors']} colors), service alive",
                 flush=True,
             )
@@ -542,6 +544,91 @@ def _run_sway_check(core_repo: Path) -> None:
                 "isolated baseline was not restored after previous service exit",
             )
             _check_messages("coexistence phase")
+
+            # A background layer mapped after Aurora must stay below bottom.
+            engine_late = RenderEngine(
+                core_dir,
+                scene="Aurora",
+                width=320,
+                height=180,
+                scale=1.0,
+                time_ms=FIXED_TIME_MS,
+            )
+            engine_late.set_data(fixture, symbol="BTC", period="24H")
+            adapter_late = LayerShellAdapter(engine_late, scope=f"{SCOPE}-late")
+            engines.append(engine_late)
+            adapters.append(adapter_late)
+            adapter_late.show()
+            _wait_until(
+                lambda: engine_late.state().get("loaded") == 1
+                and engine_late.state().get("scene") == "Aurora"
+                and engine_late.state().get("shader_ready"),
+                10000,
+                "Aurora before late background wallpaper",
+            )
+            _pump_events(400)
+            late = None
+            try:
+                late, late_ready, late_stop = _start_previous_service(
+                    root, previous_env, tag="late"
+                )
+                _wait_ready(late, late_ready, root / "late.log")
+                _pump_events(400)
+                late_frame, late_stats = _capture_checked(
+                    capture_env,
+                    output1_name,
+                    "Aurora with late background",
+                    (1280, 720),
+                )
+                _require(
+                    late.poll() is None,
+                    "late background wallpaper service stopped unexpectedly",
+                )
+                _require(
+                    late_stats["colors"] > 32
+                    and _uniform_color(late_frame) != {PREVIOUS_COLOR},
+                    "a background service mapped after Aurora covered it",
+                )
+                print(
+                    "PASS coexistence: bottom Aurora stays above a background "
+                    "service mapped later "
+                    f"({late_stats['colors']} colors)",
+                    flush=True,
+                )
+                late_stop.write_text("stop\n", encoding="utf-8")
+                _wait_until(
+                    lambda: late.poll() is not None,
+                    5000,
+                    "late background service exit",
+                )
+                _require(
+                    late.returncode == 0,
+                    f"late background service exited with {late.returncode}",
+                )
+            finally:
+                if late is not None:
+                    _stop_process(late)
+            _pump_events(250)
+            after_late_frame, after_late_stats = _capture_checked(
+                capture_env,
+                output1_name,
+                "Aurora after late background exit",
+                (1280, 720),
+            )
+            _require(
+                after_late_stats["colors"] > 32,
+                "Aurora disappeared after the late background service exited",
+            )
+            _release_adapter(adapter_late, engine_late)
+            adapters.remove(adapter_late)
+            engines.remove(engine_late)
+            _pump_events(250)
+            late_baseline = _capture_grim(capture_env, output1_name)
+            _require(
+                _uniform_color(late_baseline) == {BASELINE_COLOR},
+                "isolated baseline was not restored after late coexistence",
+            )
+            _check_messages("late coexistence phase")
 
             # Fractional scaling: 125%, 150% and 175%.
             engine1 = RenderEngine(

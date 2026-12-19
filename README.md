@@ -32,14 +32,16 @@ Verified on this machine in the sandbox: Qt 6.12.1, Qt Quick `GraphicsApi.OpenGL
 
 ## W2 Layer Shell output
 
-The `LayerShellAdapter` attaches the unchanged `RenderEngine` surface to a Wayland background layer through a small native LayerShellQt helper. The helper maps the `QQuickView` window with:
+The `LayerShellAdapter` attaches the unchanged `RenderEngine` surface to the lower Wayland wallpaper layer (`bottom`) through a small native LayerShellQt helper. The helper maps the `QQuickView` window with:
 
-- layer `background`, anchors on all four edges and exclusive zone `-1`;
+- layer `bottom` (level 1 in `wlr-layer-shell`), anchors on all four edges and exclusive zone `-1`;
 - keyboard interactivity `none` and `activateOnShow` disabled;
 - `Qt::WindowTransparentForInput`, which makes Qt Wayland send an empty `wl_surface` input region (click-through);
 - engine logical size synchronized to the screen while Qt applies the output device pixel ratio; the engine receives scale `1.0` to avoid double scaling.
 
 The helper is built on demand from `coinpaper_wayland/native/layershell_helper.cpp` into the ignored `.local/coinpaper-wayland/` directory using `g++`, `pkg-config`, Qt 6 development headers and `layer-shell-qt`. No system packages are modified.
+
+The `bottom` level is intentional. `wlr-layer-shell` orders levels as `background` < `bottom` < `top` < `overlay`, so the wallpaper stays above the system background (`omarchy-background` on `background`) regardless of surface creation order within one level, while remaining below normal windows. This is the architectural fix for the W3.1 defect: after a monitor reconnect, a background surface created later by another application appeared above Coinpaper on the `background` level. The `bottom` layer reserves no work area (`exclusive_zone = -1`), takes no input or focus, and is part of the standard protocol supported by Hyprland, Sway and Niri; the engine, Core and the boundary for a future GNOME Shell adapter are unchanged.
 
 ### Reproducible W2 check
 
@@ -53,7 +55,7 @@ The check creates a private temporary `XDG_RUNTIME_DIR` and isolated config/cach
 
 - the same Aurora/BTC/24H fixture and unchanged `engine.py` (SHA-256 compared between adapters) through the Layer Shell adapter;
 - a focused `foot` window keeps focus and receives `wtype` keyboard input while the layer is mapped;
-- background layer `0`, anchors `15`, exclusive zone `-1`, keyboard interactivity `none` and an empty `wl_surface` input region in the Wayland protocol log;
+- bottom layer `1`, anchors `15`, exclusive zone `-1`, keyboard interactivity `none` and an empty `wl_surface` input region in the Wayland protocol log;
 - non-empty frames, motion at constant price, pause and resume, and clean release;
 - runtime output resolution and scale changes without double scaling;
 - destruction of the layer and `wl_surface`, actual `QQuickView` destruction after deferred deletion, and return to the isolated background;
@@ -81,7 +83,7 @@ Requirements: the W2 requirements (`sway`, `swaymsg`, `grim`, `g++`, `pkg-config
 
 The check uses an isolated headless Sway (`pixman`) with a private runtime/config/cache/data directory and verifies:
 
-- coexistence with an already-running background layer service: the previous wallpaper is visible, Aurora maps above it while the service stays alive, the previous wallpaper is restored after Aurora exits, and the baseline returns after the previous service exits;
+- coexistence with a `background` layer service in both orders: Aurora on `bottom` stays above the previous wallpaper even when the background service is created after Aurora; the previous wallpaper is restored after Aurora exits, and the baseline returns after the previous service exits;
 - fractional scaling at 125% (`1280x720 -> 1024x576`), 150% (`1920x1080 -> 1280x720`) and 175% (`1680x840 -> 960x480`), including animation motion at 125%;
 - mixed scales and independent per-screen settings: Aurora at 125% and Zen at 150% on two simultaneous outputs, with pausing the second screen leaving the first animating;
 - disconnecting the second output: the layer is dismissed, `QQuickView` is destroyed, the screen subscription is cleared and the primary output stays intact;
@@ -95,6 +97,20 @@ The check uses an isolated headless Sway (`pixman`) with a private runtime/confi
 Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`). With fractional Sway scales 1.25, 1.5 and 1.75, Qt 6.12 reports `QScreen.devicePixelRatio() == 2.0` while the Sway logical rect is `physical / scale`; the adapter keeps engine `output_scale == 1.0` and the captured compositor frame equals the physical output mode, avoiding double scaling.
 
 Hyprland 0.57.2 and Niri are **not verified**. The Niri binary is not installed and system package installation is not permitted. Isolated Hyprland starts in this sandbox fail with `CBackend::create() failed!` because Aquamarine needs a DRM/GBM allocator or a dmabuf-capable parent, while the sandbox has no `/dev/dri` and Sway's GLES2 renderer also fails without a DRM fd. The active desktop session was not used. Coexistence was tested against an isolated synthetic background layer service, not a real `swaybg`/`hyprpaper`/`swww` daemon (none are installed). Physical monitors/GPU, real system suspend/VRAM loss and W4–W5 remain unverified.
+
+## W3.1 layer-order fix after reconnect
+
+During hardware verification of kit w3-live-3 (`20e6386`) in Hyprland, after HDMI-A-1 was disconnected and reconnected the internal Qt frame contained the chart, but the screen showed static Aurora: `omarchy-background`, created later on the same `background` level, was drawn above Coinpaper. The internal `grabWindow()` capture could not see this and incorrectly reported PASS.
+
+Fix:
+
+- the adapter and native helper use the `bottom` level (`LayerShellQt::Window::LayerBottom`), matching Coinpaper Omarchy (`WlrLayer.Bottom`); background surface creation order no longer affects wallpaper visibility, and the engine and Core are unchanged;
+- the live check separates internal rendering (`grabWindow`) from actual visibility: `render`/`render:motion` verify the in-process frame and animation, while `visibility` verifies compositor visibility;
+- on Hyprland the layer order is read with `hyprctl -j layers`; occlusion by a same-level layer or an opaque full-output upper layer yields FAIL `visibility`, while missing data or an unsupported compositor yields an explicit `UNVERIFIED` status that is not counted as PASS;
+- external `grim` captures remain opt-in via `--external-screenshots`; when enabled, they additionally confirm actual visibility and animation;
+- full hardware acceptance (`--require-full`, `complete`) requires confirmed visibility (`visibility_confirmed`) and is not granted from `grabWindow()` alone.
+
+Verified in isolation: unit tests and the isolated Sway check (`tools/check-w3.sh`, including a background created after Aurora) passed. Repeated Hyprland hardware verification and Niri verification remain for the coordinator and user.
 
 ## Standalone live-verification kits (Hyprland and Niri)
 
@@ -110,7 +126,7 @@ The build verifies Core `v0.1.0` (`923214f...`) and writes locally ignored archi
 - `dist/coinpaper-wayland-w3-niri-kit.zip`
 - `dist/coinpaper-wayland-w3-kits.sha256`
 
-Each archive is standalone and contains the Core runtime export with `core-manifest.json` (every file is SHA-256 checked by the runner), the engine, Layer Shell adapter, native helper source, deterministic fixture, `run-live-check.sh`, `kit.json` and bilingual instructions (`README.ru.md`, `README.md`). The native helper is compiled into `.local/` inside the extracted kit; no system packages or settings are changed. Instructions are also available in the repository at `kits/hyprland/README.ru.md` and `kits/niri/README.ru.md`.
+Each archive is standalone and contains the Core runtime export with `core-manifest.json` (every file is SHA-256 checked by the runner), the engine, Layer Shell adapter, native helper source, deterministic fixture, `run-live-check.sh`, `kit.json` (version `w3-live-4`) and bilingual instructions (`README.ru.md`, `README.md`). The native helper is compiled into `.local/` inside the extracted kit; no system packages or settings are changed. Instructions are also available in the repository at `kits/hyprland/README.ru.md` and `kits/niri/README.ru.md`.
 
 Extract the needed kit into a writable directory in the agreed test session, then run:
 
@@ -118,6 +134,6 @@ Extract the needed kit into a writable directory in the agreed test session, the
 ./run-live-check.sh --duration 300
 ```
 
-Useful options: `--duration 0` until `Ctrl+C`; `--results-dir DIR`; `--require-full` (exit code 2 if required W3 coverage is incomplete, including interruption by `Ctrl+C`); `--external-screenshots` (explicit opt-in for `grim` compositor captures, which may contain other windows; by default only internal `QQuickView::grabWindow()` frames are saved). The kit refuses to start on a foreign or ambiguous compositor environment: the active compositor is taken from a unique `XDG_CURRENT_DESKTOP` together with its own runtime marker (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK` or `NIRI_SOCKET`), while inherited markers from an outer nested session are ignored; conflicting or insufficient evidence yields `unknown` and a failed check instead of a false PASS. Reconnect coverage counts only the return of an output with the same name, not adding a different output. While it runs, the tester verifies that Aurora is visible on every monitor, temporarily changes output scale through compositor settings/commands to 125%, 150% and 175% with pauses, connects/disconnects/reconnects a second monitor, and puts the system to sleep and wakes it. The kit automatically saves results in `results/run-YYYYMMDD-HHMMSS-PID/`: `summary.json`, `report.md`, `events.jsonl`, `run.log` and `screenshots/` (internal `grabWindow` frames by default; external `grim` only with `--external-screenshots`). It watches `QScreen` changes, recreates adapters after dismissal/hotplug, releases resources on monitor removal, detects sleep/wake by wall-clock versus monotonic time jump, and checks no double scaling (`output_scale == 1.0`, logical size equals `QScreen`).
+Useful options: `--duration 0` until `Ctrl+C`; `--results-dir DIR`; `--require-full` (exit code 2 if required W3 coverage is incomplete, including interruption by `Ctrl+C` or unconfirmed visibility); `--external-screenshots` (explicit opt-in for `grim` compositor captures, which may contain other windows; by default only internal `QQuickView::grabWindow()` frames are saved). Internal rendering and actual visibility are separate: on Hyprland visibility is checked with `hyprctl -j layers` (occlusion yields FAIL, missing data yields `UNVERIFIED`), and with `--external-screenshots` additionally from two external `grim` captures; on Niri without `--external-screenshots` visibility stays `UNVERIFIED`. Full `--require-full` coverage requires confirmed visibility (`visibility_confirmed`) and is not granted from `grabWindow()` alone. The kit refuses to start on a foreign or ambiguous compositor environment: the active compositor is taken from a unique `XDG_CURRENT_DESKTOP` together with its own runtime marker (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK` or `NIRI_SOCKET`), while inherited markers from an outer nested session are ignored; conflicting or insufficient evidence yields `unknown` and a failed check instead of a false PASS. Reconnect coverage counts only the return of an output with the same name, not adding a different output. While it runs, the tester verifies that Aurora is visible on every monitor, temporarily changes output scale through compositor settings/commands to 125%, 150% and 175% with pauses, connects/disconnects/reconnects a second monitor, and puts the system to sleep and wakes it. The kit automatically saves results in `results/run-YYYYMMDD-HHMMSS-PID/`: `summary.json`, `report.md`, `events.jsonl`, `run.log`, `screenshots/` and `layers/` with `hyprctl -j layers` diagnostics (internal `grabWindow` frames by default; external `grim` only with `--external-screenshots`). It watches `QScreen` changes, recreates adapters after dismissal/hotplug, releases resources on monitor removal, detects sleep/wake by wall-clock versus monotonic time jump, and checks no double scaling (`output_scale == 1.0`, logical size equals `QScreen`).
 
-Regression tests cover nested-session and conflicting compositor environments for Hyprland, Sway and Niri, strict same-name reconnect accounting, strict `--require-full` exit codes on interruption, and opt-in external screenshots (`python3 -m unittest discover -s tests -v`). The kit runner was validated under isolated Sway without touching the active desktop: Core manifest verification, initial frame/motion checks, runtime 125/150/175% changes, adding/removing/reconnecting an output, resource release and result files all passed; actual sleep/wake detection requires a real suspend cycle and was not exercised in the isolated session. Live Hyprland/Niri runs remain for the coordinator and user.
+Regression tests cover nested-session and conflicting compositor environments for Hyprland, Sway and Niri, strict same-name reconnect accounting, strict `--require-full` exit codes on interruption, opt-in external screenshots, `hyprctl -j layers` parsing, layer occlusion and the `UNVERIFIED` status (`python3 -m unittest discover -s tests -v`). The kit runner was validated under isolated Sway without touching the active desktop: Core manifest verification, separate internal render and visibility checks (`UNVERIFIED` without external captures and `PASS` with `--external-screenshots`), initial frame/motion checks, runtime 125/150/175% changes, adding/removing/reconnecting an output, resource release and result files all passed; actual sleep/wake detection requires a real suspend cycle and was not exercised in the isolated session. Live Hyprland/Niri runs remain for the coordinator and user.

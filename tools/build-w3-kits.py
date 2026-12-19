@@ -24,7 +24,7 @@ SOURCE_DIR = PROJECT_ROOT / "coinpaper_wayland"
 FIXTURE = PROJECT_ROOT / "fixtures" / "btc_24h.json"
 CORE_REPO = PROJECT_ROOT.parent / "coinpaper-core"
 TARGETS = ("hyprland", "niri")
-ZIP_TIMESTAMP = (2026, 12, 19, 0, 0, 0)
+ZIP_TIMESTAMP = (2026, 12, 20, 0, 0, 0)
 
 
 def sha256_file(path: Path) -> str:

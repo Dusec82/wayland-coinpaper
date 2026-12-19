@@ -33,12 +33,13 @@ from .check_w1 import (
 from .core import CORE_COMMIT, CORE_TAG
 from .engine import RenderEngine
 
-KIT_VERSION = "w3-live-3"
+KIT_VERSION = "w3-live-4"
 SCENE = "Aurora"
 DEFAULT_DURATION = 180.0
 FRACTIONAL_TARGETS = (1.25, 1.5, 1.75)
 ANALYSIS_WIDTH = 960
 COMPOSITORS = ("hyprland", "sway", "niri")
+LAYER_NAMES = {0: "background", 1: "bottom", 2: "top", 3: "overlay"}
 RUNTIME_MARKERS = {
     "hyprland": "HYPRLAND_INSTANCE_SIGNATURE",
     "sway": "SWAYSOCK",
@@ -145,6 +146,7 @@ class Recorder:
         self.run_dir = results_root / f"run-{stamp}-{os.getpid()}"
         self.run_dir.mkdir(parents=True, exist_ok=False)
         self.screenshot_counter = 0
+        self.layer_order_counter = 0
         self.failed = False
         self.finished = False
         self._log_file = (self.run_dir / "run.log").open(
@@ -172,6 +174,7 @@ class Recorder:
             "core": {"tag": CORE_TAG, "commit": CORE_COMMIT},
             "environment": {},
             "screens": {},
+            "visibility": {},
             "checks": [],
             "events": [],
             "notes": [],
@@ -186,10 +189,14 @@ class Recorder:
                 "sleep_wake_observed": False,
                 "release_on_disconnect_observed": False,
                 "resource_release_checked": False,
+                "visibility_verified": False,
+                "visibility_unverified_observed": False,
+                "visibility_confirmed": False,
             },
             "artifacts": {
                 "run_dir": str(self.run_dir),
                 "screenshots": [],
+                "layer_order": [],
             },
         }
         self._write_summary()
@@ -217,24 +224,35 @@ class Recorder:
     def check(
         self,
         name: str,
-        passed: bool,
+        passed: bool | None,
         detail: str = "",
         data: dict[str, Any] | None = None,
+        *,
+        status: str | None = None,
     ) -> bool:
+        if status is None:
+            status = "PASS" if passed else "FAIL"
+        if status == "UNVERIFIED":
+            passed_value: bool | None = None
+            is_failure = False
+        else:
+            passed_value = bool(passed)
+            is_failure = not passed_value
         record: dict[str, Any] = {
             "name": name,
-            "passed": bool(passed),
+            "passed": passed_value,
+            "status": status,
             "time": _iso_now(),
             "detail": detail,
         }
         if data is not None:
             record["data"] = data
         self.summary["checks"].append(record)
-        if not passed:
+        if is_failure:
             self.failed = True
-        self.log(f"{'PASS' if passed else 'FAIL'} {name}: {detail}")
+        self.log(f"{status} {name}: {detail}")
         self._write_summary()
-        return bool(passed)
+        return status == "PASS"
 
     def add_screenshot(self, image: QImage, label: str) -> str | None:
         self.screenshot_counter += 1
@@ -251,6 +269,29 @@ class Recorder:
         relative = str(path.relative_to(self.run_dir))
         self.summary["artifacts"]["screenshots"].append(
             {"label": label, "path": relative, "size": [image.width(), image.height()]}
+        )
+        self._write_summary()
+        return relative
+
+    def add_layer_order(self, payload: Any, label: str) -> str | None:
+        self.layer_order_counter += 1
+        safe = "".join(
+            char if char.isalnum() or char in ("-", "_") else "_"
+            for char in label
+        )
+        path = self.run_dir / "layers" / f"{self.layer_order_counter:03d}-{safe}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except OSError as error:
+            self.note(f"не удалось сохранить диагностику слоёв {label}: {error}")
+            return None
+        relative = str(path.relative_to(self.run_dir))
+        self.summary["artifacts"]["layer_order"].append(
+            {"label": label, "path": relative}
         )
         self._write_summary()
         return relative
@@ -295,7 +336,7 @@ class Recorder:
             "",
         ]
         for check in s["checks"]:
-            mark = "PASS" if check["passed"] else "FAIL"
+            mark = check.get("status") or ("PASS" if check.get("passed") else "FAIL")
             lines.append(
                 f"- **{mark}** `{check['name']}` — {check['detail']}"
             )
@@ -304,6 +345,17 @@ class Recorder:
             lines.append(
                 f"- `{name}`: {json.dumps(screen, ensure_ascii=False)}"
             )
+        if s.get("visibility"):
+            lines += ["", "## Видимость", ""]
+            for name, item in s["visibility"].items():
+                lines.append(
+                    f"- `{name}` ({item.get('label')}): **{item.get('status')}** — "
+                    f"{item.get('detail')}"
+                )
+        if s["artifacts"].get("layer_order"):
+            lines += ["", "## Диагностика слоёв", ""]
+            for item in s["artifacts"]["layer_order"]:
+                lines.append(f"- `{item['path']}` ({item['label']})")
         lines += ["", "## События", ""]
         for event in s["events"]:
             lines.append(
@@ -342,6 +394,16 @@ class Recorder:
             any(abs(float(value) - target) <= 0.02 for value in observed)
             for target in FRACTIONAL_TARGETS
         )
+        visibility = self.summary.get("visibility", {})
+        screens = self.summary.get("screens", {})
+        coverage["visibility_confirmed"] = bool(
+            screens
+            and coverage["visibility_verified"]
+            and all(
+                visibility.get(name, {}).get("status") == "verified"
+                for name in screens
+            )
+        )
         complete = bool(
             fractional_ok
             and coverage["multi_monitor_observed"]
@@ -350,6 +412,7 @@ class Recorder:
             and coverage["sleep_wake_observed"]
             and coverage["release_on_disconnect_observed"]
             and coverage["resource_release_checked"]
+            and coverage["visibility_confirmed"]
         )
         self.summary["complete"] = complete
         self.summary["finished_at"] = _iso_now()
@@ -624,6 +687,205 @@ def _output_scale_for(name: str, outputs: dict[str, Any]) -> float | None:
     return None
 
 
+def _layer_rank(key: Any) -> int | None:
+    if isinstance(key, bool):
+        return None
+    if isinstance(key, int):
+        return key if key in LAYER_NAMES else None
+    if not isinstance(key, str):
+        return None
+    name = key.strip().lower()
+    for rank, label in LAYER_NAMES.items():
+        if name == label:
+            return rank
+    try:
+        rank = int(name)
+    except ValueError:
+        return None
+    return rank if rank in LAYER_NAMES else None
+
+
+def parse_hyprland_layers(data: Any) -> dict[str, list[dict[str, Any]]]:
+    """Parse ``hyprctl -j layers`` into bottom-to-top lists per output."""
+    outputs: dict[str, list[dict[str, Any]]] = {}
+    if not isinstance(data, dict):
+        return outputs
+    for output, info in data.items():
+        if not isinstance(output, str) or not isinstance(info, dict):
+            continue
+        levels = info.get("levels", info)
+        if not isinstance(levels, dict):
+            continue
+        entries: list[dict[str, Any]] = []
+        for key, value in levels.items():
+            rank = _layer_rank(key)
+            if rank is None:
+                continue
+            if isinstance(value, dict):
+                value = value.get("layers", value.get("surfaces", []))
+            if not isinstance(value, list):
+                continue
+            for order, item in enumerate(value):
+                if not isinstance(item, dict):
+                    continue
+                namespace = item.get("namespace")
+                if not isinstance(namespace, str):
+                    continue
+                entry: dict[str, Any] = {
+                    "namespace": namespace,
+                    "level": rank,
+                    "level_name": LAYER_NAMES[rank],
+                    "level_key": str(key),
+                    "order": order,
+                }
+                for field in ("address", "x", "y", "w", "h", "alpha", "pid"):
+                    if field in item:
+                        entry[field] = item[field]
+                entries.append(entry)
+        entries.sort(key=lambda entry: (entry["level"], entry["order"]))
+        outputs[output] = entries
+    return outputs
+
+
+def _layer_covers_output(
+    entry: dict[str, Any],
+    logical_size: tuple[int, int] | None,
+) -> bool:
+    if not logical_size:
+        return False
+    try:
+        alpha = float(entry.get("alpha"))
+        width = float(entry.get("w"))
+        height = float(entry.get("h"))
+    except (TypeError, ValueError):
+        return False
+    target_width, target_height = logical_size
+    if alpha < 0.99 or target_width <= 0 or target_height <= 0:
+        return False
+    return (
+        width >= float(target_width) * 0.99
+        and height >= float(target_height) * 0.99
+    )
+
+
+def evaluate_layer_visibility(
+    layers: list[dict[str, Any]],
+    namespace: str,
+    logical_size: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    """Determine whether a layer is above wallpaper-level occluders."""
+    matches = [
+        entry for entry in layers if entry.get("namespace") == namespace
+    ]
+    if not matches:
+        return {
+            "status": "unverified",
+            "reason": f"слой {namespace} не найден в hyprctl layers",
+            "namespace": namespace,
+            "layers": layers,
+        }
+    ours = matches[-1]
+    blockers: list[dict[str, Any]] = []
+    for entry in layers:
+        if entry is ours:
+            continue
+        if entry["level"] < ours["level"]:
+            continue
+        if entry["level"] == ours["level"]:
+            if entry["order"] <= ours["order"]:
+                continue
+            blockers.append(
+                {
+                    **entry,
+                    "reason": "слой того же уровня расположен выше",
+                }
+            )
+        elif _layer_covers_output(entry, logical_size):
+            blockers.append(
+                {
+                    **entry,
+                    "reason": "непрозрачный полноэкранный слой выше обоев",
+                }
+            )
+    return {
+        "status": "blocked" if blockers else "verified",
+        "namespace": namespace,
+        "layer": ours["level_name"],
+        "level": ours["level"],
+        "ours": ours,
+        "blockers": blockers,
+        "layers": layers,
+    }
+
+
+def _hyprland_layer_visibility(
+    output_name: str,
+    namespace: str,
+    logical_size: tuple[int, int] | None,
+    runner=None,
+) -> dict[str, Any]:
+    query = _run_readonly if runner is None else runner
+    result = query(["hyprctl", "-j", "layers"])
+    base: dict[str, Any] = {
+        "source": "hyprctl -j layers",
+        "output": output_name,
+        "namespace": namespace,
+    }
+    if not isinstance(result, subprocess.CompletedProcess):
+        return {
+            **base,
+            "status": "unverified",
+            "reason": f"hyprctl недоступен: {result}",
+        }
+    if result.returncode != 0:
+        return {
+            **base,
+            "status": "unverified",
+            "reason": f"hyprctl rc={result.returncode}: "
+            f"{result.stderr.strip()[:300]}",
+            "raw_stdout": result.stdout[:20000],
+        }
+    try:
+        payload = json.loads(result.stdout)
+    except (TypeError, ValueError) as error:
+        return {
+            **base,
+            "status": "unverified",
+            "reason": f"некорректный JSON hyprctl layers: {error}",
+            "raw_stdout": result.stdout[:20000],
+        }
+    outputs = parse_hyprland_layers(payload)
+    layers = outputs.get(output_name)
+    if layers is None:
+        return {
+            **base,
+            "status": "unverified",
+            "reason": f"выход {output_name} отсутствует в hyprctl layers",
+            "outputs": sorted(outputs),
+            "raw": payload,
+        }
+    evaluation = evaluate_layer_visibility(layers, namespace, logical_size)
+    return {**base, **evaluation, "raw": payload}
+
+
+def visibility_decision(
+    failures: list[str],
+    verified_methods: list[dict[str, Any]],
+    unverified_reasons: list[str],
+) -> tuple[str, str, str]:
+    if failures:
+        return (
+            "blocked",
+            "FAIL",
+            "видимость не подтверждена: " + "; ".join(failures),
+        )
+    if verified_methods:
+        names = ", ".join(str(item["method"]) for item in verified_methods)
+        return "verified", "PASS", f"видимость подтверждена: {names}"
+    reason = "; ".join(unverified_reasons) or "нет доступного способа проверки"
+    return "unverified", "UNVERIFIED", "видимость не проверена: " + reason
+
+
 class ScreenBinding:
     """One engine and one Layer Shell adapter bound to a live QScreen."""
 
@@ -794,34 +1056,172 @@ def _internal_capture(binding: ScreenBinding) -> tuple[QImage | None, str | None
     return image, None
 
 
-def _capture_for_check(
+def _check_binding_visibility(
+    recorder: Recorder,
     binding: ScreenBinding,
-) -> tuple[QImage | None, str, str | None, dict[str, Any]]:
-    external = None
-    if binding.recorder.external_screenshots:
-        external, external_error = _external_capture(binding.name)
-    else:
-        external_error = "внешние снимки отключены (--external-screenshots)"
-    if external is not None:
-        return external, "grim", None, {
-            "external_error": None,
-            "external_enabled": True,
-            "dimensions": [external.width(), external.height()],
-        }
-    internal, internal_error = _internal_capture(binding)
-    if internal is not None:
-        return internal, "qt-grab", internal_error, {
-            "external_error": external_error,
-            "external_enabled": binding.recorder.external_screenshots,
-            "dimensions": [internal.width(), internal.height()],
-        }
-    return None, "none", (
-        f"grim: {external_error}; qt-grab: {internal_error}"
-    ), {
-        "external_error": external_error,
-        "internal_error": internal_error,
-        "external_enabled": binding.recorder.external_screenshots,
+    label: str,
+    *,
+    target: str,
+    detected: str,
+) -> tuple[bool, list[int] | None]:
+    """Verify compositor-visible wallpaper separately from internal rendering."""
+    prefix = f"{binding.name}:{label}"
+    failures: list[str] = []
+    verified: list[dict[str, Any]] = []
+    unverified: list[str] = []
+    data: dict[str, Any] = {
+        "external_enabled": recorder.external_screenshots,
     }
+    external_dimensions: list[int] | None = None
+    if recorder.external_screenshots:
+        first, external_error = _external_capture(binding.name)
+        external_data: dict[str, Any] = {"enabled": True}
+        if first is None:
+            external_data["error"] = external_error
+            unverified.append(f"внешний снимок недоступен: {external_error}")
+        else:
+            external_dimensions = [first.width(), first.height()]
+            stats, image_ok = _nonempty_stats(first)
+            screenshot = recorder.add_screenshot(
+                first, f"{binding.name}-{label}-visible-grim"
+            )
+            external_data.update(
+                {
+                    "dimensions": [first.width(), first.height()],
+                    "stats": stats,
+                    "screenshot": screenshot,
+                }
+            )
+            _pump_events(800)
+            _require_binding_alive(binding)
+            second, second_error = _external_capture(binding.name)
+            if second is None:
+                external_data["second_error"] = second_error
+                if not image_ok:
+                    failures.append(f"внешний снимок пуст: {stats}")
+                else:
+                    unverified.append(
+                        f"повторный внешний снимок недоступен: {second_error}"
+                    )
+            elif first.size() != second.size():
+                external_data["motion"] = {"error": "frame size changed"}
+                failures.append("внешний снимок изменил размер между кадрами")
+            else:
+                diff = _diff_stats(
+                    _animation_roi(_analysis_image(first)),
+                    _animation_roi(_analysis_image(second)),
+                )
+                motion_ok = (
+                    diff["changed_pct"] >= 0.5 and diff["max"] > NOISE_FLOOR
+                )
+                external_data["motion"] = {"source": "grim", **diff}
+                if not image_ok:
+                    failures.append(f"внешний снимок пуст: {stats}")
+                elif not motion_ok:
+                    failures.append(
+                        "внешний снимок не показывает движение обоев: "
+                        + json.dumps(diff, ensure_ascii=False)
+                    )
+                else:
+                    verified.append(
+                        {
+                            "method": "external-screenshot",
+                            "status": "verified",
+                            "stats": stats,
+                            "motion": diff,
+                        }
+                    )
+        data["external"] = external_data
+    else:
+        data["external"] = {
+            "enabled": False,
+            "error": "внешние снимки отключены (--external-screenshots)",
+        }
+        unverified.append("внешние снимки отключены (--external-screenshots)")
+
+    logical_size = None
+    if shiboken6.isValid(binding.screen):
+        width = binding.screen.size().width()
+        height = binding.screen.size().height()
+        if width > 0 and height > 0:
+            logical_size = (width, height)
+    if target == "hyprland" or detected == "hyprland":
+        layer_result = _hyprland_layer_visibility(
+            binding.name, binding.scope, logical_size
+        )
+        artifact = recorder.add_layer_order(
+            {
+                "screen": binding.name,
+                "label": label,
+                "result": layer_result,
+            },
+            f"{binding.name}-{label}",
+        )
+        layer_data = dict(layer_result)
+        layer_data["artifact"] = artifact
+        data["layer_order"] = layer_data
+        layer_status = layer_result.get("status")
+        if layer_status == "blocked":
+            names = ", ".join(
+                str(item.get("namespace"))
+                for item in layer_result.get("blockers", [])
+            )
+            failures.append(
+                f"порядок слоёв Hyprland перекрывает обои: {names}"
+            )
+        elif layer_status == "verified":
+            verified.append(
+                {
+                    "method": "hyprland-layer-order",
+                    "status": "verified",
+                    "layer": layer_result.get("layer"),
+                }
+            )
+        else:
+            unverified.append(
+                "порядок слоёв Hyprland не подтверждён: "
+                + str(layer_result.get("reason", "нет данных"))
+            )
+    else:
+        data["layer_order"] = {
+            "source": "hyprctl -j layers",
+            "status": "unverified",
+            "reason": f"диагностика порядка слоёв Hyprland недоступна для {target}",
+        }
+        unverified.append(f"порядок слоёв не проверяется для {target}")
+
+    status, check_status, detail = visibility_decision(
+        failures, verified, unverified
+    )
+    data.update(
+        {
+            "status": status,
+            "verified_methods": verified,
+            "unverified_methods": unverified,
+            "failures": failures,
+        }
+    )
+    recorder.summary["visibility"][binding.name] = {
+        "label": label,
+        "status": status,
+        "detail": detail,
+        "methods": verified,
+        "time": _iso_now(),
+    }
+    coverage = recorder.summary["coverage"]
+    if status == "verified":
+        coverage["visibility_verified"] = True
+    elif status == "unverified":
+        coverage["visibility_unverified_observed"] = True
+    recorder.check(
+        f"{prefix}:visibility",
+        check_status == "PASS",
+        detail,
+        data,
+        status=check_status,
+    )
+    recorder._write_summary()
+    return check_status != "FAIL", external_dimensions
 
 
 def _motion_diff(binding: ScreenBinding) -> tuple[dict[str, Any], bool, str]:
@@ -832,28 +1232,18 @@ def _motion_diff(binding: ScreenBinding) -> tuple[dict[str, Any], bool, str]:
         image, internal_error = _internal_capture(binding)
         if image is not None:
             return image, "qt-grab", None
-        if not binding.recorder.external_screenshots:
-            return None, "none", (
-                f"qt-grab: {internal_error}; "
-                "внешние снимки отключены (--external-screenshots)"
-            )
-        image, external_error = _external_capture(binding.name)
-        if image is not None:
-            return image, "grim", None
-        return None, "none", (
-            f"qt-grab: {internal_error}; grim: {external_error}"
-        )
+        return None, "none", f"qt-grab: {internal_error}"
 
     first, source, error = capture()
     if first is None:
-        return {"error": error}, False, "none"
+        return {"error": error}, False, "qt-grab"
     _pump_events(800)
     _require_binding_alive(binding)
     second, source2, error2 = capture()
-    if second is None or source2 != source:
-        return {"error": error2 or "capture source changed"}, False, source
+    if second is None:
+        return {"error": error2}, False, "qt-grab"
     if first.size() != second.size():
-        return {"error": "frame size changed"}, False, source
+        return {"error": "frame size changed"}, False, "qt-grab"
     diff = _diff_stats(
         _animation_roi(_analysis_image(first)),
         _animation_roi(_analysis_image(second)),
@@ -880,6 +1270,8 @@ def _validate_binding(
     *,
     motion: bool,
     compositor_outputs: dict[str, Any],
+    target: str,
+    detected: str,
 ) -> bool:
     prefix = f"{binding.name}:{label}"
     all_ok = True
@@ -943,8 +1335,13 @@ def _validate_binding(
     image_ok = False
     for attempt in range(3):
         _require_binding_alive(binding)
-        image, source, capture_error, capture_data = _capture_for_check(binding)
+        image, capture_error = _internal_capture(binding)
         if image is not None:
+            source = "qt-grab"
+            capture_data = {
+                "dimensions": [image.width(), image.height()],
+                "external_enabled": binding.recorder.external_screenshots,
+            }
             stats, image_ok = _nonempty_stats(image)
             if image_ok:
                 break
@@ -952,8 +1349,16 @@ def _validate_binding(
             _pump_events(450)
             _require_binding_alive(binding)
     if image is None:
+        source = "none"
+        capture_data = {
+            "internal_error": capture_error,
+            "external_enabled": binding.recorder.external_screenshots,
+        }
         all_ok &= recorder.check(
-            f"{prefix}:frame", False, f"кадр не получен: {capture_error}", capture_data
+            f"{prefix}:render",
+            False,
+            f"внутренний кадр не получен: {capture_error}",
+            capture_data,
         )
     else:
         screenshot = recorder.add_screenshot(
@@ -962,9 +1367,9 @@ def _validate_binding(
         )
         capture_data["screenshot"] = screenshot
         all_ok &= recorder.check(
-            f"{prefix}:frame",
+            f"{prefix}:render",
             image_ok,
-            f"source={source}, size={image.width()}x{image.height()}, "
+            f"внутренний рендер, source={source}, size={image.width()}x{image.height()}, "
             f"colored={stats['colored_pct']:.1f}%, colors={stats['colors']}",
             {**capture_data, "stats": stats, "source": source},
         )
@@ -986,11 +1391,19 @@ def _validate_binding(
                     _require_binding_alive(binding)
         _require_binding_alive(binding)
         all_ok &= recorder.check(
-            f"{prefix}:motion",
+            f"{prefix}:render:motion",
             motion_ok,
             f"source={motion_source}, " + json.dumps(motion_data, ensure_ascii=False),
             motion_data,
         )
+    visibility_ok, external_dimensions = _check_binding_visibility(
+        recorder,
+        binding,
+        label,
+        target=target,
+        detected=detected,
+    )
+    all_ok &= visibility_ok
     # Estimate actual output scale from external screenshot / compositor info.
     _require_binding_alive(binding)
     candidates: dict[str, float | None] = {
@@ -998,9 +1411,13 @@ def _validate_binding(
         "compositor": _output_scale_for(binding.name, compositor_outputs),
         "screenshot": None,
     }
-    if source == "grim" and image is not None and width > 0 and height > 0:
-        sx = image.width() / width
-        sy = image.height() / height
+    if (
+        external_dimensions is not None
+        and width > 0
+        and height > 0
+    ):
+        sx = external_dimensions[0] / width
+        sy = external_dimensions[1] / height
         if abs(sx - sy) <= 0.03:
             candidates["screenshot"] = round((sx + sy) / 2.0, 3)
     for candidate in (
@@ -1027,6 +1444,9 @@ def _validate_binding(
             "last_motion": motion_data,
             "last_motion_passed": motion_ok,
             "last_state": state_ok,
+            "last_visibility": recorder.summary["visibility"].get(
+                binding.name, {}
+            ).get("status"),
         },
     )
     recorder.event(
@@ -1039,6 +1459,9 @@ def _validate_binding(
         capture_source=source,
         image_ok=image_ok,
         motion_ok=motion_ok,
+        visibility=recorder.summary["visibility"].get(
+            binding.name, {}
+        ).get("status"),
     )
     return all_ok
 
@@ -1256,6 +1679,8 @@ def _run_live(args: argparse.Namespace) -> int:
                         label,
                         motion=motion,
                         compositor_outputs=compositor.get("outputs", {}),
+                        target=args.target,
+                        detected=detected,
                     )
                 except ScreenGone as error:
                     recorder.event(
@@ -1427,6 +1852,8 @@ def _run_live(args: argparse.Namespace) -> int:
                             "changed",
                             motion=True,
                             compositor_outputs=compositor.get("outputs", {}),
+                            target=args.target,
+                            detected=detected,
                         )
                     except ScreenGone as error:
                         recorder.event(
@@ -1451,6 +1878,8 @@ def _run_live(args: argparse.Namespace) -> int:
                             "after_wake",
                             motion=True,
                             compositor_outputs=compositor.get("outputs", {}),
+                            target=args.target,
+                            detected=detected,
                         )
                         wake_checked += 1
                     except ScreenGone as error:
@@ -1511,7 +1940,8 @@ def _run_live(args: argparse.Namespace) -> int:
         if code == 2:
             print(
                 "Неполное покрытие: нужны масштабы 125/150/175%, второй монитор, "
-                "переподключение, сон/возврат и освобождение ресурсов.",
+                "переподключение, сон/возврат, освобождение ресурсов и "
+                "подтверждённая видимость обоев.",
                 flush=True,
             )
         return code
@@ -1541,7 +1971,8 @@ def _run_live(args: argparse.Namespace) -> int:
         if code == 2:
             print(
                 "Неполное покрытие: нужны масштабы 125/150/175%, второй монитор, "
-                "переподключение, сон/возврат и освобождение ресурсов.",
+                "переподключение, сон/возврат, освобождение ресурсов и "
+                "подтверждённая видимость обоев.",
                 flush=True,
             )
         return code

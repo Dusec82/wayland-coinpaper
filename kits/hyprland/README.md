@@ -1,6 +1,6 @@
 # Coinpaper Wayland · live W3 verification kit · Hyprland
 
-Standalone kit for an agreed live check of the Aurora background layer in a Hyprland test session. The kit does not start itself, install packages or change Hyprland settings, system wallpaper, autostart or user services. During the check it maps Layer Shell background layers and saves results to `results/`; resources are released on exit.
+Standalone kit for an agreed live check of the Aurora wallpaper layer in a Hyprland test session. The kit does not start itself, install packages or change Hyprland settings, system wallpaper, autostart or user services. During the check it maps Layer Shell `bottom` layers and saves results to `results/`; resources are released on exit.
 
 ## Contents
 
@@ -15,7 +15,7 @@ Standalone kit for an agreed live check of the Aurora background layer in a Hypr
 - Hyprland session with a working Wayland display (`WAYLAND_DISPLAY`); use an agreed test session or profile.
 - Python 3 with PySide6/Qt Quick 6.12.1, `g++`, `pkg-config`, Qt 6 headers and `layer-shell-qt`.
 - Internal `QQuickWindow::grabWindow()` frames are used by default and do not capture other windows. External `grim` screenshots are enabled only explicitly with `--external-screenshots`.
-- Read-only `hyprctl -j monitors` and `hyprctl -j version` are used for output scales; no settings are changed. If unavailable, scale is estimated from `QScreen`/Qt DPR (and an external screenshot with `--external-screenshots`).
+- Read-only `hyprctl -j monitors`, `hyprctl -j version` and `hyprctl -j layers` are used for output scales and layer order; no settings are changed. If unavailable, scale is estimated from `QScreen`/Qt DPR (and an external screenshot with `--external-screenshots`), and visibility is marked unverified.
 - No network is used.
 
 The kit refuses to run when the detected compositor does not match its Hyprland target; a foreign compositor is recorded as a failed check. The active compositor is determined from `XDG_CURRENT_DESKTOP` and its runtime marker (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK` or `NIRI_SOCKET`); an inherited marker from an outer nested session is ignored when `XDG_CURRENT_DESKTOP` uniquely identifies the active compositor and its marker is present. A contradictory environment (several recognised compositors, missing marker for the indicated compositor, an unrecognised desktop, or several markers without an unambiguous `XDG_CURRENT_DESKTOP`) yields `unknown` and a failed check instead of a false PASS.
@@ -46,19 +46,22 @@ Useful options: `--duration 300` sets observation time in seconds (default 180);
    - `summary.json` — full checks, events and coverage;
    - `report.md` — concise report;
    - `run.log`, `events.jsonl` — log and events;
-   - `screenshots/` — screen captures (source recorded in the report).
+   - `screenshots/` — screen captures (source recorded in the report);
+   - `layers/` — Hyprland layer-order diagnostics from `hyprctl -j layers`.
 
 Exit codes: `0` — all executed checks passed (and full coverage with `--require-full`); `1` — a check failed; `2` — checks passed but required coverage was not observed with `--require-full`. Share the `results/` folder locally with the coordinator; do not publish it if it contains personal data.
 
 ## Checks
 
 - Aurora BTC/USD/24H startup using the Core v0.1.0 fixture without network;
-- for every `QScreen`: layer creation, engine logical size matching the screen, `output_scale == 1.0` (no double scaling), non-empty frame and motion at constant price;
+- for every `QScreen`: `bottom` layer creation, engine logical size matching the screen, `output_scale == 1.0` (no double scaling), non-empty internal frame and motion at constant price (`render`/`render:motion`);
+- actual wallpaper visibility separate from internal rendering (`visibility`): Hyprland layer order from `hyprctl -j layers`; occlusion by a same-level layer or an opaque full-output upper layer yields FAIL, missing data yields explicit `UNVERIFIED`; with `--external-screenshots` visibility is additionally confirmed by two external `grim` captures;
 - output scale/geometry changes: re-synchronization, scale estimate from `hyprctl`/Qt DPR (and external screenshot with `--external-screenshots`), coverage of 125%, 150%, 175%;
 - simultaneous multi-monitor: separate engine and adapter per screen;
 - monitor disconnect/reconnect: dismissed layer, adapter close, `QQuickView` destruction after deferred deletion, signal cleanup and new adapter creation; reconnect counts only when an output with the same name returns, adding a different output does not count as reconnect;
 - sleep/wake: wall-clock vs monotonic jump detection and frame/motion verification after wake;
-- final release of all screen resources and absence of critical QML/shader messages.
+- final release of all screen resources and absence of critical QML/shader messages;
+- full `--require-full` coverage requires confirmed visibility (`visibility_confirmed`) and is not granted from `grabWindow()` alone.
 
 ## Limitations
 
@@ -66,4 +69,4 @@ Exit codes: `0` — all executed checks passed (and full coverage with `--requir
 - The kit does not change scale, monitor configuration, wallpaper or system settings. Scale, monitor and sleep events are triggered by the tester.
 - Sleep/wake detection relies on wall-clock versus monotonic time; if a VM or clock setup does not produce that jump, `coverage.sleep_wake_observed` stays `false`.
 - External `grim` captures are enabled only by `--external-screenshots` and may include private windows. By default only internal layer frames are saved; results stay local.
-- Focus and input interception were verified separately in W2 in isolated Sway; this kit focuses on W3.
+- Focus and input interception were verified separately in W2 in isolated Sway; this kit focuses on W3. The `bottom` layer sits above the system `background` regardless of surface creation order and below normal windows; the standard level is supported by Hyprland, Sway and Niri, but live Niri checks and repeated Hyprland hardware verification remain for the coordinator and user.
