@@ -26,6 +26,10 @@ def __getattr__(name: str):
             "InstanceError": InstanceError,
             "SingleInstance": SingleInstance,
         }[name]
+    if name == "SystemTray":
+        from .tray import SystemTray
+
+        return SystemTray
     raise AttributeError(
         f"module {__name__!r} has no attribute {name!r}"
     )
@@ -39,6 +43,7 @@ __all__ = [
     "WallpaperRuntime",
     "InstanceError",
     "SingleInstance",
+    "SystemTray",
     "MonitorSettings",
     "Settings",
     "SettingsController",

@@ -168,6 +168,108 @@ class ApplicationProcessTests(unittest.TestCase):
             other["QT_WAYLAND_SHELL_INTEGRATION"], "layer-shell"
         )
 
+    def test_default_tray_falls_back_without_watcher(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="coinpaper-notray-") as tmp:
+            root = Path(tmp)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "HOME": str(root / "home"),
+                    "XDG_RUNTIME_DIR": str(root / "run"),
+                    "XDG_CONFIG_HOME": str(root / "config"),
+                    "XDG_CACHE_HOME": str(root / "cache"),
+                    "XDG_STATE_HOME": str(root / "state"),
+                    "QT_QPA_PLATFORM": "offscreen",
+                    "DBUS_SESSION_BUS_ADDRESS": (
+                        "unix:path=" + str(root / "no-session-bus")
+                    ),
+                    "PYTHONPATH": str(PROJECT_ROOT)
+                    + (
+                        os.pathsep + env["PYTHONPATH"]
+                        if env.get("PYTHONPATH")
+                        else ""
+                    ),
+                }
+            )
+            env.pop("WAYLAND_DISPLAY", None)
+            env.pop("DISPLAY", None)
+            for name in ("home", "run", "config", "cache", "state"):
+                (root / name).mkdir(mode=0o700)
+            socket_path = root / "run" / "coinpaper-wayland.sock"
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "coinpaper_wayland.application",
+                    "run",
+                    "--core-dir",
+                    str(self.core_dir),
+                    "--adapter",
+                    "offscreen",
+                    "--offline",
+                ],
+                cwd=PROJECT_ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+
+            def client(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "coinpaper_wayland.application",
+                        *args,
+                    ],
+                    cwd=PROJECT_ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+
+            try:
+                deadline = time.monotonic() + 15.0
+                response = None
+                while time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        output, error = process.communicate()
+                        self.fail(
+                            "primary exited early: "
+                            f"{process.returncode} {output} {error}"
+                        )
+                    if socket_path.exists():
+                        probe = client("status")
+                        if probe.returncode == 0:
+                            response = json.loads(probe.stdout)
+                            break
+                    time.sleep(0.1)
+                self.assertIsNotNone(response)
+                self.assertTrue(response["tray_enabled"])
+                self.assertFalse(response["tray_available"])
+                self.assertFalse(response["tray_visible"])
+                self.assertIsNone(response["tray_error"])
+                self.assertEqual(client("pause").returncode, 0)
+                paused = json.loads(client("status").stdout)
+                self.assertTrue(paused["default_paused"])
+                self.assertEqual(client("resume").returncode, 0)
+                self.assertEqual(client("quit").returncode, 0)
+                self.assertEqual(process.wait(timeout=10), 0)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=5)
+                if process.stdout is not None:
+                    process.stdout.close()
+                if process.stderr is not None:
+                    process.stderr.close()
+
     def test_running_process_ipc_single_instance_and_window_lifecycle(
         self,
     ) -> None:
@@ -224,6 +326,7 @@ class ApplicationProcessTests(unittest.TestCase):
                 "--adapter",
                 "offscreen",
                 "--offline",
+                "--no-tray",
             ]
 
             def client(*args: str) -> subprocess.CompletedProcess[str]:
@@ -283,6 +386,9 @@ class ApplicationProcessTests(unittest.TestCase):
                 self.assertFalse(screen["paused"])
                 self.assertFalse(screen["released"])
                 self.assertFalse(initial["settings_window_visible"])
+                self.assertFalse(initial["tray_enabled"])
+                self.assertFalse(initial["tray_available"])
+                self.assertFalse(initial["tray_visible"])
 
                 idle = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 idle.settimeout(2.0)

@@ -40,6 +40,7 @@ class WallpaperRuntime:
         feeds: QuoteService | None = None,
         offline: bool = False,
         app=None,
+        enable_tray: bool = True,
     ) -> None:
         self.core_dir = Path(core_dir)
         self.app = app
@@ -64,6 +65,7 @@ class WallpaperRuntime:
         except SettingsError as error:
             settings = Settings()
             self.settings_error = str(error)
+        self.language = settings.language
         self.settings_controller = SettingsController(self.store)
         self.session = DisplaySession(
             self.core_dir,
@@ -87,6 +89,35 @@ class WallpaperRuntime:
             raise
         self._settings_window = None
         self._closed = False
+        self.enable_tray = bool(enable_tray)
+        self.tray = None
+        self.tray_error: str | None = None
+        if self.enable_tray:
+            try:
+                from .tray import SystemTray
+
+                self.tray = SystemTray(self, enabled=True, parent=self.app)
+            except Exception as error:
+                self.tray_error = str(error)
+                self.tray = None
+        self._tray_screen_connections: list[tuple[object, object]] = []
+        if self.tray is not None and self.tray.available:
+            try:
+                from PySide6.QtGui import QGuiApplication
+
+                gui = QGuiApplication.instance()
+                if gui is not None:
+                    for signal in (gui.screenAdded, gui.screenRemoved):
+                        handler = self._on_tray_screens_changed
+                        try:
+                            signal.connect(handler)
+                        except (RuntimeError, TypeError):
+                            continue
+                        self._tray_screen_connections.append(
+                            (signal, handler)
+                        )
+            except Exception:
+                pass
 
     @property
     def settings_window(self):
@@ -110,6 +141,10 @@ class WallpaperRuntime:
                 Qt.WidgetAttribute.WA_DeleteOnClose, True
             )
             window.destroyed.connect(self._settings_window_destroyed)
+            try:
+                window.saved.connect(self._settings_saved)
+            except (AttributeError, TypeError):
+                pass
             self._settings_window = window
         try:
             window.show()
@@ -122,6 +157,23 @@ class WallpaperRuntime:
 
     def _settings_window_destroyed(self, *_args) -> None:
         self._settings_window = None
+
+    def _settings_saved(self, settings: Settings) -> None:
+        self.language = settings.language
+        self._refresh_tray()
+
+    def _refresh_tray(self) -> None:
+        tray = self.tray
+        if tray is None:
+            return
+        try:
+            tray.refresh()
+            self.tray_error = None
+        except Exception as error:
+            self.tray_error = str(error)
+
+    def _on_tray_screens_changed(self, *_args) -> None:
+        self._refresh_tray()
 
     def close_settings_window(self) -> None:
         window = self._settings_window
@@ -146,12 +198,15 @@ class WallpaperRuntime:
 
     def set_paused(self, name: str, paused: bool) -> None:
         self.session.set_paused(name, paused)
+        self._refresh_tray()
 
     def pause_all(self) -> None:
         self.session.pause_all()
+        self._refresh_tray()
 
     def resume_all(self) -> None:
         self.session.resume_all()
+        self._refresh_tray()
 
     @property
     def default_paused(self) -> bool:
@@ -188,6 +243,17 @@ class WallpaperRuntime:
             "screen_errors": list(self.session.screen_errors),
             "default_paused": self.session.default_paused,
             "settings_window_visible": self.settings_window_visible(),
+            "language": self.language,
+            "tray_enabled": self.enable_tray,
+            "tray_available": bool(
+                self.tray is not None
+                and getattr(self.tray, "available", False)
+            ),
+            "tray_visible": bool(
+                self.tray is not None
+                and getattr(self.tray, "visible", False)
+            ),
+            "tray_error": self.tray_error,
         }
 
     def _schedule_quit(self) -> None:
@@ -197,6 +263,9 @@ class WallpaperRuntime:
         application = self.app or QApplication.instance()
         if application is not None:
             QTimer.singleShot(0, application.quit)
+
+    def request_quit(self) -> None:
+        self._schedule_quit()
 
     def handle_command(self, line: str) -> str:
         try:
@@ -213,25 +282,25 @@ class WallpaperRuntime:
                 return "OK settings"
             if command == "pause":
                 if target is not None:
-                    self.session.set_paused(target, True)
+                    self.set_paused(target, True)
                     return f"OK pause {target}"
-                self.session.pause_all()
+                self.pause_all()
                 return "OK pause"
             if command == "resume":
                 if target is not None:
-                    self.session.set_paused(target, False)
+                    self.set_paused(target, False)
                     return f"OK resume {target}"
-                self.session.resume_all()
+                self.resume_all()
                 return "OK resume"
             if command == "toggle-pause":
                 if target is not None:
                     value = not self.session.is_paused(target)
-                    self.session.set_paused(target, value)
+                    self.set_paused(target, value)
                     return f"OK toggle-pause {target} {value}"
                 if self.session.any_paused():
-                    self.session.resume_all()
+                    self.resume_all()
                     return "OK toggle-pause False"
-                self.session.pause_all()
+                self.pause_all()
                 return "OK toggle-pause True"
             if command == "status":
                 return "OK " + json.dumps(
@@ -240,7 +309,7 @@ class WallpaperRuntime:
             if command == "ping":
                 return "OK pong"
             if command in ("quit", "stop"):
-                self._schedule_quit()
+                self.request_quit()
                 return "OK quit"
             if command == "close-settings":
                 self.close_settings_window()
@@ -253,6 +322,19 @@ class WallpaperRuntime:
         if self._closed:
             return
         self._closed = True
+        for signal, handler in self._tray_screen_connections:
+            try:
+                signal.disconnect(handler)
+            except (RuntimeError, TypeError):
+                pass
+        self._tray_screen_connections.clear()
+        tray = self.tray
+        self.tray = None
+        if tray is not None:
+            try:
+                tray.close()
+            except Exception:
+                pass
         self.close_settings_window()
         self.session.close()
         self.feeds.close()
@@ -339,6 +421,7 @@ def _run_primary(args, guard: SingleInstance) -> int:
             settings_path=Path(args.settings) if args.settings else None,
             offline=args.offline,
             app=application,
+            enable_tray=not args.no_tray,
         )
         guard.start_qt_server(runtime.handle_command, application)
         for signum in (signal.SIGINT, signal.SIGTERM):
@@ -393,6 +476,11 @@ def main(argv: list[str] | None = None) -> int:
         default="layer-shell",
     )
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument(
+        "--no-tray",
+        action="store_true",
+        help="disable the system tray icon and use IPC controls only",
+    )
     args = parser.parse_args(argv)
     if args.command != "run":
         return _client_command(args)

@@ -384,6 +384,7 @@ class SettingsTests(unittest.TestCase):
             cache_dir=self.root / "runtime-cache",
             offline=True,
             app=self.app,
+            enable_tray=False,
         )
         try:
             self.app.processEvents()
