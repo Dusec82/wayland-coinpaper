@@ -30,7 +30,8 @@ from .check_w1 import (
     _diff_stats,
     _frame_statistics,
 )
-from .core import CORE_COMMIT, CORE_TAG
+from .core import W3_CORE_COMMIT as CORE_COMMIT
+from .core import W3_CORE_TAG as CORE_TAG
 from .engine import RenderEngine
 
 KIT_VERSION = "w3-live-4"

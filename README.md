@@ -4,13 +4,13 @@
 
 Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output and W3 Sway scaling/monitor checks are implemented. Hyprland and Niri verification, W4–W5 and production desktop integration remain open.
 
-The first prototype uses Coinpaper Core v0.1.0, Aurora and offline market fixtures. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged.
+The prototype uses Coinpaper Core v0.1.1-alpha.2, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The accepted W3 live kits stay pinned to Core v0.1.0.
 
 ## W1 offscreen prototype
 
 The adapter-independent `RenderEngine` loads Core `Stage.qml` directly and receives the scene, normalized quote data, time, logical size and output scale. It exposes a Qt Quick render surface to display adapters and supports resize, pause, resume and release. The W1 `OffscreenAdapter` uses that surface only for the isolated check.
 
-- Core source: Coinpaper Core tag `v0.1.0`, commit `923214f2616c45e850d37b888d596a8f38abae88`. The check verifies the annotated tag and full commit, then exports the files listed in `runtime.txt` from Git objects into a temporary directory. Core files are not copied into this repository and are not edited.
+- Core source: Coinpaper Core tag `v0.1.1-alpha.2`, commit `7c8812ad4e3027c4176538f66d07e3e0ebdb33b7`. The check verifies the annotated tag and full commit, then exports the files listed in `runtime.txt` from Git objects into a temporary directory. Core files are not copied into this repository and are not edited.
 - Data: deterministic offline BTC/USD 24H Coinbase fixture `fixtures/btc_24h.json` with time fixed at `2024-07-12T09:00:00Z`. No network, real wallpaper or Layer Shell code is used.
 - Scenes are not duplicated: Aurora, its shaders and market parsing come from the exported Core.
 
@@ -120,7 +120,7 @@ Ready-to-run archives for coordinated hardware testing can be built from this re
 python3 tools/build-w3-kits.py
 ```
 
-The build verifies Core `v0.1.0` (`923214f...`) and writes locally ignored archives to `dist/`:
+The build verifies Core `v0.1.0` (`923214f...`) for the accepted W3 kits and writes locally ignored archives to `dist/`:
 
 - `dist/coinpaper-wayland-w3-hyprland-kit.zip`
 - `dist/coinpaper-wayland-w3-niri-kit.zip`

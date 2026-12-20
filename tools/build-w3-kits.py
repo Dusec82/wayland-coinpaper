@@ -16,7 +16,11 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from coinpaper_wayland.core import CORE_COMMIT, CORE_TAG, export_core
+from coinpaper_wayland.core import (
+    W3_CORE_COMMIT as CORE_COMMIT,
+    W3_CORE_TAG as CORE_TAG,
+    export_core,
+)
 from coinpaper_wayland.live_check import KIT_VERSION
 
 DIST_DIR = PROJECT_ROOT / "dist"
@@ -140,7 +144,12 @@ def main() -> int:
         print(f"fixture missing: {FIXTURE}", file=sys.stderr)
         return 1
     with tempfile.TemporaryDirectory(prefix="coinpaper-kit-core-") as temporary:
-        core_dir = export_core(CORE_REPO, Path(temporary) / "core")
+        core_dir = export_core(
+            CORE_REPO,
+            Path(temporary) / "core",
+            tag=CORE_TAG,
+            commit=CORE_COMMIT,
+        )
         write_manifest(core_dir)
         archives = [build_kit(target, core_dir) for target in TARGETS]
     checksums = DIST_DIR / "coinpaper-wayland-w3-kits.sha256"
