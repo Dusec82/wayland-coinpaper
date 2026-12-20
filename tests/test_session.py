@@ -36,7 +36,10 @@ class FakeEngine:
         self.width = width
         self.height = height
         self.scale = scale
-        self.time_ms = time_ms
+        self.auto_time = time_ms is None
+        self.time_ms = (
+            time.time() * 1000.0 if time_ms is None else time_ms
+        )
         self.city = city
         self.surface = FakeSurface()
         self._released = False
@@ -52,6 +55,15 @@ class FakeEngine:
     def clear_data(self) -> None:
         self._data = None
         self.clears += 1
+
+    def refresh_time(self) -> float:
+        if self.auto_time:
+            self.time_ms = time.time() * 1000.0
+        return self.time_ms
+
+    def set_time(self, time_ms: float) -> None:
+        self.auto_time = False
+        self.time_ms = float(time_ms)
 
     def set_scene(self, scene: str) -> None:
         self.scene = scene
@@ -328,6 +340,34 @@ class DisplaySessionTests(unittest.TestCase):
         entry = session.attach_screen(fake_screen("LEFT"))
         self.assertGreaterEqual(entry.engine.time_ms, before - 1.0)
         self.assertLessEqual(entry.engine.time_ms, after + 1.0)
+        session.close()
+
+    def test_auto_clock_refreshes_on_poll_and_set_time_pins(self) -> None:
+        with patch(
+            "coinpaper_wayland.session.time.time", return_value=1000.0
+        ):
+            session = DisplaySession(
+                "/nonexistent/core",
+                fixture={"symbol": "BTC"},
+                adapter_factory=lambda engine, screen, name: FakeAdapter(
+                    engine, screen, name
+                ),
+            )
+            entry = session.attach_screen(fake_screen("LEFT"))
+            self.assertTrue(entry.engine.auto_time)
+            self.assertEqual(entry.engine.time_ms, 1000.0 * 1000.0)
+        with patch(
+            "coinpaper_wayland.session.time.time", return_value=1060.0
+        ):
+            session.poll()
+            self.assertEqual(entry.engine.time_ms, 1060.0 * 1000.0)
+        with patch(
+            "coinpaper_wayland.session.time.time", return_value=2000.0
+        ):
+            session.set_time(1060.0 * 1000.0)
+            session.poll()
+            self.assertFalse(entry.engine.auto_time)
+            self.assertEqual(entry.engine.time_ms, 1060.0 * 1000.0)
         session.close()
 
 

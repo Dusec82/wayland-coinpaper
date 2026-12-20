@@ -73,8 +73,9 @@ class RenderEngine:
         self._height = _positive(height, "height")
         self._scale = _positive(scale, "scale")
         self._city = _validate_city(city)
+        self._auto_time = time_ms is None
         self._time_ms = (
-            time.time() * 1000.0 if time_ms is None else float(time_ms)
+            time.time() * 1000.0 if self._auto_time else float(time_ms)
         )
         if not math.isfinite(self._time_ms):
             raise ValueError("time_ms must be finite")
@@ -148,6 +149,19 @@ class RenderEngine:
         if self._released or self._stage is None:
             raise RuntimeError("RenderEngine has been released")
 
+    def _sync_auto_time(self) -> None:
+        if not self._auto_time or self._released or self._stage is None:
+            return
+        value = time.time() * 1000.0
+        self._time_ms = value
+        self._stage.setProperty("now", value)
+
+    def refresh_time(self) -> float:
+        """Update the automatic wall clock and return milliseconds."""
+        self._require_active()
+        self._sync_auto_time()
+        return self._time_ms
+
     @property
     def surface(self) -> QQuickView | None:
         """Qt Quick surface for the display adapter; None after release."""
@@ -170,6 +184,7 @@ class RenderEngine:
                  period: str = "24H") -> None:
         """Normalize snapshot data through Core Market.js and pass it to Stage."""
         self._require_active()
+        self._sync_auto_time()
         if isinstance(raw_json, dict):
             raw = json.dumps(raw_json, separators=(",", ":"))
         elif isinstance(raw_json, str):
@@ -207,6 +222,7 @@ class RenderEngine:
         value = float(time_ms)
         if not math.isfinite(value):
             raise ValueError("time_ms must be finite")
+        self._auto_time = False
         self._time_ms = value
         self._stage.setProperty("now", value)
 
@@ -237,6 +253,7 @@ class RenderEngine:
         """Return observable scene and geometry values for checks/adapters."""
         if self._released or self._stage is None:
             return {"released": True, "paused": self._paused}
+        self._sync_auto_time()
         stage = self._stage
         front = stage.property("front")
         front_item = None

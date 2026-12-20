@@ -150,7 +150,7 @@ Each `(symbol, period)` pair owns one `QuoteChannel`. All subscribers (monitors 
 
 When a screen changes asset or period, `DisplaySession.select_asset()`, `select_period()` or `select_pair()` clears the old quote and rebinds the screen to the new shared channel. The previous subscription is removed, the channel is stopped (including an in-flight subprocess) when its last subscriber leaves, and queued responses from the old channel or old pair are ignored. Disconnecting a monitor unsubscribes it and releases unused channels while retaining per-screen selections for the session. Network failure keeps the last quote and graph; Core scene stale marking (`STALE DATA` after 15 minutes) remains active, and the next scheduled refresh after connectivity returns updates the quote automatically. The existing fixed-fixture mode (`DisplaySession(fixture=...)` without `feeds`) remains unchanged for W1–W4.1 checks.
 
-When `time_ms` is omitted, `RenderEngine` and `DisplaySession` use the current wall-clock time, so a fresh cached quote is accepted at startup without explicit clock injection. The W4.2 check prebuilds the Layer Shell helper before timing-sensitive startup assertions and verifies cached startup with the default clock.
+When `time_ms` is omitted, `RenderEngine` and `DisplaySession` follow the current wall-clock time. `DisplaySession.poll()` (and `RenderEngine.state()`/`set_data()` for the engine) refresh `now` from the wall clock, including offline periods without feed events; `set_time()` or an explicit `time_ms` pins a fixed clock for deterministic tests. The W4.2 check prebuilds the Layer Shell helper before timing-sensitive startup assertions and verifies cached startup with the default clock.
 
 ### Reproducible W4.2 check
 
@@ -173,6 +173,14 @@ The check runs in isolated headless Sway with a private XDG cache/config/runtime
 - unchanged isolated Sway config sentinel and no Qt/QML messages.
 
 Core is read from `../coinpaper-core` by default; override it with `./tools/check-w4.2.sh --core-repo /path/to/coinpaper-core`. Unit tests (`python3 -m unittest discover -s tests -v`) cover XDG path resolution, channel sharing/independence/release, corrupted-cache rejection and repair, and session callback filtering.
+
+The focused automatic-clock regression check runs in an isolated Xvfb/OpenGL stand:
+
+```sh
+./tools/check-w4.2-clock.sh
+```
+
+It advances a mocked wall clock and verifies quote acceptance at +60, +120 and +180 seconds without any external `set_time()`, clock progression during offline periods without feed events, the Core `STALE DATA` state, recovery after the connection resumes, and that an explicit fixed clock stays pinned until manual `set_time()`.
 
 ### W4.2 verified conditions and limitations
 

@@ -63,8 +63,9 @@ class DisplaySession:
             self._symbol = str(symbol)
             self._period = str(period)
         self._default_scene = validate_scene(default_scene)
+        self._auto_time = time_ms is None
         self._time_ms = (
-            time.time() * 1000.0 if time_ms is None else float(time_ms)
+            time.time() * 1000.0 if self._auto_time else float(time_ms)
         )
         self._selections: dict[str, str] = {}
         self._asset_selections: dict[str, str] = {}
@@ -199,7 +200,7 @@ class DisplaySession:
             width=width,
             height=height,
             scale=1.0,
-            time_ms=self._time_ms,
+            time_ms=None if self._auto_time else self._time_ms,
             city=self._city,
         )
         adapter = None
@@ -241,13 +242,32 @@ class DisplaySession:
 
     def poll(self) -> int:
         """Apply queued quote updates to engines on the calling thread."""
+        self._sync_clock()
         if self._feeds is None:
             return 0
         return self._feeds.poll()
 
+    def _sync_clock(self) -> None:
+        if not self._auto_time:
+            return
+        value = time.time() * 1000.0
+        self._time_ms = value
+        for entry in list(self._entries.values()):
+            try:
+                if not entry.engine.state().get("released"):
+                    entry.engine.refresh_time()
+            except RuntimeError:
+                pass
+
+    def refresh_time(self) -> float:
+        """Update the automatic session clock and return milliseconds."""
+        self._sync_clock()
+        return self._time_ms
+
     def set_time(self, time_ms: float) -> None:
         """Update engine clocks for all active screens."""
         value = float(time_ms)
+        self._auto_time = False
         self._time_ms = value
         for entry in list(self._entries.values()):
             if not entry.engine.state().get("released"):
