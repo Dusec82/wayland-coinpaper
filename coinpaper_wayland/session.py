@@ -144,8 +144,25 @@ class DisplaySession:
                 entry.last_data_error = None
             except (ValueError, RuntimeError) as error:
                 entry.last_data_error = str(error)
+                if not entry.engine.has_quote:
+                    entry.engine.set_data_status("unavailable")
 
-        self._feeds.subscribe(name, symbol, period, apply)
+        def apply_status(status: str) -> None:
+            if entry.generation != generation:
+                return
+            if self._entries.get(name) is not entry:
+                return
+            if entry.engine.released:
+                return
+            entry.engine.set_data_status(status)
+
+        self._feeds.subscribe(
+            name,
+            symbol,
+            period,
+            apply,
+            status_callback=apply_status,
+        )
 
     def _update_pair(
         self, name: str, symbol: str, period: str

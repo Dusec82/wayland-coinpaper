@@ -82,6 +82,7 @@ class RenderEngine:
         self._paused = False
         self._released = False
         self._quote: dict[str, Any] | None = None
+        self._data_state = "loading"
 
         assets = json.loads((core_dir / "assets.json").read_text(encoding="utf-8"))
         self._decimals = {
@@ -102,6 +103,7 @@ class RenderEngine:
         self._host = self._view.rootObject()
         if self._host is None:
             raise RuntimeError("Engine host has no root item")
+        self._host.setProperty("dataState", self._data_state)
 
         self._host.setProperty("logicalWidth", self._width)
         self._host.setProperty("logicalHeight", self._height)
@@ -177,6 +179,15 @@ class RenderEngine:
         return self._released
 
     @property
+    def has_quote(self) -> bool:
+        return self._quote is not None
+
+    def _apply_data_state(self, state: str) -> None:
+        self._data_state = state
+        if self._host is not None:
+            self._host.setProperty("dataState", state)
+
+    @property
     def surface(self) -> QQuickView | None:
         """Qt Quick surface for the display adapter; None after release."""
         return self._view
@@ -224,12 +235,25 @@ class RenderEngine:
             raise ValueError("Core Market.read returned an unexpected quote")
         self._quote = quote
         self._stage.setProperty("quote", quote)
+        self._apply_data_state("ready")
 
-    def clear_data(self) -> None:
+    def clear_data(self, status: str = "loading") -> None:
         """Remove the current quote while keeping the scene surface alive."""
         self._require_active()
+        if status not in ("loading", "unavailable"):
+            raise ValueError("status must be 'loading' or 'unavailable'")
         self._quote = None
         self._stage.setProperty("quote", None)
+        self._apply_data_state(status)
+
+    def set_data_status(self, status: str) -> None:
+        """Show pending/unavailable state without hiding a valid quote."""
+        self._require_active()
+        if status not in ("loading", "unavailable"):
+            raise ValueError("status must be 'loading' or 'unavailable'")
+        if self._quote is not None:
+            return
+        self._apply_data_state(status)
 
     def set_time(self, time_ms: float) -> None:
         self._require_active()
@@ -304,6 +328,8 @@ class RenderEngine:
             "exchange": quote.get("exchange"),
             "quote_end": quote.get("end"),
             "stale": stale,
+            "data_state": self._data_state,
+            "has_quote": self._quote is not None,
             "city": (self._city or {}).get("name"),
             "logical_width": float(stage.property("width")),
             "logical_height": float(stage.property("height")),

@@ -7,6 +7,16 @@ Item {
     property real logicalWidth: 480
     property real logicalHeight: 270
     property real outputScale: 1
+    property string dataState: "loading"
+    readonly property bool dataPending: dataState !== "ready"
+    readonly property string dataMessage: dataState === "unavailable"
+        ? "NO QUOTES AVAILABLE" : "LOADING QUOTES..."
+    readonly property int overlayTextSize: Math.max(
+        11,
+        Math.round(
+            Math.min(logicalWidth, logicalHeight) * 0.024 * outputScale
+        )
+    )
     readonly property Item stageItem: loader.item
     width: Math.round(logicalWidth * outputScale)
     height: Math.round(logicalHeight * outputScale)
@@ -22,6 +32,7 @@ Item {
             id: loader
             objectName: "coreStageLoader"
             anchors.fill: parent
+            visible: host.dataState === "ready"
             source: host.sceneSource
             onLoaded: {
                 // Stage.qml has no fixed root size; keep its layout in logical pixels.
@@ -32,6 +43,24 @@ Item {
                 if (status === Loader.Error)
                     console.error("Core Stage failed to load: " + source)
             }
+        }
+    }
+
+    Rectangle {
+        id: dataOverlay
+        anchors.fill: parent
+        z: 100
+        visible: host.dataPending
+        color: "#0b1115"
+
+        Text {
+            anchors.centerIn: parent
+            text: host.dataMessage
+            color: "#dae6ed"
+            opacity: 0.72
+            font.family: "Adwaita Sans"
+            font.pixelSize: host.overlayTextSize
+            font.letterSpacing: host.overlayTextSize * 0.08
         }
     }
 }

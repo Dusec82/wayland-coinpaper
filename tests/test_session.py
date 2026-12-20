@@ -44,6 +44,7 @@ class FakeEngine:
         self.surface = FakeSurface()
         self._released = False
         self._data = None
+        self.data_state = "loading"
         self.clears = 0
         self.state_calls = 0
         self.refresh_calls = 0
@@ -53,10 +54,16 @@ class FakeEngine:
 
     def set_data(self, fixture, *, symbol="BTC", period="24H") -> None:
         self._data = (fixture, symbol, period)
+        self.data_state = "ready"
 
-    def clear_data(self) -> None:
+    def clear_data(self, status: str = "loading") -> None:
         self._data = None
+        self.data_state = status
         self.clears += 1
+
+    def set_data_status(self, status: str) -> None:
+        if self._data is None:
+            self.data_state = status
 
     def refresh_time(self, time_ms=None) -> float:
         self.refresh_calls += 1
@@ -71,6 +78,10 @@ class FakeEngine:
     @property
     def released(self) -> bool:
         return self._released
+
+    @property
+    def has_quote(self) -> bool:
+        return self._data is not None
 
     def set_time(self, time_ms: float) -> None:
         self.auto_time = False
@@ -128,7 +139,7 @@ class FakeFeeds:
     periods = ("1H", "24H", "7D", "30D")
 
     def __init__(self) -> None:
-        self.subscriptions: dict[str, tuple[str, str, object]] = {}
+        self.subscriptions: dict[str, tuple[str, str, object, object]] = {}
         self.unsubscribed: list[str] = []
 
     def validate_symbol(self, symbol: str) -> str:
@@ -141,8 +152,13 @@ class FakeFeeds:
             raise ValueError(period)
         return period
 
-    def subscribe(self, owner, symbol, period, callback):
-        self.subscriptions[owner] = (symbol, period, callback)
+    def subscribe(self, owner, symbol, period, callback, *, status_callback=None):
+        self.subscriptions[owner] = (
+            symbol,
+            period,
+            callback,
+            status_callback,
+        )
 
     def unsubscribe(self, owner: str) -> bool:
         self.unsubscribed.append(owner)
@@ -321,8 +337,12 @@ class DisplaySessionTests(unittest.TestCase):
         self.assertEqual(
             feeds.subscriptions["LEFT"][:2], ("ETH", "1H")
         )
+        status_callback = feeds.subscriptions["LEFT"][3]
+        status_callback("unavailable")
+        self.assertEqual(entry.engine.data_state, "unavailable")
         eth_callback({"symbol": "ETH", "period": "24H", "price": 9})
         self.assertIsNone(entry.engine._data)
+        self.assertEqual(entry.engine.data_state, "unavailable")
         self.assertEqual(session.asset("LEFT"), "ETH")
         self.assertEqual(session.period("LEFT"), "1H")
 

@@ -21,6 +21,7 @@ CACHE_DIR_NAME = "coinpaper-wayland"
 DEFAULT_REFRESH_SECONDS = 60.0
 DEFAULT_FETCH_TIMEOUT = 30.0
 DEFAULT_STOP_GRACE = 0.5
+DEFAULT_SHUTDOWN_TIMEOUT = 2.0
 QuoteCommandBuilder = Callable[[str, str, Path], list[str]]
 
 
@@ -58,6 +59,7 @@ class _SubscriptionState:
     token: int
     channel_id: int
     callback: Callable[[dict[str, Any]], None]
+    status_callback: Callable[[str], None] | None = None
 
     @property
     def key(self) -> QuoteKey:
@@ -69,8 +71,9 @@ class _QuoteEvent:
     channel_id: int
     symbol: str
     period: str
-    snapshot: dict[str, Any]
-    source: str
+    snapshot: dict[str, Any] | None = None
+    source: str = ""
+    status: str | None = None
 
 
 class _QuoteChannel:
@@ -98,6 +101,7 @@ class _QuoteChannel:
             service._enqueue(self, cached, "cache")
 
     def start(self) -> None:
+        self.service._register_worker(self._thread)
         self._thread.start()
 
     def stop(self) -> None:
@@ -137,14 +141,17 @@ class _QuoteChannel:
             }
 
     def _run(self) -> None:
-        interval = self.service.refresh_interval
-        while not self._stop.is_set():
-            started = time.monotonic()
-            self.service._fetch_channel(self)
-            if self._stop.is_set():
-                break
-            elapsed = time.monotonic() - started
-            self._stop.wait(max(0.0, interval - elapsed))
+        try:
+            interval = self.service.refresh_interval
+            while not self._stop.is_set():
+                started = time.monotonic()
+                self.service._fetch_channel(self)
+                if self._stop.is_set():
+                    break
+                elapsed = time.monotonic() - started
+                self._stop.wait(max(0.0, interval - elapsed))
+        finally:
+            self.service._channel_finished(self)
 
 
 class QuoteService:
@@ -159,6 +166,7 @@ class QuoteService:
         command_builder: QuoteCommandBuilder | None = None,
         fetch_timeout: float = DEFAULT_FETCH_TIMEOUT,
         stop_grace: float = DEFAULT_STOP_GRACE,
+        shutdown_timeout: float = DEFAULT_SHUTDOWN_TIMEOUT,
         python: str = sys.executable,
     ) -> None:
         self._core_dir = Path(core_dir)
@@ -172,9 +180,13 @@ class QuoteService:
         grace = float(stop_grace)
         if not math.isfinite(grace) or grace < 0:
             raise ValueError("stop_grace must be a non-negative finite number")
+        shutdown = float(shutdown_timeout)
+        if not math.isfinite(shutdown) or shutdown <= 0:
+            raise ValueError("shutdown_timeout must be positive and finite")
         self.refresh_interval = interval
         self.fetch_timeout = timeout
         self.stop_grace = grace
+        self.shutdown_timeout = shutdown
         self._python = python
         self._cache_dir = (
             Path(cache_dir) if cache_dir is not None else default_cache_dir()
@@ -185,6 +197,8 @@ class QuoteService:
         self._retire_cond = threading.Condition()
         self._retired: dict[_QuoteChannel, float] = {}
         self._reaper_thread: threading.Thread | None = None
+        self._shutdown_complete = False
+        self._threads: set[threading.Thread] = set()
         self._events: queue.Queue[_QuoteEvent] = queue.Queue()
         self._channels: dict[QuoteKey, _QuoteChannel] = {}
         self._subscriptions: dict[str, _SubscriptionState] = {}
@@ -261,6 +275,28 @@ class QuoteService:
             )
         )
 
+    def _enqueue_status(self, channel: _QuoteChannel, status: str) -> None:
+        self._events.put(
+            _QuoteEvent(
+                channel_id=channel.channel_id,
+                symbol=channel.key.symbol,
+                period=channel.key.period,
+                status=status,
+            )
+        )
+
+    def _register_worker(self, thread: threading.Thread) -> None:
+        with self._lock:
+            self._threads = {
+                item for item in self._threads if item.is_alive()
+            }
+            self._threads.add(thread)
+
+    def _channel_finished(self, channel: _QuoteChannel) -> None:
+        with self._retire_cond:
+            if self._retired.pop(channel, None) is not None:
+                self._retire_cond.notify_all()
+
     def _schedule_reap(self, channel: _QuoteChannel) -> None:
         """Schedule non-blocking kill/escalation for a stopping channel."""
         with self._retire_cond:
@@ -282,7 +318,7 @@ class QuoteService:
             due: list[_QuoteChannel] = []
             with self._retire_cond:
                 while not self._retired:
-                    if self._closed:
+                    if self._shutdown_complete:
                         return
                     self._retire_cond.wait()
                 now = time.monotonic()
@@ -312,6 +348,7 @@ class QuoteService:
                             self._retired[channel] = time.monotonic() + 0.2
                         else:
                             del self._retired[channel]
+                            self._retire_cond.notify_all()
 
     def _fetch_channel(self, channel: _QuoteChannel) -> None:
         key = channel.key
@@ -374,6 +411,7 @@ class QuoteService:
             with channel._lock:
                 channel.failure_count += 1
                 channel.last_error = f"{type(error).__name__}: {error}"
+            self._enqueue_status(channel, "unavailable")
         finally:
             with channel._lock:
                 channel._process = None
@@ -385,6 +423,8 @@ class QuoteService:
         symbol: str,
         period: str,
         callback: Callable[[dict[str, Any]], None],
+        *,
+        status_callback: Callable[[str], None] | None = None,
     ) -> Subscription:
         """Bind an owner to a shared pair channel and start it if needed."""
         if not isinstance(owner, str) or not owner:
@@ -415,6 +455,7 @@ class QuoteService:
                     token=token,
                     channel_id=old.channel_id,
                     callback=callback,
+                    status_callback=status_callback,
                 )
                 self._subscriptions[owner] = state
                 return Subscription(owner, symbol, period, token)
@@ -444,6 +485,7 @@ class QuoteService:
                 token=token,
                 channel_id=channel.channel_id,
                 callback=callback,
+                status_callback=status_callback,
             )
         for stopped in to_stop:
             stopped.stop()
@@ -452,8 +494,11 @@ class QuoteService:
         elif channel is not None:
             with channel._lock:
                 current = channel.snapshot
+                last_error = channel.last_error
             if current is not None:
                 self._enqueue(channel, current, "current")
+            elif last_error is not None:
+                self._enqueue_status(channel, "unavailable")
         return Subscription(owner, symbol, period, token)
 
     def unsubscribe(self, owner: str) -> bool:
@@ -495,8 +540,15 @@ class QuoteService:
                     current = self._subscriptions.get(state.owner)
                     if current is not state:
                         continue
-                state.callback(event.snapshot)
-                delivered += 1
+                if event.snapshot is not None:
+                    state.callback(event.snapshot)
+                    delivered += 1
+                elif (
+                    event.status is not None
+                    and state.status_callback is not None
+                ):
+                    state.status_callback(event.status)
+                    delivered += 1
         return delivered
 
     def active_channels(self) -> list[tuple[str, str]]:
@@ -535,8 +587,27 @@ class QuoteService:
             state.owner, state.symbol, state.period, state.token
         )
 
+    def _wait_retired(self, timeout: float) -> bool:
+        deadline = time.monotonic() + timeout
+        with self._retire_cond:
+            while self._retired:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._retire_cond.wait(remaining)
+        return True
+
+    def _force_kill_channel(self, channel: _QuoteChannel) -> None:
+        with channel._lock:
+            process = channel._process
+        if process is not None and process.poll() is None:
+            try:
+                process.kill()
+            except OSError:
+                pass
+
     def close(self) -> None:
-        """Stop all channels, subprocesses and pending events."""
+        """Stop channels and blockedly reap processes and worker threads."""
         with self._lock:
             if self._closed:
                 return
@@ -548,6 +619,29 @@ class QuoteService:
             channel.stop()
         with self._retire_cond:
             self._retire_cond.notify_all()
+        retired = not self._wait_retired(self.shutdown_timeout)
+        if retired:
+            with self._retire_cond:
+                remaining = list(self._retired)
+            for channel in remaining:
+                self._force_kill_channel(channel)
+            self._wait_retired(0.5)
+        worker_deadline = time.monotonic() + 0.5
+        current = threading.current_thread()
+        for thread in list(self._threads):
+            if thread is current:
+                continue
+            thread.join(max(0.0, worker_deadline - time.monotonic()))
+        with self._lock:
+            self._threads = {
+                item for item in self._threads if item.is_alive()
+            }
+        with self._retire_cond:
+            self._shutdown_complete = True
+            self._retire_cond.notify_all()
+        reaper = self._reaper_thread
+        if reaper is not None and reaper is not current:
+            reaper.join(max(0.0, worker_deadline - time.monotonic()))
         while True:
             try:
                 self._events.get_nowait()

@@ -148,7 +148,9 @@ Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`l
 
 Each `(symbol, period)` pair owns one `QuoteChannel`. All subscribers (monitors and scenes) share that channel and its cache file; different pairs have independent channels and refresh threads. A channel reads the last validated cache snapshot immediately on subscription, then refreshes through a background worker every 60 seconds (configurable for tests). Network work runs in a subprocess driven by the channel thread, so the Qt graphic thread is never blocked. `QuoteService.poll()` delivers queued updates to subscribers on the caller thread; `DisplaySession.poll()` forwards it and applies the quote to the matching engine.
 
-When a screen changes asset or period, `DisplaySession.select_asset()`, `select_period()` or `select_pair()` clears the old quote and rebinds the screen to the new shared channel. The previous subscription is removed, the channel is stopped (including an in-flight subprocess) when its last subscriber leaves, and queued responses from the old channel or old pair are ignored. Channel stop is non-blocking: the GUI thread only signals stop/terminate, while a background reaper joins the worker and escalates to kill after a short grace period. Disconnecting a monitor unsubscribes it and releases unused channels while retaining per-screen selections for the session. Network failure keeps the last quote and graph; Core scene stale marking (`STALE DATA` after 15 minutes) remains active, and the next scheduled refresh after connectivity returns updates the quote automatically. The existing fixed-fixture mode (`DisplaySession(fixture=...)` without `feeds`) remains unchanged for W1–W4.1 checks.
+When a screen changes asset or period, `DisplaySession.select_asset()`, `select_period()` or `select_pair()` clears the old quote and rebinds the screen to the new shared channel. The previous subscription is removed, the channel is stopped (including an in-flight subprocess) when its last subscriber leaves, and queued responses from the old channel or old pair are ignored. Channel stop is non-blocking: the GUI thread only signals stop/terminate, while a background reaper joins the worker and escalates to kill after a short grace period. `QuoteService.close()` performs a bounded synchronous shutdown at orderly application exit (`shutdown_timeout`), escalating to kill and joining worker/reaper threads so no child processes or threads remain. Disconnecting a monitor unsubscribes it and releases unused channels while retaining per-screen selections for the session. Network failure keeps the last quote and graph; Core scene stale marking (`STALE DATA` after 15 minutes) remains active, and the next scheduled refresh after connectivity returns updates the quote automatically. The existing fixed-fixture mode (`DisplaySession(fixture=...)` without `feeds`) remains unchanged for W1–W4.1 checks.
+
+Engine host pending state is explicit: when a new pair has no quote yet, the old graph is hidden under an opaque overlay (`LOADING QUOTES...`), failed refreshes switch it to `NO QUOTES AVAILABLE`, and `RenderEngine.state()` reports `data_state` and `has_quote` consistent with the rendered frame. Failures on a pair that already has a valid quote keep the graph and Core stale indication instead of showing the overlay. A cached pair applies synchronously during the switch without a loading flash; the next automatic refresh restores `ready` state after network connectivity returns.
 
 When `time_ms` is omitted, `RenderEngine` and `DisplaySession` follow the current wall-clock time. `DisplaySession.poll()` reads the wall clock once and applies that value in a single refresh per screen, and `RenderEngine.refresh_time()`/`set_data()` update `now`, including offline periods without feed events; `RenderEngine.state()` is a pure read without clock side effects. `set_time()` or an explicit `time_ms` pins a fixed clock for deterministic tests. The W4.2 check prebuilds the Layer Shell helper before timing-sensitive startup assertions and verifies cached startup with the default clock.
 
@@ -181,6 +183,14 @@ The focused automatic-clock regression check runs in an isolated Xvfb/OpenGL sta
 ```
 
 It advances a mocked wall clock and verifies quote acceptance at +60, +120 and +180 seconds without any external `set_time()`, clock progression during offline periods without feed events, the Core `STALE DATA` state, recovery after the connection resumes, and that an explicit fixed clock stays pinned until manual `set_time()`.
+
+The focused pair-switch check runs in the same isolated Xvfb/OpenGL stand:
+
+```sh
+./tools/check-w4.2-switch.sh
+```
+
+It verifies that network loss on the current pair keeps its graph, switching to an uncached pair offline replaces the old graph with loading and unavailable indicators, network restoration recovers the new pair automatically, and switching to a cached pair applies synchronously without a pending flash.
 
 ### W4.2 verified conditions and limitations
 

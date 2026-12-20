@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import time
@@ -309,6 +310,88 @@ class QuoteServiceTests(unittest.TestCase):
             service.close()
             if pid is not None:
                 wait_pids_gone({pid}, timeout=3.0)
+
+    def test_close_terminates_stubborn_child_after_parent_exit(self) -> None:
+        workspace = self.root / "observer"
+        workspace.mkdir(parents=True)
+        cache = workspace / "cache"
+        ready = workspace / "ready"
+        marker = workspace / "marker"
+        parent_code = """
+import sys
+import threading
+import time
+from pathlib import Path
+
+from coinpaper_wayland.feeds import QuoteService
+
+core_dir, cache_dir, marker, ready = (Path(value) for value in sys.argv[1:5])
+child = (
+    "import os, signal, time; "
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+    f"open({str(ready)!r}, 'w').write(str(os.getpid())); "
+    "time.sleep(0.8); "
+    f"open({str(marker)!r}, 'w').write('alive')"
+)
+
+def builder(symbol, period, cache_dir):
+    return [sys.executable, "-c", child]
+
+service = QuoteService(
+    core_dir,
+    cache_dir=cache_dir,
+    refresh_interval=3600.0,
+    command_builder=builder,
+    fetch_timeout=30.0,
+    stop_grace=0.2,
+    shutdown_timeout=1.5,
+)
+try:
+    service.subscribe("A", "BTC", "24H", lambda snap: None)
+    deadline = time.monotonic() + 5.0
+    while not ready.is_file() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    if not ready.is_file():
+        raise SystemExit(2)
+    service.close()
+    leftovers = [
+        thread.name
+        for thread in threading.enumerate()
+        if thread is not threading.current_thread()
+    ]
+    if leftovers:
+        raise SystemExit(3)
+finally:
+    service.close()
+"""
+        parent = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                parent_code,
+                str(self.core_dir),
+                str(cache),
+                str(marker),
+                str(ready),
+            ],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(
+            parent.returncode,
+            0,
+            parent.stderr or parent.stdout,
+        )
+        self.assertTrue(ready.is_file())
+        pid = int(ready.read_text(encoding="utf-8"))
+        self.assertFalse(marker.exists())
+        self.assertFalse(Path(f"/proc/{pid}").exists())
+        time.sleep(1.0)
+        self.assertFalse(marker.exists())
+        self.assertFalse(Path(f"/proc/{pid}").exists())
 
 
 if __name__ == "__main__":
