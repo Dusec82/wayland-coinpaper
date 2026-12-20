@@ -30,6 +30,18 @@ def __getattr__(name: str):
         from .tray import SystemTray
 
         return SystemTray
+    if name in ("AutostartError", "AutostartManager", "detect_compositor"):
+        from .autostart import (
+            AutostartError,
+            AutostartManager,
+            detect_compositor,
+        )
+
+        return {
+            "AutostartError": AutostartError,
+            "AutostartManager": AutostartManager,
+            "detect_compositor": detect_compositor,
+        }[name]
     raise AttributeError(
         f"module {__name__!r} has no attribute {name!r}"
     )
@@ -44,6 +56,9 @@ __all__ = [
     "InstanceError",
     "SingleInstance",
     "SystemTray",
+    "AutostartError",
+    "AutostartManager",
+    "detect_compositor",
     "MonitorSettings",
     "Settings",
     "SettingsController",

@@ -25,6 +25,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .autostart import (
+    AutostartError,
+    AutostartManager,
+    default_launch_command,
+)
 from .core import CoreExportError, export_core
 from .engine import SCENES
 from .settings import (
@@ -52,6 +57,7 @@ TEXT = {
         "language": "Language:",
         "pause": "Pause monitor:",
         "pause_all": "Pause all:",
+        "autostart": "Start at login:",
         "language_auto": "Auto",
         "language_ru": "Russian",
         "language_en": "English",
@@ -74,6 +80,7 @@ TEXT = {
         "language": "Язык:",
         "pause": "Пауза монитора:",
         "pause_all": "Пауза всех мониторов:",
+        "autostart": "Автозапуск при входе:",
         "language_auto": "Авто",
         "language_ru": "Русский",
         "language_en": "English",
@@ -101,6 +108,7 @@ class SettingsWindow(QWidget):
         monitor_provider: Callable[[], list[str]] | None = None,
         settings: Settings | None = None,
         runtime: Any = None,
+        autostart: AutostartManager | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -108,6 +116,7 @@ class SettingsWindow(QWidget):
         self._controller = controller
         self._monitor_provider = monitor_provider
         self._runtime = runtime
+        self._autostart = autostart
         self._runtime_listener = self._on_runtime_state_changed
         self._labels: dict[str, QLabel] = {}
         self._current_monitor: Any = _NO_MONITOR
@@ -165,6 +174,11 @@ class SettingsWindow(QWidget):
         self.pause_all_check = QCheckBox()
         self.pause_all_check.setObjectName("pauseAllCheck")
         self._add_form_row(form, "pause_all", self.pause_all_check)
+
+        self.autostart_check = QCheckBox()
+        self.autostart_check.setObjectName("autostartCheck")
+        self._add_form_row(form, "autostart", self.autostart_check)
+        self.autostart_check.setChecked(bool(self._working.autostart))
 
         buttons = QHBoxLayout()
         self.save_button = QPushButton()
@@ -405,17 +419,54 @@ class SettingsWindow(QWidget):
     def save_settings(self) -> bool:
         self._commit_fields()
         self._working.language = self.language_combo.currentData() or "auto"
+        new_autostart = bool(self.autostart_check.isChecked())
+        previous_autostart = bool(self._settings.autostart)
+        self._working.autostart = new_autostart
+        try:
+            self._store.normalize(self._working)
+        except SettingsError as error:
+            self.status_label.setText(self._t("error") + str(error))
+            return False
+        autostart_changed = new_autostart != previous_autostart
+        manager = None
+        if autostart_changed:
+            try:
+                manager = self._autostart
+                if manager is None:
+                    manager = AutostartManager(env=self._store.env)
+                    self._autostart = manager
+                manager.set_enabled(new_autostart)
+            except (AutostartError, OSError, ValueError) as error:
+                self.status_label.setText(
+                    self._t("error") + str(error)
+                )
+                return False
         try:
             if self._controller is not None:
                 normalized = self._controller.save(self._working)
             else:
                 normalized = self._store.save(self._working)
         except (SettingsError, OSError, RuntimeError) as error:
-            self.status_label.setText(self._t("error") + str(error))
+            rollback_error: Exception | None = None
+            if autostart_changed and manager is not None:
+                try:
+                    manager.set_enabled(previous_autostart)
+                except Exception as rollback:
+                    rollback_error = rollback
+            message = str(error)
+            if rollback_error is not None:
+                message += (
+                    "; autostart rollback failed: "
+                    + str(rollback_error)
+                )
+            self.status_label.setText(self._t("error") + message)
             return False
         selected = self._current_monitor
         self._settings = normalized
         self._working = copy.deepcopy(normalized)
+        self.autostart_check.blockSignals(True)
+        self.autostart_check.setChecked(bool(normalized.autostart))
+        self.autostart_check.blockSignals(False)
         self._refresh_monitors(
             selected if isinstance(selected, str) else None
         )
@@ -424,11 +475,17 @@ class SettingsWindow(QWidget):
         return True
 
 
-def _run_window(core_dir: Path, settings_path: Path | None) -> int:
+def _run_window(
+    core_dir: Path,
+    settings_path: Path | None,
+    autostart: AutostartManager | None = None,
+) -> int:
     application = QApplication.instance() or QApplication(sys.argv[:1])
     store = SettingsStore(core_dir, path=settings_path)
     controller = SettingsController(store)
-    window = SettingsWindow(store, controller=controller)
+    window = SettingsWindow(
+        store, controller=controller, autostart=autostart
+    )
     window.show()
     return application.exec()
 
@@ -455,11 +512,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
+        launch = default_launch_command(
+            env=os.environ,
+            core_dir=args.core_dir,
+            core_repo=None if args.core_dir else args.core_repo,
+            settings_path=args.settings,
+        )
+        autostart = AutostartManager(
+            env=os.environ, launch_command=launch
+        )
         if args.core_dir is not None:
-            return _run_window(args.core_dir, args.settings)
+            return _run_window(
+                args.core_dir, args.settings, autostart=autostart
+            )
         with tempfile.TemporaryDirectory(prefix="coinpaper-settings-core-") as tmp:
             core_dir = export_core(args.core_repo, Path(tmp) / "core")
-            return _run_window(core_dir, args.settings)
+            return _run_window(
+                core_dir, args.settings, autostart=autostart
+            )
     except (CoreExportError, OSError, RuntimeError, SettingsError) as error:
         print(f"settings: {error}", file=sys.stderr)
         return 1

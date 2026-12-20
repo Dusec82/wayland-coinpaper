@@ -17,6 +17,10 @@ from PySide6.QtWidgets import QApplication
 from coinpaper_wayland.core import CORE_COMMIT, CORE_TAG, export_core
 from coinpaper_wayland.adapters.offscreen import OffscreenAdapter
 from coinpaper_wayland.application import WallpaperRuntime
+from coinpaper_wayland.autostart import (
+    CONF_BEGIN,
+    AutostartManager,
+)
 from coinpaper_wayland.settings import (
     MonitorSettings,
     Settings,
@@ -90,6 +94,11 @@ class SettingsTests(unittest.TestCase):
         return SettingsStore(
             self.core_dir,
             path=self.root / name / "settings.json",
+            env={
+                "XDG_CONFIG_HOME": str(self.root / "xdg-config"),
+                "HOME": str(self.root / "home"),
+                "PATH": os.environ.get("PATH", ""),
+            },
         )
 
     def test_config_path_defaults_and_roundtrip(self) -> None:
@@ -129,14 +138,17 @@ class SettingsTests(unittest.TestCase):
                 "eDP-1": MonitorSettings(),
             },
             language="ru",
+            autostart=True,
         )
         saved = store.save(requested)
         self.assertEqual(saved.defaults.city, "Moscow")
         self.assertEqual(saved.monitors["HDMI-A-1"].city, "London")
         self.assertEqual(store.load(), saved)
+        self.assertTrue(saved.autostart)
         raw = store.path.read_text(encoding="utf-8")
         self.assertTrue(raw.endswith("\n"))
         self.assertEqual(json.loads(raw)["version"], 1)
+        self.assertTrue(json.loads(raw)["autostart"])
         self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
 
     def test_rejects_invalid_settings_and_preserves_file(self) -> None:
@@ -152,6 +164,7 @@ class SettingsTests(unittest.TestCase):
             Settings(defaults=MonitorSettings(period="1M")),
             Settings(defaults=MonitorSettings(city="No Such City")),
             Settings(language="de"),
+            Settings(autostart="yes"),
             Settings(monitors={"bad\nname": MonitorSettings()}),
         ]
         for bad in bad_cases:
@@ -386,6 +399,7 @@ class SettingsTests(unittest.TestCase):
             offline=True,
             app=self.app,
             enable_tray=False,
+            env=store.env,
         )
         try:
             self.app.processEvents()
@@ -510,6 +524,7 @@ class SettingsTests(unittest.TestCase):
             offline=True,
             app=self.app,
             enable_tray=False,
+            env=store.env,
         )
         window = None
         try:
@@ -634,6 +649,116 @@ class SettingsTests(unittest.TestCase):
                 fields(), ("Terminal", "SOL", "1H", "London")
             )
             self.assertFalse(runtime.session.default_paused)
+        finally:
+            runtime.close()
+            self.app.processEvents()
+
+    def test_settings_window_autostart_enable_disable_and_rollback(
+        self,
+    ) -> None:
+        root = self.root / "autostart-ui"
+        env = {
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "HOME": str(root / "home"),
+            "PATH": os.environ.get("PATH", ""),
+            "SWAYSOCK": "isolated-sway",
+        }
+        (root / "home").mkdir(parents=True)
+        sway = root / "config" / "sway" / "config"
+        sway.parent.mkdir(parents=True)
+        original = "# user sway\nset $mod Mod4\n"
+        sway.write_text(original, encoding="utf-8")
+        os.chmod(sway, 0o640)
+        store = SettingsStore(
+            self.core_dir, path=root / "settings.json", env=env
+        )
+        store.save(Settings())
+        manager = AutostartManager(
+            env=env,
+            launch_command=[
+                "/usr/bin/python3",
+                "-m",
+                "coinpaper_wayland.application",
+                "run",
+            ],
+        )
+        runtime = WallpaperRuntime(
+            self.core_dir,
+            adapter_factory=lambda engine, screen, name: OffscreenAdapter(
+                engine
+            ),
+            settings_path=store.path,
+            cache_dir=root / "cache",
+            offline=True,
+            app=self.app,
+            enable_tray=False,
+            env=env,
+            autostart=manager,
+        )
+        try:
+            window = runtime.open_settings()
+            self.app.processEvents()
+            self.assertFalse(window.autostart_check.isChecked())
+            self.assertFalse(store.load().autostart)
+            self.assertNotIn(CONF_BEGIN, sway.read_text(encoding="utf-8"))
+
+            window.autostart_check.setChecked(True)
+            self.assertTrue(window.save_settings())
+            self.app.processEvents()
+            self.assertTrue(store.load().autostart)
+            text = sway.read_text(encoding="utf-8")
+            self.assertIn(CONF_BEGIN, text)
+            self.assertIn("coinpaper_wayland.application", text)
+            self.assertTrue(text.startswith(original))
+            self.assertEqual(sway.stat().st_mode & 0o777, 0o640)
+
+            window.close()
+            self.app.processEvents()
+            window = runtime.open_settings()
+            self.app.processEvents()
+            self.assertTrue(window.autostart_check.isChecked())
+            window.autostart_check.setChecked(False)
+            self.assertTrue(window.save_settings())
+            self.app.processEvents()
+            self.assertFalse(store.load().autostart)
+            self.assertEqual(sway.read_text(encoding="utf-8"), original)
+
+            before_settings = store.path.read_bytes()
+            window.autostart_check.setChecked(True)
+            with patch.object(
+                runtime.settings_controller,
+                "save",
+                side_effect=OSError("disk full"),
+            ):
+                self.assertFalse(window.save_settings())
+            self.assertIn("disk full", window.status_label.text())
+            self.assertEqual(store.path.read_bytes(), before_settings)
+            self.assertFalse(store.load().autostart)
+            self.assertEqual(sway.read_text(encoding="utf-8"), original)
+
+            window.autostart_check.setChecked(False)
+            self.assertTrue(window.save_settings())
+            self.app.processEvents()
+            unknown_env = {
+                "XDG_CONFIG_HOME": env["XDG_CONFIG_HOME"],
+                "HOME": env["HOME"],
+                "PATH": env["PATH"],
+            }
+            runtime.autostart = AutostartManager(
+                env=unknown_env, launch_command=manager.launch_command
+            )
+            window.close()
+            self.app.processEvents()
+            window = runtime.open_settings()
+            self.app.processEvents()
+            self.assertFalse(window.autostart_check.isChecked())
+            before_settings = store.path.read_bytes()
+            before_sway = sway.read_bytes()
+            window.autostart_check.setChecked(True)
+            self.assertFalse(window.save_settings())
+            self.assertIn("compositor", window.status_label.text().lower())
+            self.assertEqual(store.path.read_bytes(), before_settings)
+            self.assertEqual(sway.read_bytes(), before_sway)
         finally:
             runtime.close()
             self.app.processEvents()

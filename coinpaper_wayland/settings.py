@@ -88,6 +88,7 @@ class Settings:
     defaults: MonitorSettings = field(default_factory=MonitorSettings)
     monitors: dict[str, MonitorSettings] = field(default_factory=dict)
     language: str = "auto"
+    autostart: bool = False
 
     def for_monitor(self, name: str) -> MonitorSettings:
         return self.monitors.get(name, self.defaults)
@@ -96,6 +97,7 @@ class Settings:
         return {
             "version": SETTINGS_VERSION,
             "language": self.language,
+            "autostart": self.autostart,
             "defaults": self.defaults.to_dict(),
             "monitors": {
                 name: value.to_dict()
@@ -128,11 +130,16 @@ class SettingsStore:
         self._path = (
             Path(path) if path is not None else default_settings_path(env)
         )
+        self._env = dict(os.environ if env is None else env)
         self._city_cache: dict[str, dict[str, Any]] = {}
 
     @property
     def path(self) -> Path:
         return self._path
+
+    @property
+    def env(self) -> dict[str, str]:
+        return dict(self._env)
 
     @property
     def symbols(self) -> tuple[str, ...]:
@@ -207,6 +214,8 @@ class SettingsStore:
             raise SettingsError("settings must be a Settings object")
         if settings.language not in LANGUAGES:
             raise SettingsError(f"unsupported language {settings.language!r}")
+        if not isinstance(settings.autostart, bool):
+            raise SettingsError("autostart must be a boolean")
         defaults = self._normalize_monitor(settings.defaults, "defaults")
         monitors: dict[str, MonitorSettings] = {}
         if not isinstance(settings.monitors, dict):
@@ -221,6 +230,7 @@ class SettingsStore:
             defaults=defaults,
             monitors=monitors,
             language=settings.language,
+            autostart=settings.autostart,
         )
 
     def _parse_monitor(
@@ -255,7 +265,7 @@ class SettingsStore:
             raise SettingsError(f"cannot read settings: {error}") from error
         if not isinstance(data, dict):
             raise SettingsError("settings file must contain an object")
-        allowed = {"version", "language", "defaults", "monitors"}
+        allowed = {"version", "language", "autostart", "defaults", "monitors"}
         unknown = set(data) - allowed
         if unknown:
             raise SettingsError(f"unknown settings fields {sorted(unknown)}")
@@ -265,6 +275,9 @@ class SettingsStore:
         language = data.get("language", "auto")
         if language not in LANGUAGES:
             raise SettingsError(f"unsupported language {language!r}")
+        autostart = data.get("autostart", False)
+        if not isinstance(autostart, bool):
+            raise SettingsError("autostart must be a boolean")
         defaults = self._parse_monitor(
             data.get("defaults"), MonitorSettings(), "defaults"
         )
@@ -279,7 +292,10 @@ class SettingsStore:
                 raw, defaults, f"monitor {name}"
             )
         return Settings(
-            defaults=defaults, monitors=monitors, language=language
+            defaults=defaults,
+            monitors=monitors,
+            language=language,
+            autostart=autostart,
         )
 
     def save(self, settings: Settings) -> Settings:

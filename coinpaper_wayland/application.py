@@ -13,6 +13,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .autostart import (
+    AutostartManager,
+    default_launch_command,
+)
 from .core import CoreExportError, export_core
 from .feeds import QuoteService
 from .instance import (
@@ -42,6 +46,8 @@ class WallpaperRuntime:
         offline: bool = False,
         app=None,
         enable_tray: bool = True,
+        launch_command: list[str] | None = None,
+        autostart: AutostartManager | None = None,
     ) -> None:
         self.core_dir = Path(core_dir)
         self.app = app
@@ -67,6 +73,18 @@ class WallpaperRuntime:
             settings = Settings()
             self.settings_error = str(error)
         self.language = settings.language
+        self.autostart = autostart
+        if self.autostart is None:
+            command = launch_command
+            if command is None:
+                command = default_launch_command(
+                    env=self.store.env,
+                    core_dir=self.core_dir,
+                    settings_path=settings_path,
+                )
+            self.autostart = AutostartManager(
+                env=self.store.env, launch_command=command
+            )
         self.settings_controller = SettingsController(self.store)
         self.session = DisplaySession(
             self.core_dir,
@@ -138,6 +156,7 @@ class WallpaperRuntime:
                 controller=self.settings_controller,
                 monitor_provider=self.settings_controller.active_monitors,
                 runtime=self,
+                autostart=self.autostart,
             )
             window.setAttribute(
                 Qt.WidgetAttribute.WA_DeleteOnClose, True
@@ -276,6 +295,7 @@ class WallpaperRuntime:
                 and getattr(self.tray, "visible", False)
             ),
             "tray_error": self.tray_error,
+            "autostart": self.autostart.status(),
         }
 
     def _schedule_quit(self) -> None:
@@ -444,6 +464,23 @@ def _run_primary(args, guard: SingleInstance) -> int:
             offline=args.offline,
             app=application,
             enable_tray=not args.no_tray,
+            launch_command=default_launch_command(
+                env=os.environ,
+                project_root=PROJECT_ROOT,
+                core_dir=Path(args.core_dir) if args.core_dir else None,
+                core_repo=(
+                    None
+                    if args.core_dir
+                    else Path(args.core_repo)
+                ),
+                settings_path=(
+                    Path(args.settings) if args.settings else None
+                ),
+                socket_path=Path(args.socket) if args.socket else None,
+                adapter=args.adapter,
+                offline=args.offline,
+                no_tray=args.no_tray,
+            ),
         )
         guard.start_qt_server(runtime.handle_command, application)
         for signum in (signal.SIGINT, signal.SIGTERM):

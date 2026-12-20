@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from coinpaper_wayland.core import CORE_COMMIT, CORE_TAG, export_core
 from coinpaper_wayland.application import prepare_qt_environment
+from coinpaper_wayland.autostart import AutostartManager
 from coinpaper_wayland.instance import InstanceError, SingleInstance
 from coinpaper_wayland.settings import (
     MonitorSettings,
@@ -389,6 +390,7 @@ class ApplicationProcessTests(unittest.TestCase):
                 self.assertFalse(initial["tray_enabled"])
                 self.assertFalse(initial["tray_available"])
                 self.assertFalse(initial["tray_visible"])
+                self.assertFalse(initial["autostart"]["enabled"])
 
                 idle = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 idle.settimeout(2.0)
@@ -448,6 +450,38 @@ class ApplicationProcessTests(unittest.TestCase):
                 self.assertNotEqual(duplicate.returncode, 0)
                 self.assertIn("already running", duplicate.stderr)
                 self.assertEqual(status()["pid"], process.pid)
+
+                sway_config = root / "config" / "sway" / "config"
+                sway_config.parent.mkdir(parents=True)
+                sway_user = "# user sway\nset $mod Mod4\n"
+                sway_config.write_text(sway_user, encoding="utf-8")
+                autostart = AutostartManager(
+                    env=env, launch_command=primary_command
+                )
+                autostart.enable("sway")
+                entry = next(
+                    line
+                    for line in sway_config.read_text(
+                        encoding="utf-8"
+                    ).splitlines()
+                    if line.startswith("exec ")
+                )
+                autostart_run = subprocess.run(
+                    entry[len("exec ") :],
+                    shell=True,
+                    cwd=PROJECT_ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertNotEqual(autostart_run.returncode, 0)
+                self.assertIn("already running", autostart_run.stderr)
+                self.assertEqual(status()["pid"], process.pid)
+                autostart.disable()
+                self.assertEqual(
+                    sway_config.read_text(encoding="utf-8"), sway_user
+                )
 
                 paused = client("pause", "--monitor", "screen")
                 self.assertEqual(paused.returncode, 0, paused.stderr)
