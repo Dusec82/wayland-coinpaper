@@ -6,7 +6,7 @@ import os
 from typing import Any
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from .settings import resolve_ui_language
@@ -98,10 +98,18 @@ class SystemTray:
         self._parent = parent
         self._tray: QSystemTrayIcon | None = None
         self._menu: QMenu | None = None
+        self._monitors_menu: QMenu | None = None
+        self._title_action: QAction | None = None
+        self._settings_action: QAction | None = None
+        self._pause_action: QAction | None = None
+        self._empty_action: QAction | None = None
+        self._quit_action: QAction | None = None
+        self._monitor_actions: dict[str, QAction] = {}
         self._active_icon: QIcon | None = None
         self._paused_icon: QIcon | None = None
         self._language = "en"
         self._tooltip = ""
+        self._refresh_count = 0
         if not self.enabled:
             self.available = False
         elif available is None:
@@ -110,12 +118,48 @@ class SystemTray:
             self.available = bool(available)
         if not self.available:
             return
-        self._menu = QMenu()
-        self._menu.setObjectName("coinpaperTrayMenu")
-        self._menu.aboutToShow.connect(self.refresh)
-        self.refresh()
+        self._build_menu()
         if auto_show:
             self.show()
+        else:
+            self.refresh()
+
+    def _build_menu(self) -> None:
+        menu = QMenu()
+        menu.setObjectName("coinpaperTrayMenu")
+        menu.aboutToShow.connect(self.refresh)
+        self._menu = menu
+
+        self._title_action = menu.addAction("")
+        self._title_action.setObjectName("trayTitle")
+        self._title_action.setEnabled(False)
+        menu.addSeparator()
+
+        self._settings_action = menu.addAction("")
+        self._settings_action.setObjectName("trayOpenSettings")
+        self._settings_action.triggered.connect(
+            lambda *_args: self._open_settings()
+        )
+        self._pause_action = menu.addAction("")
+        self._pause_action.setObjectName("trayTogglePause")
+        self._pause_action.triggered.connect(
+            lambda *_args: self._toggle_pause()
+        )
+
+        monitors_menu = menu.addMenu("")
+        monitors_menu.setObjectName("trayMonitorsMenu")
+        monitors_menu.menuAction().setObjectName("trayMonitors")
+        self._monitors_menu = monitors_menu
+        self._empty_action = QAction(monitors_menu)
+        self._empty_action.setObjectName("trayNoMonitors")
+        self._empty_action.setEnabled(False)
+
+        menu.addSeparator()
+        self._quit_action = menu.addAction("")
+        self._quit_action.setObjectName("trayQuit")
+        self._quit_action.triggered.connect(
+            lambda *_args: self._quit()
+        )
 
     @property
     def menu(self) -> QMenu | None:
@@ -143,63 +187,70 @@ class SystemTray:
             self._paused_icon = _make_icon(True)
 
     def refresh(self) -> None:
-        if not self.available or self._menu is None:
+        if (
+            not self.available
+            or self._menu is None
+            or self._monitors_menu is None
+        ):
             return
+        self._refresh_count += 1
         self._language = resolve_ui_language(
             getattr(self.runtime, "language", "auto"), os.environ
         )
         session = self.runtime.session
         active_names = list(session.active_names())
         any_paused = bool(session.any_paused())
-        menu = self._menu
-        menu.clear()
-
         status_text = self._t(
             "status_paused" if any_paused else "status_active"
         )
-        title = menu.addAction(f"{self._t('title')} — {status_text}")
-        title.setObjectName("trayTitle")
-        title.setEnabled(False)
-        menu.addSeparator()
 
-        settings_action = menu.addAction(self._t("settings"))
-        settings_action.setObjectName("trayOpenSettings")
-        settings_action.triggered.connect(
-            lambda *_args: self._open_settings()
+        self._title_action.setText(
+            f"{self._t('title')} — {status_text}"
         )
-        pause_action = menu.addAction(
+        self._settings_action.setText(self._t("settings"))
+        self._pause_action.setText(
             self._t("resume") if any_paused else self._t("pause")
         )
-        pause_action.setObjectName("trayTogglePause")
-        pause_action.triggered.connect(
-            lambda *_args: self._toggle_pause()
-        )
+        self._monitors_menu.setTitle(self._t("monitors"))
+        self._quit_action.setText(self._t("quit"))
 
-        monitors_menu = menu.addMenu(self._t("monitors"))
-        monitors_menu.setObjectName("trayMonitorsMenu")
-        monitors_menu.menuAction().setObjectName("trayMonitors")
+        monitors_menu = self._monitors_menu
+        active_set = set(active_names)
+        for name in list(self._monitor_actions):
+            if name not in active_set:
+                action = self._monitor_actions.pop(name)
+                monitors_menu.removeAction(action)
+                action.setParent(None)
+                action.deleteLater()
+        desired_actions: list[QAction] = []
         if active_names:
             for name in active_names:
+                action = self._monitor_actions.get(name)
+                if action is None:
+                    action = QAction(monitors_menu)
+                    action.setObjectName(f"trayMonitor-{name}")
+                    action.setData(name)
+                    action.triggered.connect(
+                        lambda *_args, monitor=name: self._toggle_monitor(
+                            monitor
+                        )
+                    )
+                    self._monitor_actions[name] = action
                 paused = session.is_paused(name)
-                action = monitors_menu.addAction(
+                action.setText(
                     f"{name} — "
                     + self._t("paused" if paused else "active")
                 )
-                action.setObjectName(f"trayMonitor-{name}")
-                action.setData(name)
-                action.triggered.connect(
-                    lambda *_args, monitor=name: self._toggle_monitor(
-                        monitor
-                    )
-                )
+                desired_actions.append(action)
         else:
-            empty = monitors_menu.addAction(self._t("no_monitors"))
-            empty.setEnabled(False)
-
-        menu.addSeparator()
-        quit_action = menu.addAction(self._t("quit"))
-        quit_action.setObjectName("trayQuit")
-        quit_action.triggered.connect(lambda *_args: self._quit())
+            self._empty_action.setText(self._t("no_monitors"))
+            desired_actions.append(self._empty_action)
+        current_actions = list(monitors_menu.actions())
+        if current_actions != desired_actions:
+            for action in current_actions:
+                monitors_menu.removeAction(action)
+            for action in desired_actions:
+                monitors_menu.addAction(action)
 
         self._tooltip = f"{self._t('title')} — {status_text}"
         if active_names:
@@ -228,17 +279,21 @@ class SystemTray:
         self.runtime.open_settings()
 
     def _toggle_pause(self) -> None:
+        before = self._refresh_count
         session = self.runtime.session
         if session.any_paused():
             self.runtime.resume_all()
         else:
             self.runtime.pause_all()
-        self.refresh()
+        if self._refresh_count == before:
+            self.refresh()
 
     def _toggle_monitor(self, name: str) -> None:
+        before = self._refresh_count
         session = self.runtime.session
         self.runtime.set_paused(name, not session.is_paused(name))
-        self.refresh()
+        if self._refresh_count == before:
+            self.refresh()
 
     def _quit(self) -> None:
         self.runtime.request_quit()
@@ -266,3 +321,6 @@ class SystemTray:
                 menu.deleteLater()
             except Exception:
                 pass
+        self._monitors_menu = None
+        self._monitor_actions.clear()
+        self._empty_action = None

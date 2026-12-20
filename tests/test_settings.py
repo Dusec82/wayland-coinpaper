@@ -28,6 +28,7 @@ from coinpaper_wayland.settings import (
     resolve_ui_language,
 )
 from coinpaper_wayland.settings_window import SettingsWindow
+from coinpaper_wayland.tray import SystemTray
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CORE_REPO = PROJECT_ROOT.parent / "coinpaper-core"
@@ -463,6 +464,7 @@ class SettingsTests(unittest.TestCase):
             window.close()
             self.app.processEvents()
             self.assertFalse(runtime.settings_window_visible())
+            self.assertEqual(runtime._state_listeners, [])
             self.assertEqual(
                 runtime.session.active_names(), [screen_name]
             )
@@ -477,6 +479,161 @@ class SettingsTests(unittest.TestCase):
                 runtime.session.active_names(), [screen_name]
             )
             self.assertFalse(engine.released)
+        finally:
+            runtime.close()
+            self.app.processEvents()
+
+    def test_open_window_pause_sync_from_tray_and_ipc_preserves_edits(
+        self,
+    ) -> None:
+        store = self.store("pause-sync")
+        screen_name = self.app.screens()[0].name() or "screen"
+        store.save(
+            Settings(
+                defaults=MonitorSettings(
+                    "Aurora", "BTC", "24H", "Moscow"
+                ),
+                monitors={
+                    screen_name: MonitorSettings(
+                        "Zen", "ETH", "7D", "London"
+                    )
+                },
+            )
+        )
+        runtime = WallpaperRuntime(
+            self.core_dir,
+            adapter_factory=lambda engine, screen, name: OffscreenAdapter(
+                engine
+            ),
+            settings_path=store.path,
+            cache_dir=self.root / "pause-sync-cache",
+            offline=True,
+            app=self.app,
+            enable_tray=False,
+        )
+        window = None
+        try:
+            runtime.tray = SystemTray(
+                runtime, available=True, auto_show=False
+            )
+            window = runtime.open_settings()
+            self.app.processEvents()
+            window.select_monitor(screen_name)
+            window.scene_combo.setCurrentText("Terminal")
+            window.symbol_combo.setCurrentText("SOL")
+            window.period_combo.setCurrentText("1H")
+            window.city_edit.setText("london")
+
+            def fields() -> tuple[str, str, str, str]:
+                return (
+                    window.scene_combo.currentText(),
+                    window.symbol_combo.currentText(),
+                    window.period_combo.currentText(),
+                    window.city_edit.text(),
+                )
+
+            unsaved = fields()
+
+            def action(menu, name: str):
+                for item in menu.actions():
+                    if item.objectName() == name:
+                        return item
+                return None
+
+            pause_action = action(
+                runtime.tray.menu, "trayTogglePause"
+            )
+            self.assertIsNotNone(pause_action)
+            pause_action.trigger()
+            self.app.processEvents()
+            self.assertTrue(runtime.session.default_paused)
+            self.assertTrue(window.pause_all_check.isChecked())
+            self.assertTrue(window.pause_check.isChecked())
+            self.assertEqual(fields(), unsaved)
+
+            monitors_action = action(
+                runtime.tray.menu, "trayMonitors"
+            )
+            monitor_action = action(
+                monitors_action.menu(), f"trayMonitor-{screen_name}"
+            )
+            monitor_action.trigger()
+            self.app.processEvents()
+            self.assertTrue(runtime.session.default_paused)
+            self.assertFalse(runtime.session.is_paused(screen_name))
+            self.assertTrue(window.pause_all_check.isChecked())
+            self.assertFalse(window.pause_check.isChecked())
+            self.assertEqual(fields(), unsaved)
+
+            self.assertTrue(
+                runtime.handle_command(f"pause {screen_name}").startswith(
+                    "OK"
+                )
+            )
+            self.app.processEvents()
+            self.assertTrue(runtime.session.default_paused)
+            self.assertTrue(window.pause_all_check.isChecked())
+            self.assertTrue(window.pause_check.isChecked())
+            self.assertEqual(fields(), unsaved)
+
+            self.assertTrue(
+                runtime.handle_command("resume").startswith("OK")
+            )
+            self.app.processEvents()
+            self.assertFalse(runtime.session.default_paused)
+            self.assertFalse(window.pause_all_check.isChecked())
+            self.assertFalse(window.pause_check.isChecked())
+            self.assertEqual(fields(), unsaved)
+
+            self.assertTrue(
+                runtime.handle_command("pause").startswith("OK")
+            )
+            self.app.processEvents()
+            self.assertTrue(runtime.session.default_paused)
+            self.assertTrue(window.pause_all_check.isChecked())
+            self.assertTrue(window.pause_check.isChecked())
+            self.assertEqual(fields(), unsaved)
+
+            self.assertTrue(
+                runtime.handle_command(
+                    f"resume {screen_name}"
+                ).startswith("OK")
+            )
+            self.app.processEvents()
+            self.assertTrue(runtime.session.default_paused)
+            self.assertTrue(window.pause_all_check.isChecked())
+            self.assertFalse(window.pause_check.isChecked())
+            self.assertEqual(fields(), unsaved)
+
+            self.assertTrue(
+                runtime.handle_command(f"pause {screen_name}").startswith(
+                    "OK"
+                )
+            )
+            self.app.processEvents()
+            self.assertTrue(runtime.session.default_paused)
+            self.assertTrue(window.pause_all_check.isChecked())
+            self.assertTrue(window.pause_check.isChecked())
+            self.assertEqual(fields(), unsaved)
+
+            self.assertTrue(
+                runtime.handle_command("resume").startswith("OK")
+            )
+            self.app.processEvents()
+            self.assertFalse(window.pause_all_check.isChecked())
+            self.assertFalse(window.pause_check.isChecked())
+            self.assertEqual(fields(), unsaved)
+
+            self.assertTrue(window.save_settings())
+            self.app.processEvents()
+            self.assertEqual(
+                store.load().monitors[screen_name],
+                MonitorSettings("Terminal", "SOL", "1H", "London"),
+            )
+            self.assertEqual(
+                fields(), ("Terminal", "SOL", "1H", "London")
+            )
+            self.assertFalse(runtime.session.default_paused)
         finally:
             runtime.close()
             self.app.processEvents()

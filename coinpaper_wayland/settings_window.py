@@ -108,6 +108,7 @@ class SettingsWindow(QWidget):
         self._controller = controller
         self._monitor_provider = monitor_provider
         self._runtime = runtime
+        self._runtime_listener = self._on_runtime_state_changed
         self._labels: dict[str, QLabel] = {}
         self._current_monitor: Any = _NO_MONITOR
         self._initial_error: str | None = None
@@ -196,6 +197,13 @@ class SettingsWindow(QWidget):
         self.language_combo.blockSignals(False)
         self._refresh_language_texts()
         self._refresh_monitors(None)
+        if self._runtime is not None:
+            add_listener = getattr(
+                self._runtime, "add_state_listener", None
+            )
+            if callable(add_listener):
+                add_listener(self._runtime_listener)
+                self.destroyed.connect(self._detach_runtime_listener)
         if self._initial_error is not None:
             self.status_label.setText(
                 self._t("error") + self._initial_error
@@ -297,6 +305,25 @@ class SettingsWindow(QWidget):
             bool(has_runtime and self._runtime.default_paused)
         )
         self.pause_all_check.blockSignals(False)
+
+    def _on_runtime_state_changed(self) -> None:
+        # Update only runtime pause controls; keep unsaved form edits intact.
+        self._update_pause_enabled()
+
+    def _detach_runtime_listener(self, *_args) -> None:
+        runtime = self._runtime
+        if runtime is None:
+            return
+        remove_listener = getattr(runtime, "remove_state_listener", None)
+        if callable(remove_listener):
+            try:
+                remove_listener(self._runtime_listener)
+            except Exception:
+                pass
+
+    def closeEvent(self, event) -> None:
+        self._detach_runtime_listener()
+        super().closeEvent(event)
 
     def _on_pause_toggled(self, checked: bool) -> None:
         if (

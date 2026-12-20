@@ -9,6 +9,7 @@ import shlex
 import signal
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -92,6 +93,7 @@ class WallpaperRuntime:
         self.enable_tray = bool(enable_tray)
         self.tray = None
         self.tray_error: str | None = None
+        self._state_listeners: list[Callable[[], None]] = []
         if self.enable_tray:
             try:
                 from .tray import SystemTray
@@ -175,6 +177,23 @@ class WallpaperRuntime:
     def _on_tray_screens_changed(self, *_args) -> None:
         self._refresh_tray()
 
+    def add_state_listener(self, callback: Callable[[], None]) -> None:
+        if callback not in self._state_listeners:
+            self._state_listeners.append(callback)
+
+    def remove_state_listener(self, callback: Callable[[], None]) -> None:
+        try:
+            self._state_listeners.remove(callback)
+        except ValueError:
+            pass
+
+    def _notify_state_changed(self) -> None:
+        for callback in list(self._state_listeners):
+            try:
+                callback()
+            except Exception:
+                pass
+
     def close_settings_window(self) -> None:
         window = self._settings_window
         self._settings_window = None
@@ -199,14 +218,17 @@ class WallpaperRuntime:
     def set_paused(self, name: str, paused: bool) -> None:
         self.session.set_paused(name, paused)
         self._refresh_tray()
+        self._notify_state_changed()
 
     def pause_all(self) -> None:
         self.session.pause_all()
         self._refresh_tray()
+        self._notify_state_changed()
 
     def resume_all(self) -> None:
         self.session.resume_all()
         self._refresh_tray()
+        self._notify_state_changed()
 
     @property
     def default_paused(self) -> bool:
