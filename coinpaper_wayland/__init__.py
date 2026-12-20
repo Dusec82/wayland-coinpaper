@@ -1,10 +1,8 @@
 """Coinpaper Wayland live wallpaper edition."""
 
-from .application import WallpaperRuntime
 from .core import CORE_COMMIT, CORE_TAG, export_core
 from .engine import SCENES, RenderEngine, validate_city, validate_scene
 from .feeds import QuoteService
-from .instance import InstanceError, SingleInstance
 from .settings import (
     MonitorSettings,
     Settings,
@@ -14,6 +12,23 @@ from .settings import (
     SettingsStore,
 )
 from .session import SessionRestoreError
+
+
+def __getattr__(name: str):
+    if name == "WallpaperRuntime":
+        from .application import WallpaperRuntime
+
+        return WallpaperRuntime
+    if name in ("InstanceError", "SingleInstance"):
+        from .instance import InstanceError, SingleInstance
+
+        return {
+            "InstanceError": InstanceError,
+            "SingleInstance": SingleInstance,
+        }[name]
+    raise AttributeError(
+        f"module {__name__!r} has no attribute {name!r}"
+    )
 
 __all__ = [
     "CORE_COMMIT",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from coinpaper_wayland.core import CORE_COMMIT, CORE_TAG, export_core
 from coinpaper_wayland.application import prepare_qt_environment
-from coinpaper_wayland.instance import SingleInstance
+from coinpaper_wayland.instance import InstanceError, SingleInstance
 from coinpaper_wayland.settings import (
     MonitorSettings,
     Settings,
@@ -43,20 +44,81 @@ class ApplicationProcessTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls._temporary.cleanup()
 
-    def test_single_instance_lock_and_stale_socket(self) -> None:
+    def test_single_instance_refuses_foreign_files_and_preserves_socket(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory(prefix="coinpaper-lock-") as tmp:
             socket_path = Path(tmp) / "coinpaper-wayland.sock"
-            socket_path.write_text("stale", encoding="utf-8")
+            socket_path.write_text("important", encoding="utf-8")
+            guard = SingleInstance(socket_path=socket_path)
+            with self.assertRaises(InstanceError):
+                guard.acquire()
+            self.assertFalse(guard.held)
+            guard.release()
+            self.assertEqual(
+                socket_path.read_text(encoding="utf-8"), "important"
+            )
+            self.assertFalse(
+                socket_path.with_name(socket_path.name + ".lock").exists()
+            )
+            socket_path.unlink()
+
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(str(socket_path))
+            listener.listen(1)
+            active_guard = SingleInstance(socket_path=socket_path)
+            with self.assertRaises(InstanceError):
+                active_guard.acquire()
+            self.assertFalse(active_guard.held)
+            self.assertTrue(socket_path.exists())
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.settimeout(1.0)
+                probe.connect(str(socket_path))
+            listener.close()
+            socket_path.unlink()
+
+            stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            stale.bind(str(socket_path))
+            stale.close()
             first = SingleInstance(socket_path=socket_path)
             second = SingleInstance(socket_path=socket_path)
             self.assertTrue(first.acquire())
             self.assertTrue(first.held)
             self.assertFalse(second.acquire())
+            second.release()
+            self.assertTrue(socket_path.exists())
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.settimeout(1.0)
+                probe.connect(str(socket_path))
             first.release()
             self.assertFalse(first.held)
             self.assertFalse(socket_path.exists())
             self.assertTrue(second.acquire())
             second.release()
+
+    def test_cli_help_has_no_runpy_warning(self) -> None:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(PROJECT_ROOT) + (
+            os.pathsep + env["PYTHONPATH"]
+            if env.get("PYTHONPATH")
+            else ""
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "coinpaper_wayland.application",
+                "--help",
+            ],
+            cwd=PROJECT_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("usage:", result.stdout)
+        self.assertNotIn("RuntimeWarning", result.stderr)
 
     def test_prepare_qt_environment_keeps_dialogs_on_xdg_shell(self) -> None:
         env = {
@@ -191,6 +253,30 @@ class ApplicationProcessTests(unittest.TestCase):
                 self.assertFalse(screen["paused"])
                 self.assertFalse(screen["released"])
                 self.assertFalse(initial["settings_window_visible"])
+
+                idle = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                idle.settimeout(2.0)
+                idle.connect(str(socket_path))
+                time.sleep(0.1)
+                with socket.socket(
+                    socket.AF_UNIX, socket.SOCK_STREAM
+                ) as probe:
+                    probe.settimeout(0.7)
+                    started = time.monotonic()
+                    probe.connect(str(socket_path))
+                    probe.sendall(b"status\n")
+                    data = b""
+                    while b"\n" not in data:
+                        chunk = probe.recv(4096)
+                        if not chunk:
+                            break
+                        data += chunk
+                    elapsed = time.monotonic() - started
+                self.assertTrue(
+                    data.decode("utf-8", "replace").startswith("OK ")
+                )
+                self.assertLess(elapsed, 0.7)
+                idle.close()
 
                 opened = client("settings")
                 self.assertEqual(opened.returncode, 0, opened.stderr)
