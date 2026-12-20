@@ -12,9 +12,9 @@ from coinpaper_wayland.core import (
 
 class CorePinTests(unittest.TestCase):
     def test_current_core_pin(self) -> None:
-        self.assertEqual(CORE_TAG, "v0.1.1-alpha.3")
+        self.assertEqual(CORE_TAG, "v0.1.1")
         self.assertEqual(
-            CORE_COMMIT, "3505e9d0f90d9f2d4ef51b6b15a54b395db25bc6"
+            CORE_COMMIT, "ae8b8e7effbec711a03c431a464a0f8deeaec0cd"
         )
 
     def test_w3_kits_stay_on_qualified_core(self) -> None:
