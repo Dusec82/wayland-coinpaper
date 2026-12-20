@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +57,7 @@ class RenderEngine:
         width: float = 480,
         height: float = 270,
         scale: float = 1.0,
-        time_ms: float = 0.0,
+        time_ms: float | None = None,
         city: dict[str, Any] | None = None,
     ) -> None:
         if QGuiApplication.instance() is None:
@@ -72,7 +73,9 @@ class RenderEngine:
         self._height = _positive(height, "height")
         self._scale = _positive(scale, "scale")
         self._city = _validate_city(city)
-        self._time_ms = float(time_ms)
+        self._time_ms = (
+            time.time() * 1000.0 if time_ms is None else float(time_ms)
+        )
         if not math.isfinite(self._time_ms):
             raise ValueError("time_ms must be finite")
         self._paused = False

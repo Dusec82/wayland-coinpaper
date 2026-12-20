@@ -150,6 +150,8 @@ Each `(symbol, period)` pair owns one `QuoteChannel`. All subscribers (monitors 
 
 When a screen changes asset or period, `DisplaySession.select_asset()`, `select_period()` or `select_pair()` clears the old quote and rebinds the screen to the new shared channel. The previous subscription is removed, the channel is stopped (including an in-flight subprocess) when its last subscriber leaves, and queued responses from the old channel or old pair are ignored. Disconnecting a monitor unsubscribes it and releases unused channels while retaining per-screen selections for the session. Network failure keeps the last quote and graph; Core scene stale marking (`STALE DATA` after 15 minutes) remains active, and the next scheduled refresh after connectivity returns updates the quote automatically. The existing fixed-fixture mode (`DisplaySession(fixture=...)` without `feeds`) remains unchanged for W1–W4.1 checks.
 
+When `time_ms` is omitted, `RenderEngine` and `DisplaySession` use the current wall-clock time, so a fresh cached quote is accepted at startup without explicit clock injection. The W4.2 check prebuilds the Layer Shell helper before timing-sensitive startup assertions and verifies cached startup with the default clock.
+
 ### Reproducible W4.2 check
 
 Requirements: the W4.1 requirements (`sway`, `swaymsg`, `grim`, `g++`, `pkg-config`, Qt 6 Wayland/OpenGL and Mesa software OpenGL) plus Python 3. Simulated exchange responses are produced by `tests/sim_quotes.py`, which loads Core `scripts/quotes.py` and replaces only `request_json` with deterministic Coinbase/Kraken/Bitstamp payloads and controllable outages/delays. From the repository root:
@@ -166,7 +168,7 @@ The check runs in isolated headless Sway with a private XDG cache/config/runtime
 - network loss keeping the graph and last quote, stale marking after 15 minutes, and automatic refresh recovery without engine recreation;
 - failover from Coinbase without recent volume to Kraken, from unavailable Coinbase/Kraken to Bitstamp, and return to Coinbase, all through Core logic;
 - late delayed responses ignored after asset-only and period-only switches, including when another monitor keeps the old channel alive;
-- startup with a saved cache showing the last valid quote before a delayed network reply;
+- startup with a saved cache showing the last valid quote before a delayed network reply, including with the default wall clock and no explicit `time_ms`;
 - clean release of monitors, channels, QQuickViews and background processes, including terminating an in-flight process without damaging cache files, and all 12 cache files remaining valid;
 - unchanged isolated Sway config sentinel and no Qt/QML messages.
 

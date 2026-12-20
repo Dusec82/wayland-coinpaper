@@ -19,7 +19,7 @@ import shiboken6
 from PySide6.QtCore import qInstallMessageHandler, qVersion
 from PySide6.QtGui import QGuiApplication, QScreen
 
-from .adapters.layer_shell import LayerShellAdapter
+from .adapters.layer_shell import LayerShellAdapter, _build_helper
 from .check_w1 import CheckError, _require
 from .check_w2 import (
     _capture_grim,
@@ -319,8 +319,12 @@ def _run_check(core_repo: Path) -> None:
     sway_log = None
     session: DisplaySession | None = None
     session2: DisplaySession | None = None
+    session3: DisplaySession | None = None
+    session4: DisplaySession | None = None
     service: QuoteService | None = None
     service2: QuoteService | None = None
+    service3: QuoteService | None = None
+    service4: QuoteService | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="coinpaper-w42-") as temporary:
             root = Path(temporary)
@@ -455,6 +459,7 @@ def _run_check(core_repo: Path) -> None:
                 flush=True,
             )
             core_dir = export_core(core_repo, root / "core")
+            _build_helper()
             expected_cache = root / "xdg-cache" / "coinpaper-wayland"
             simulator = Simulator(root / "sim")
             simulator.write(now=BASE_TIME, delay=0.0)
@@ -489,7 +494,10 @@ def _run_check(core_repo: Path) -> None:
             )
 
             current_now = BASE_TIME
-            simulator.write(now=current_now, delay=0.5, exchanges=OK_EXCHANGES)
+            simulator.write(
+                now=current_now, delay=1.0, exchanges=OK_EXCHANGES
+            )
+            known_pids = simulator.pids()
             session = DisplaySession(
                 core_dir,
                 feeds=service,
@@ -503,9 +511,20 @@ def _run_check(core_repo: Path) -> None:
             adapter1 = entry1.adapter
             surface1 = engine1.surface
             cache_btc = service.cache_path("BTC", "24H")
+            _wait_new_start(
+                app,
+                session,
+                simulator,
+                "BTC",
+                "24H",
+                known_pids,
+                min_delay=1.0,
+            )
             _require(
                 engine1.state().get("symbol") is None
-                and not cache_btc.exists(),
+                and not cache_btc.exists()
+                and service.channel_state("BTC", "24H")["in_flight"]
+                and service.channel_state("BTC", "24H")["success_count"] == 0,
                 "fresh cache unexpectedly produced a quote",
             )
             print(
@@ -517,7 +536,8 @@ def _run_check(core_repo: Path) -> None:
             )
             _require(
                 state.get("exchange") == "Coinbase"
-                and state.get("quote_end") == BASE_TIME,
+                and state.get("quote_end") == current_now
+                and not state.get("stale"),
                 f"unexpected initial quote: {state}",
             )
             cached = service.cached("BTC", "24H")
@@ -1389,7 +1409,126 @@ def _run_check(core_repo: Path) -> None:
                 flush=True,
             )
 
-            _pump_events(200)
+            # A fresh cached quote must load with the default wall clock.
+            cache_now = int(time.time()) - 30
+            sol_cache = expected_cache / "sol-7d.json"
+            _require(sol_cache.is_file(), "SOL/7D cache is missing")
+            sol_cache.unlink()
+            simulator.write(
+                now=cache_now, delay=0.0, exchanges=OK_EXCHANGES
+            )
+            service3 = QuoteService(
+                core_dir,
+                refresh_interval=5.0,
+                command_builder=builder,
+                fetch_timeout=10.0,
+            )
+            session3 = DisplaySession(
+                core_dir,
+                feeds=service3,
+                city=city,
+                adapter_factory=adapter_factory,
+                symbol="SOL",
+                period="7D",
+                time_ms=cache_now * 1000,
+            )
+            screen1_cache = _screen_by_name(output1_name)
+            entry3 = session3.attach_screen(screen1_cache)
+            _wait_quote(
+                app,
+                session3,
+                entry3.engine,
+                screen1_cache,
+                "SOL",
+                "7D",
+                expected_end=cache_now,
+            )
+            reports3 = session3.close()
+            _require(
+                len(reports3) == 1 and reports3[0]["detached"]
+                and reports3[0]["surface_destroyed"],
+                "default-clock cache setup release failed",
+            )
+            service3.close()
+            _wait_pids_gone(simulator.pids())
+            service3 = None
+            session3 = None
+
+            sol_before = sol_cache.read_bytes()
+            simulator.write(
+                now=cache_now, delay=4.0, exchanges=OK_EXCHANGES
+            )
+            service4 = QuoteService(
+                core_dir,
+                refresh_interval=5.0,
+                command_builder=builder,
+                fetch_timeout=10.0,
+            )
+            session4 = DisplaySession(
+                core_dir,
+                feeds=service4,
+                city=city,
+                adapter_factory=adapter_factory,
+                symbol="SOL",
+                period="7D",
+            )
+            screen1_default = _screen_by_name(output1_name)
+            entry4 = session4.attach_screen(screen1_default)
+            engine4 = entry4.engine
+            default_state = _pump_until(
+                app,
+                session4,
+                lambda: (
+                    engine4.state()
+                    if engine4.state().get("symbol") == "SOL"
+                    and engine4.state().get("period") == "7D"
+                    and engine4.state().get("price") is not None
+                    and engine4.state().get("loaded") == 1
+                    else None
+                ),
+                1000,
+                "cached quote with default engine clock",
+            )
+            _require(
+                default_state.get("quote_end") == cache_now
+                and not default_state.get("stale")
+                and default_state.get("now") > cache_now * 1000
+                and service4.channel_state("SOL", "7D")["in_flight"]
+                and service4.channel_state("SOL", "7D")["success_count"]
+                == 0
+                and sol_cache.read_bytes() == sol_before,
+                f"default clock rejected fresh cache: {default_state}",
+            )
+            _settle(app, session4, 250)
+            _internal_capture(engine4, "default clock cache")
+            _external_capture(
+                capture_env, output1_name, "default clock cache output"
+            )
+            reports4 = session4.close()
+            _require(
+                len(reports4) == 1 and reports4[0]["surface_destroyed"],
+                "default-clock cache session release failed",
+            )
+            _require(
+                sol_cache.read_bytes() == sol_before,
+                "default-clock network process changed cache before close",
+            )
+            for symbol, period in PAIRS:
+                _require(
+                    service4.cached(symbol, period) is not None,
+                    f"cache for {symbol}/{period} invalid after clock test",
+                )
+            service4.close()
+            _wait_pids_gone(simulator.pids())
+            service4 = None
+            session4 = None
+            print(
+                "PASS default clock/cache: fresh SOL/7D cache accepted "
+                f"without explicit time (now={int(default_state['now'])})",
+                flush=True,
+            )
+
+            _pump_events(300)
             for output_name in (output1_name, output2_name):
                 frame = _capture_grim(capture_env, output_name)
                 _require(
@@ -1416,13 +1555,13 @@ def _run_check(core_repo: Path) -> None:
                 flush=True,
             )
     finally:
-        for active_session in (session2, session):
+        for active_session in (session4, session3, session2, session):
             if active_session is not None:
                 try:
                     active_session.close()
                 except Exception:
                     pass
-        for active_service in (service2, service):
+        for active_service in (service4, service3, service2, service):
             if active_service is not None:
                 try:
                     active_service.close()

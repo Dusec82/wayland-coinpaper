@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,7 +45,7 @@ class DisplaySession:
         symbol: str = "BTC",
         period: str = "24H",
         default_scene: str = "Aurora",
-        time_ms: float = 0.0,
+        time_ms: float | None = None,
     ) -> None:
         if fixture is None and feeds is None:
             raise ValueError("either fixture or feeds must be provided")
@@ -62,7 +63,9 @@ class DisplaySession:
             self._symbol = str(symbol)
             self._period = str(period)
         self._default_scene = validate_scene(default_scene)
-        self._time_ms = float(time_ms)
+        self._time_ms = (
+            time.time() * 1000.0 if time_ms is None else float(time_ms)
+        )
         self._selections: dict[str, str] = {}
         self._asset_selections: dict[str, str] = {}
         self._period_selections: dict[str, str] = {}

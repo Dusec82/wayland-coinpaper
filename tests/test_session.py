@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -311,6 +312,22 @@ class DisplaySessionTests(unittest.TestCase):
         self.assertEqual(
             feeds.subscriptions["LEFT"][:2], ("SOL", "7D")
         )
+        session.close()
+
+    def test_default_engine_time_uses_wall_clock(self) -> None:
+        before = time.time() * 1000.0
+        session = DisplaySession(
+            "/nonexistent/core",
+            fixture={"symbol": "BTC"},
+            adapter_factory=lambda engine, screen, name: FakeAdapter(
+                engine, screen, name
+            ),
+            city={"name": "Moscow", "lat": 55.75, "lon": 37.62},
+        )
+        after = time.time() * 1000.0
+        entry = session.attach_screen(fake_screen("LEFT"))
+        self.assertGreaterEqual(entry.engine.time_ms, before - 1.0)
+        self.assertLessEqual(entry.engine.time_ms, after + 1.0)
         session.close()
 
 
