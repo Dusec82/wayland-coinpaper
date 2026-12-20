@@ -13,12 +13,13 @@ import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, QTimer
 from PySide6.QtGui import QGuiApplication
 
-from .engine import RenderEngine, validate_scene
+from .engine import RenderEngine, validate_city, validate_scene
 from .feeds import QuoteService
 
 
 AdapterFactory = Callable[[RenderEngine, Any, str], Any]
 AUTO_CLOCK_INTERVAL_MS = 250
+_UNSET = object()
 
 
 @dataclass
@@ -76,6 +77,7 @@ class DisplaySession:
         self._selections: dict[str, str] = {}
         self._asset_selections: dict[str, str] = {}
         self._period_selections: dict[str, str] = {}
+        self._city_selections: dict[str, dict[str, Any] | None] = {}
         self._entries: dict[str, ScreenEntry] = {}
         self._timer: QTimer | None = None
         self._track_screens = bool(track_screens)
@@ -134,6 +136,76 @@ class DisplaySession:
         if not isinstance(name, str) or not name:
             raise ValueError("screen name must be a non-empty string")
         return self._period_selections.get(name, self._period)
+
+    def city(self, name: str) -> dict[str, Any] | None:
+        """Return the city record selected for a screen, including detached."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("screen name must be a non-empty string")
+        return self._city_selections.get(name, self._city)
+
+    def select_city(
+        self, name: str, city: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """Switch a screen's city in place or store it for a later attach."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("screen name must be a non-empty string")
+        validated = validate_city(city)
+        previous = self.city(name)
+        self._city_selections[name] = validated
+        entry = self._entries.get(name)
+        if entry is not None and not entry.engine.released:
+            entry.engine.set_city(validated)
+        return previous
+
+    def set_defaults(
+        self,
+        *,
+        scene: str | None = None,
+        symbol: str | None = None,
+        period: str | None = None,
+        city: dict[str, Any] | None | object = _UNSET,
+    ) -> None:
+        """Update defaults used by new or unconfigured screens."""
+        if scene is not None:
+            self._default_scene = validate_scene(scene)
+        if symbol is not None:
+            self._symbol = (
+                self._feeds.validate_symbol(symbol)
+                if self._feeds is not None
+                else str(symbol)
+            )
+        if period is not None:
+            self._period = (
+                self._feeds.validate_period(period)
+                if self._feeds is not None
+                else str(period)
+            )
+        if city is not _UNSET:
+            self._city = validate_city(city)
+
+    def configure_monitor(
+        self,
+        name: str,
+        *,
+        scene: str | None = None,
+        symbol: str | None = None,
+        period: str | None = None,
+        city: dict[str, Any] | None | object = _UNSET,
+    ) -> None:
+        """Apply one monitor's stored settings, active or detached."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("screen name must be a non-empty string")
+        if scene is not None:
+            self.select_scene(name, scene)
+        target_symbol = self.asset(name) if symbol is None else symbol
+        target_period = self.period(name) if period is None else period
+        if (target_symbol, target_period) != (
+            self.asset(name),
+            self.period(name),
+        ):
+            self._update_pair(name, target_symbol, target_period)
+        if city is not _UNSET:
+            self.select_city(name, city)
 
     def _bind_quote(self, entry: ScreenEntry) -> None:
         if self._feeds is None:
@@ -248,7 +320,7 @@ class DisplaySession:
             height=height,
             scale=1.0,
             time_ms=None if self._auto_time else self._time_ms,
-            city=self._city,
+            city=self.city(name),
         )
         adapter = None
         entry = ScreenEntry(name=name, screen=screen, engine=engine, adapter=None)
@@ -582,4 +654,5 @@ class DisplaySession:
         self._selections.clear()
         self._asset_selections.clear()
         self._period_selections.clear()
+        self._city_selections.clear()
         return reports

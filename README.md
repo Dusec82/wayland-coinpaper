@@ -2,7 +2,7 @@
 
 [По-русски](README.ru.md) · [Design and milestones](PLAN.md)
 
-Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W3.1 hardware-verified Hyprland reconnect/dual-monitor/125–200% scaling/sleep–wake results, W4.1 five-scene per-monitor selection and W4.2 shared quote channels with XDG cache are implemented. Niri and 175% scaling on Hyprland, the remaining W4 features, W5 and production desktop integration remain open.
+Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W3.1 hardware-verified Hyprland reconnect/dual-monitor/125–200% scaling/sleep–wake results, W4.1 five-scene per-monitor selection, W4.2 shared quote channels with XDG cache and W4.3 persistent per-monitor settings with a settings window are implemented. Niri and 175% scaling on Hyprland, the remaining W4 features (tray, autostart, performance measurements), W5 and production desktop integration remain open.
 
 The prototype uses Coinpaper Core v0.1.1-alpha.3, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The accepted W3 live kits stay pinned to Core v0.1.0.
 
@@ -194,7 +194,21 @@ It verifies that network loss on the current pair keeps its graph, switching to 
 
 ### W4.2 verified conditions and limitations
 
-Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, Core `v0.1.1-alpha.3`, simulated exchange payloads exercising Core parsing, validation, failover and cache publication without network. One control read-only request to the public Coinbase candles endpoint from the sandbox returned HTTP 200; no live quote integration run was performed with real exchange data. Physical GPU, Niri, 175% scaling on Hyprland (Hyprland hardware results are in W3.1), the settings window, tray, autostart, GNOME integration and the remaining W4–W5 features are not implemented or verified in W4.2.
+Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, Core `v0.1.1-alpha.3`, simulated exchange payloads exercising Core parsing, validation, failover and cache publication without network. One control read-only request to the public Coinbase candles endpoint from the sandbox returned HTTP 200; no live quote integration run was performed with real exchange data. Physical GPU, Niri, 175% scaling on Hyprland (Hyprland hardware results are in W3.1), tray, autostart, GNOME integration and the remaining W4–W5 features are not implemented or verified in W4.2 (the settings window is covered by W4.3).
+
+## W4.3 per-monitor settings and settings window
+
+`coinpaper_wayland/settings.py` stores settings in the XDG config tree: `$XDG_CONFIG_HOME/coinpaper-wayland/settings.json` (or `~/.config/coinpaper-wayland/settings.json` when `XDG_CONFIG_HOME` is unset/relative). The versioned JSON holds `defaults` for new monitors, per-monitor `monitors` entries keyed by `QScreen` name, and `language` (`auto`/`ru`/`en`). Each monitor has `scene`, `symbol`, `period` and `city`. Scenes, assets and periods are validated against the exported Core runtime; cities are resolved offline through Core `scripts/cities.py`/`data/cities.db` (exact names and aliases are canonicalized, for example `москва` → `Moscow`). Reads reject malformed/unknown data with `SettingsError`; saves are validated first and written atomically with mode `0600`, so a failed save leaves the previous file untouched.
+
+`SettingsController` loads/saves settings and applies them live to `DisplaySession`: defaults go to `set_defaults()`, each stored monitor is applied with `configure_monitor()` (scene, asset, period, per-monitor city) whether the monitor is currently attached or detached, so reconnecting an output restores its individual settings. `RenderEngine`/`DisplaySession` now support per-screen `select_city()` and `city()`; cached quote channels and scenes continue to work unchanged.
+
+`coinpaper_wayland/settings_window.py` provides a bilingual Qt Widgets window: monitor selector (default plus stored/active monitors), scene, asset, period, city (enabled for Landscape while preserving the value for other scenes), language (`Auto`/`Russian`/`English`), Save/Cancel and an error/status line. Saving validates the whole model, persists it atomically and applies it through `SettingsController`; invalid values keep the previous file. The standalone window can be opened with:
+
+```sh
+python3 -m coinpaper_wayland.settings_window --core-repo /path/to/coinpaper-core
+```
+
+`--core-dir` accepts an already exported Core runtime and `--settings` overrides the settings file. Unit tests (`python3 -m unittest discover -s tests -v`) cover XDG paths, defaults, round-trip, canonical city resolution, rejection of malformed settings without overwriting, controller application to per-monitor defaults/overrides, session city persistence across detach/reattach and the offscreen settings window workflow. This stage does not yet include tray, autostart, desktop launcher integration or live hardware verification; W4.4/W5 remain future work.
 
 ## Architecture, lifecycle and resource notes (P2 audit)
 

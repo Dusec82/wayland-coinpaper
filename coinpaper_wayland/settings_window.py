@@ -1,0 +1,359 @@
+"""Bilingual settings window for per-monitor Wayland wallpaper options."""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import os
+import sys
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .core import CoreExportError, export_core
+from .engine import SCENES
+from .settings import (
+    LANGUAGES,
+    MonitorSettings,
+    Settings,
+    SettingsController,
+    SettingsError,
+    SettingsStore,
+    resolve_ui_language,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_NO_MONITOR = object()
+
+TEXT = {
+    "en": {
+        "title": "Coinpaper Wayland settings",
+        "monitor": "Monitor:",
+        "default_monitor": "Default (new monitors)",
+        "scene": "Scene:",
+        "symbol": "Asset:",
+        "period": "Period:",
+        "city": "City:",
+        "language": "Language:",
+        "language_auto": "Auto",
+        "language_ru": "Russian",
+        "language_en": "English",
+        "save": "Save",
+        "cancel": "Cancel",
+        "saved": "Settings saved",
+        "city_not_found": "City not found in the offline index",
+        "error": "Settings error: ",
+    },
+    "ru": {
+        "title": "Настройки Coinpaper Wayland",
+        "monitor": "Монитор:",
+        "default_monitor": "По умолчанию (новые мониторы)",
+        "scene": "Сцена:",
+        "symbol": "Актив:",
+        "period": "Диапазон:",
+        "city": "Город:",
+        "language": "Язык:",
+        "language_auto": "Авто",
+        "language_ru": "Русский",
+        "language_en": "English",
+        "save": "Сохранить",
+        "cancel": "Отмена",
+        "saved": "Настройки сохранены",
+        "city_not_found": "Город не найден в локальном справочнике",
+        "error": "Ошибка настроек: ",
+    },
+}
+
+
+class SettingsWindow(QWidget):
+    """Small Qt Widgets window editing defaults and per-monitor settings."""
+
+    saved = Signal(object)
+
+    def __init__(
+        self,
+        store: SettingsStore,
+        *,
+        controller: SettingsController | None = None,
+        monitor_provider: Callable[[], list[str]] | None = None,
+        settings: Settings | None = None,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._store = store
+        self._controller = controller
+        self._monitor_provider = monitor_provider
+        self._labels: dict[str, QLabel] = {}
+        self._current_monitor: Any = _NO_MONITOR
+        self._initial_error: str | None = None
+        try:
+            self._settings = (
+                store.normalize(settings)
+                if settings is not None
+                else store.load()
+            )
+        except SettingsError as error:
+            self._settings = Settings()
+            self._initial_error = str(error)
+        self._working = copy.deepcopy(self._settings)
+
+        self.setObjectName("coinpaperSettingsWindow")
+        self.setWindowTitle("Coinpaper Wayland")
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        layout.addLayout(form)
+
+        self.monitor_combo = QComboBox()
+        self.monitor_combo.setObjectName("monitorCombo")
+        self._add_form_row(form, "monitor", self.monitor_combo)
+
+        self.scene_combo = QComboBox()
+        self.scene_combo.setObjectName("sceneCombo")
+        self.scene_combo.addItems(list(SCENES))
+        self._add_form_row(form, "scene", self.scene_combo)
+
+        self.symbol_combo = QComboBox()
+        self.symbol_combo.setObjectName("symbolCombo")
+        self.symbol_combo.addItems(list(store.symbols))
+        self._add_form_row(form, "symbol", self.symbol_combo)
+
+        self.period_combo = QComboBox()
+        self.period_combo.setObjectName("periodCombo")
+        self.period_combo.addItems(list(store.periods))
+        self._add_form_row(form, "period", self.period_combo)
+
+        self.city_edit = QLineEdit()
+        self.city_edit.setObjectName("cityEdit")
+        self._add_form_row(form, "city", self.city_edit)
+
+        self.language_combo = QComboBox()
+        self.language_combo.setObjectName("languageCombo")
+        for value in LANGUAGES:
+            self.language_combo.addItem(value, value)
+        self._add_form_row(form, "language", self.language_combo)
+
+        buttons = QHBoxLayout()
+        self.save_button = QPushButton()
+        self.save_button.setObjectName("saveButton")
+        self.cancel_button = QPushButton()
+        self.cancel_button.setObjectName("cancelButton")
+        buttons.addWidget(self.save_button)
+        buttons.addWidget(self.cancel_button)
+        layout.addLayout(buttons)
+
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("statusLabel")
+        layout.addWidget(self.status_label)
+
+        self.scene_combo.currentTextChanged.connect(self._update_city_enabled)
+        self.monitor_combo.currentIndexChanged.connect(
+            self._on_monitor_changed
+        )
+        self.language_combo.currentIndexChanged.connect(
+            self._on_language_changed
+        )
+        self.save_button.clicked.connect(self.save_settings)
+        self.cancel_button.clicked.connect(self.close)
+
+        index = self.language_combo.findData(self._settings.language)
+        self.language_combo.blockSignals(True)
+        self.language_combo.setCurrentIndex(max(0, index))
+        self.language_combo.blockSignals(False)
+        self._refresh_language_texts()
+        self._refresh_monitors(None)
+        if self._initial_error is not None:
+            self.status_label.setText(
+                self._t("error") + self._initial_error
+            )
+
+    def _add_form_row(self, form, key: str, widget) -> None:
+        label = QLabel()
+        label.setObjectName(f"{key}Label")
+        self._labels[key] = label
+        form.addRow(label, widget)
+
+    def _t(self, key: str) -> str:
+        language = resolve_ui_language(
+            self.language_combo.currentData() or "auto", os.environ
+        )
+        return TEXT[language][key]
+
+    def _refresh_language_texts(self) -> None:
+        self.setWindowTitle(self._t("title"))
+        for key, label in self._labels.items():
+            label.setText(self._t(key))
+        self.save_button.setText(self._t("save"))
+        self.cancel_button.setText(self._t("cancel"))
+        for index, value in enumerate(LANGUAGES):
+            self.language_combo.setItemText(index, self._t(f"language_{value}"))
+        self._refresh_monitor_labels()
+        self._update_city_enabled()
+
+    def _refresh_monitor_labels(self) -> None:
+        current = self.monitor_combo.currentData()
+        self.monitor_combo.blockSignals(True)
+        self.monitor_combo.clear()
+        self.monitor_combo.addItem(self._t("default_monitor"), None)
+        names = set(self._working.monitors)
+        if self._controller is not None:
+            names.update(self._controller.active_monitors())
+        if self._monitor_provider is not None:
+            names.update(self._monitor_provider())
+        for name in sorted(names):
+            self.monitor_combo.addItem(name, name)
+        self.monitor_combo.setCurrentIndex(
+            self._monitor_index(current)
+        )
+        self.monitor_combo.blockSignals(False)
+
+    def _refresh_monitors(self, select: str | None) -> None:
+        self._refresh_monitor_labels()
+        self.monitor_combo.setCurrentIndex(self._monitor_index(select))
+        self._current_monitor = self.monitor_combo.currentData()
+        self._load_current()
+
+    def _monitor_index(self, name: str | None) -> int:
+        if name is None:
+            return 0
+        index = self.monitor_combo.findData(name)
+        return index if index >= 0 else 0
+
+    def _on_monitor_changed(self, *_args) -> None:
+        new_monitor = self.monitor_combo.currentData()
+        if self._current_monitor is not _NO_MONITOR:
+            self._commit_fields()
+        self._current_monitor = new_monitor
+        self._load_current()
+
+    def _on_language_changed(self, *_args) -> None:
+        self._working.language = self.language_combo.currentData() or "auto"
+        self._refresh_language_texts()
+
+    def _update_city_enabled(self, *_args) -> None:
+        enabled = self.scene_combo.currentText() == "Landscape"
+        self.city_edit.setEnabled(enabled)
+        if "city" in self._labels:
+            self._labels["city"].setEnabled(enabled)
+
+    def _current_settings(self) -> MonitorSettings:
+        if self._current_monitor is None:
+            return self._working.defaults
+        return self._working.for_monitor(self._current_monitor)
+
+    def _load_current(self) -> None:
+        monitor = self._current_settings()
+        for combo, value in (
+            (self.scene_combo, monitor.scene),
+            (self.symbol_combo, monitor.symbol),
+            (self.period_combo, monitor.period),
+        ):
+            combo.blockSignals(True)
+            index = combo.findText(value)
+            combo.setCurrentIndex(max(0, index))
+            combo.blockSignals(False)
+        self.city_edit.setText(monitor.city)
+        self._update_city_enabled()
+
+    def _commit_fields(self) -> None:
+        if self._current_monitor is _NO_MONITOR:
+            return
+        monitor = MonitorSettings(
+            scene=self.scene_combo.currentText(),
+            symbol=self.symbol_combo.currentText(),
+            period=self.period_combo.currentText(),
+            city=self.city_edit.text().strip(),
+        )
+        if self._current_monitor is None:
+            self._working.defaults = monitor
+        else:
+            self._working.monitors[str(self._current_monitor)] = monitor
+
+    def select_monitor(self, name: str | None) -> None:
+        index = self._monitor_index(name)
+        if name is not None and index == 0:
+            found = self.monitor_combo.findData(name)
+            if found < 0:
+                self._working.monitors[str(name)] = self._working.defaults
+                self._refresh_monitors(str(name))
+                return
+        self.monitor_combo.setCurrentIndex(index)
+
+    def save_settings(self) -> bool:
+        self._commit_fields()
+        self._working.language = self.language_combo.currentData() or "auto"
+        try:
+            if self._controller is not None:
+                normalized = self._controller.save(self._working)
+            else:
+                normalized = self._store.save(self._working)
+        except (SettingsError, OSError, RuntimeError) as error:
+            self.status_label.setText(self._t("error") + str(error))
+            return False
+        selected = self._current_monitor
+        self._settings = normalized
+        self._working = copy.deepcopy(normalized)
+        self._refresh_monitors(
+            selected if isinstance(selected, str) else None
+        )
+        self.status_label.setText(self._t("saved"))
+        self.saved.emit(normalized)
+        return True
+
+
+def _run_window(core_dir: Path, settings_path: Path | None) -> int:
+    application = QApplication.instance() or QApplication(sys.argv[:1])
+    store = SettingsStore(core_dir, path=settings_path)
+    controller = SettingsController(store)
+    window = SettingsWindow(store, controller=controller)
+    window.show()
+    return application.exec()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--core-dir",
+        type=Path,
+        default=None,
+        help="path to an exported Core runtime directory",
+    )
+    parser.add_argument(
+        "--core-repo",
+        type=Path,
+        default=PROJECT_ROOT.parent / "coinpaper-core",
+        help="Core Git repository used when --core-dir is omitted",
+    )
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=None,
+        help="override settings.json path",
+    )
+    args = parser.parse_args(argv)
+    try:
+        if args.core_dir is not None:
+            return _run_window(args.core_dir, args.settings)
+        with tempfile.TemporaryDirectory(prefix="coinpaper-settings-core-") as tmp:
+            core_dir = export_core(args.core_repo, Path(tmp) / "core")
+            return _run_window(core_dir, args.settings)
+    except (CoreExportError, OSError, RuntimeError, SettingsError) as error:
+        print(f"settings: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

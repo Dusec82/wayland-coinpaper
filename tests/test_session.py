@@ -61,6 +61,9 @@ class FakeEngine:
         self.data_state = status
         self.clears += 1
 
+    def set_city(self, city) -> None:
+        self.city = city
+
     def set_data_status(self, status: str) -> None:
         if self._data is None:
             self.data_state = status
@@ -553,6 +556,69 @@ class DisplaySessionTests(unittest.TestCase):
             session.start_screen_tracking()
             self.assertFalse(session._track_screens)
             self.assertEqual(app.screenAdded.handlers, [])
+
+    def test_city_and_defaults_per_monitor(self) -> None:
+        feeds = FakeFeeds()
+        session = DisplaySession(
+            "/nonexistent/core",
+            feeds=feeds,
+            adapter_factory=lambda engine, screen, name: FakeAdapter(
+                engine, screen, name
+            ),
+            time_ms=1720774800000,
+        )
+        moscow = {"name": "Moscow", "lat": 55.75, "lon": 37.62, "climate": "Dfb"}
+        london = {"name": "London", "lat": 51.5, "lon": -0.12, "climate": "Cfb"}
+        session.select_city("LEFT", london)
+        session.set_defaults(
+            scene="Zen",
+            symbol="ETH",
+            period="1H",
+            city=moscow,
+        )
+        left = session.attach_screen(fake_screen("LEFT"))
+        right = session.attach_screen(fake_screen("RIGHT"))
+        self.assertEqual(left.engine.city["name"], "London")
+        self.assertEqual(left.engine.scene, "Zen")
+        self.assertEqual(feeds.subscriptions["LEFT"][:2], ("ETH", "1H"))
+        self.assertEqual(feeds.subscriptions["RIGHT"][:2], ("ETH", "1H"))
+        feeds.subscriptions["LEFT"][2](
+            {"symbol": "ETH", "period": "1H", "price": 1}
+        )
+        self.assertEqual(left.engine._data[1:], ("ETH", "1H"))
+        self.assertEqual(right.engine.city["name"], "Moscow")
+        self.assertEqual(session.city("LEFT")["name"], "London")
+        self.assertEqual(session.city("RIGHT")["name"], "Moscow")
+
+        session.select_city("LEFT", moscow)
+        self.assertEqual(left.engine.city["name"], "Moscow")
+        session.configure_monitor(
+            "LEFT",
+            scene="Terminal",
+            symbol="SOL",
+            period="7D",
+            city=london,
+        )
+        self.assertEqual(left.engine.scene, "Terminal")
+        self.assertEqual(feeds.subscriptions["LEFT"][:2], ("SOL", "7D"))
+        feeds.subscriptions["LEFT"][2](
+            {"symbol": "SOL", "period": "7D", "price": 2}
+        )
+        self.assertEqual(left.engine._data[1:], ("SOL", "7D"))
+        self.assertEqual(left.engine.city["name"], "London")
+        self.assertEqual(right.engine.scene, "Zen")
+        self.assertEqual(right.engine.city["name"], "Moscow")
+
+        with self.assertRaises(ValueError):
+            session.select_city(
+                "LEFT", {"name": "Bad", "lat": float("nan"), "lon": 0}
+            )
+        report = session.detach_screen("LEFT", "test")
+        self.assertTrue(report["detached"])
+        reattached = session.attach_screen(fake_screen("LEFT"))
+        self.assertEqual(reattached.engine.city["name"], "London")
+        self.assertEqual(reattached.engine.scene, "Terminal")
+        session.close()
 
 
 if __name__ == "__main__":

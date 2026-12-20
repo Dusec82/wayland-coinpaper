@@ -20,6 +20,7 @@ class CoreExportError(RuntimeError):
 
 
 _QUOTE_MODULES: dict[str, object] = {}
+_CITY_MODULES: dict[str, object] = {}
 
 
 def _git(core_repo: Path, *args: str) -> bytes:
@@ -100,4 +101,28 @@ def load_core_quotes(core_dir: Path):
         sys.modules.pop(name, None)
         raise
     _QUOTE_MODULES[key] = module
+    return module
+
+
+def load_core_cities(core_dir: Path):
+    """Load Core scripts/cities.py from an exported runtime directory."""
+    path = Path(core_dir) / "scripts" / "cities.py"
+    if not path.is_file():
+        raise FileNotFoundError(f"Core city module missing: {path}")
+    key = str(path.resolve())
+    cached = _CITY_MODULES.get(key)
+    if cached is not None:
+        return cached
+    name = f"_coinpaper_core_cities_{len(_CITY_MODULES)}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load Core city module: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(name, None)
+        raise
+    _CITY_MODULES[key] = module
     return module

@@ -1,0 +1,227 @@
+"""Tests for persistent per-monitor settings and the settings window."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from coinpaper_wayland.core import CORE_COMMIT, CORE_TAG, export_core
+from coinpaper_wayland.settings import (
+    MonitorSettings,
+    Settings,
+    SettingsController,
+    SettingsError,
+    SettingsStore,
+    default_settings_path,
+    resolve_ui_language,
+)
+from coinpaper_wayland.settings_window import SettingsWindow
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CORE_REPO = PROJECT_ROOT.parent / "coinpaper-core"
+
+
+class RecordingSession:
+    def __init__(self, active: list[str]) -> None:
+        self.active = list(active)
+        self.defaults = None
+        self.configured: dict[str, tuple] = {}
+
+    def active_names(self) -> list[str]:
+        return list(self.active)
+
+    def set_defaults(self, **values) -> None:
+        self.defaults = values
+
+    def configure_monitor(self, name: str, **values) -> None:
+        self.configured[name] = values
+
+
+class SettingsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not CORE_REPO.is_dir():
+            raise unittest.SkipTest("Coinpaper Core repository is unavailable")
+        cls._temporary = tempfile.TemporaryDirectory(prefix="coinpaper-settings-")
+        cls.root = Path(cls._temporary.name)
+        cls.core_dir = export_core(
+            CORE_REPO,
+            cls.root / "core",
+            tag=CORE_TAG,
+            commit=CORE_COMMIT,
+        )
+        cls.app = QApplication.instance() or QApplication([])
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._temporary.cleanup()
+
+    def store(self, name: str) -> SettingsStore:
+        return SettingsStore(
+            self.core_dir,
+            path=self.root / name / "settings.json",
+        )
+
+    def test_config_path_defaults_and_roundtrip(self) -> None:
+        self.assertEqual(
+            default_settings_path(
+                {"XDG_CONFIG_HOME": "/tmp/xdg", "HOME": "/home/user"}
+            ),
+            Path("/tmp/xdg/coinpaper-wayland/settings.json"),
+        )
+        self.assertEqual(
+            default_settings_path({"HOME": "/home/user"}),
+            Path("/home/user/.config/coinpaper-wayland/settings.json"),
+        )
+        self.assertEqual(
+            default_settings_path(
+                {"XDG_CONFIG_HOME": "relative", "HOME": "/home/user"}
+            ),
+            Path("/home/user/.config/coinpaper-wayland/settings.json"),
+        )
+        self.assertEqual(resolve_ui_language("ru", {}), "ru")
+        self.assertEqual(
+            resolve_ui_language("auto", {"LANG": "ru_RU.UTF-8"}), "ru"
+        )
+        self.assertEqual(
+            resolve_ui_language("auto", {"LANG": "en_US.UTF-8"}), "en"
+        )
+
+        store = self.store("roundtrip")
+        defaults = store.load()
+        self.assertEqual(defaults.defaults, MonitorSettings())
+        self.assertEqual(defaults.monitors, {})
+        self.assertEqual(defaults.language, "auto")
+        requested = Settings(
+            defaults=MonitorSettings("Landscape", "ETH", "7D", "  москва  "),
+            monitors={
+                "HDMI-A-1": MonitorSettings("Zen", "SOL", "1H", "london"),
+                "eDP-1": MonitorSettings(),
+            },
+            language="ru",
+        )
+        saved = store.save(requested)
+        self.assertEqual(saved.defaults.city, "Moscow")
+        self.assertEqual(saved.monitors["HDMI-A-1"].city, "London")
+        self.assertEqual(store.load(), saved)
+        raw = store.path.read_text(encoding="utf-8")
+        self.assertTrue(raw.endswith("\n"))
+        self.assertEqual(json.loads(raw)["version"], 1)
+        self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
+
+    def test_rejects_invalid_settings_and_preserves_file(self) -> None:
+        store = self.store("invalid")
+        valid = Settings(
+            defaults=MonitorSettings("Aurora", "BTC", "24H", "Moscow")
+        )
+        store.save(valid)
+        original = store.path.read_bytes()
+        bad_cases = [
+            Settings(defaults=MonitorSettings(scene="Bogus")),
+            Settings(defaults=MonitorSettings(symbol="DOGE")),
+            Settings(defaults=MonitorSettings(period="1M")),
+            Settings(defaults=MonitorSettings(city="No Such City")),
+            Settings(language="de"),
+            Settings(monitors={"bad\nname": MonitorSettings()}),
+        ]
+        for bad in bad_cases:
+            with self.subTest(bad=bad):
+                with self.assertRaises(SettingsError):
+                    store.save(bad)
+                self.assertEqual(store.path.read_bytes(), original)
+
+        store.path.write_text("{broken", encoding="utf-8")
+        with self.assertRaises(SettingsError):
+            store.load()
+        store.path.write_text(
+            json.dumps({"defaults": {"scene": "Aurora"}, "unknown": 1}),
+            encoding="utf-8",
+        )
+        with self.assertRaises(SettingsError):
+            store.load()
+
+    def test_controller_applies_defaults_and_per_monitor_settings(self) -> None:
+        store = self.store("controller")
+        session = RecordingSession(["eDP-1"])
+        controller = SettingsController(store, session)
+        requested = Settings(
+            defaults=MonitorSettings("Aurora", "BTC", "24H", "Moscow"),
+            monitors={
+                "HDMI-A-1": MonitorSettings(
+                    "Landscape", "ETH", "7D", "  москва  "
+                )
+            },
+            language="en",
+        )
+        saved = controller.save(requested)
+        self.assertEqual(saved.monitors["HDMI-A-1"].city, "Moscow")
+        self.assertEqual(store.load(), saved)
+        self.assertEqual(session.defaults["scene"], "Aurora")
+        self.assertEqual(session.defaults["city"]["name"], "Moscow")
+        self.assertEqual(
+            set(session.configured), {"HDMI-A-1", "eDP-1"}
+        )
+        self.assertEqual(
+            session.configured["HDMI-A-1"]["scene"], "Landscape"
+        )
+        self.assertEqual(
+            session.configured["HDMI-A-1"]["city"]["name"], "Moscow"
+        )
+        self.assertEqual(
+            session.configured["eDP-1"]["scene"], "Aurora"
+        )
+        self.assertEqual(controller.active_monitors(), ["eDP-1"])
+
+    def test_settings_window_saves_per_monitor_and_reports_errors(self) -> None:
+        store = self.store("window")
+        session = RecordingSession(["eDP-1"])
+        controller = SettingsController(store, session)
+        window = SettingsWindow(store, controller=controller)
+        try:
+            self.assertEqual(window.scene_combo.currentText(), "Aurora")
+            self.assertFalse(window.city_edit.isEnabled())
+            window.select_monitor("HDMI-A-1")
+            window.scene_combo.setCurrentText("Landscape")
+            self.assertTrue(window.city_edit.isEnabled())
+            window.symbol_combo.setCurrentText("ETH")
+            window.period_combo.setCurrentText("7D")
+            window.city_edit.setText("  moscow  ")
+            window.language_combo.setCurrentIndex(
+                window.language_combo.findData("ru")
+            )
+            self.assertEqual(window.save_button.text(), "Сохранить")
+            self.assertTrue(window.save_settings())
+            loaded = store.load()
+            self.assertEqual(
+                loaded.monitors["HDMI-A-1"],
+                MonitorSettings("Landscape", "ETH", "7D", "Moscow"),
+            )
+            self.assertEqual(loaded.defaults, MonitorSettings())
+            self.assertEqual(loaded.language, "ru")
+            self.assertEqual(
+                session.configured["HDMI-A-1"]["symbol"], "ETH"
+            )
+            self.assertEqual(
+                session.configured["HDMI-A-1"]["city"]["name"], "Moscow"
+            )
+            self.assertIn("HDMI-A-1", session.configured)
+
+            before = store.path.read_bytes()
+            window.city_edit.setText("No Such City")
+            self.assertFalse(window.save_settings())
+            self.assertIn("Ошибка", window.status_label.text())
+            self.assertEqual(store.path.read_bytes(), before)
+        finally:
+            window.close()
+            self.app.processEvents()
+
+
+if __name__ == "__main__":
+    unittest.main()

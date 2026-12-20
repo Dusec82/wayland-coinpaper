@@ -33,7 +33,7 @@ def validate_scene(scene: str) -> str:
     return scene
 
 
-def _validate_city(city: dict[str, Any] | None) -> dict[str, Any] | None:
+def validate_city(city: dict[str, Any] | None) -> dict[str, Any] | None:
     if city is None:
         return None
     if not isinstance(city, dict):
@@ -72,7 +72,7 @@ class RenderEngine:
         self._width = _positive(width, "width")
         self._height = _positive(height, "height")
         self._scale = _positive(scale, "scale")
-        self._city = _validate_city(city)
+        self._city = validate_city(city)
         self._auto_time = time_ms is None
         self._time_ms = (
             time.time() * 1000.0 if self._auto_time else float(time_ms)
@@ -214,7 +214,7 @@ class RenderEngine:
     def set_city(self, city: dict[str, Any] | None) -> None:
         """Apply a Core city record to scenes that use local astronomy."""
         self._require_active()
-        validated = _validate_city(city)
+        validated = validate_city(city)
         self._city = validated
         self._stage.setProperty("city", validated)
 
