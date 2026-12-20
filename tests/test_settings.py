@@ -20,6 +20,7 @@ from coinpaper_wayland.settings import (
     Settings,
     SettingsController,
     SettingsError,
+    SettingsRollbackError,
     SettingsStore,
     default_settings_path,
     resolve_ui_language,
@@ -35,6 +36,7 @@ class RecordingSession:
         self.active = list(active)
         self.defaults = None
         self.configured: dict[str, tuple] = {}
+        self.restore_error: Exception | None = None
 
     def active_names(self) -> list[str]:
         return list(self.active)
@@ -55,6 +57,8 @@ class RecordingSession:
         )
 
     def restore_settings_state(self, state) -> None:
+        if self.restore_error is not None:
+            raise self.restore_error
         self.active = list(state["active"])
         self.defaults = state["defaults"]
         self.configured = state["configured"]
@@ -289,6 +293,70 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(store.path.read_bytes(), before_bytes)
         self.assertEqual(session.defaults, before_defaults)
         self.assertEqual(session.configured, before_configured)
+
+    def test_controller_and_window_report_apply_and_rollback_errors(self) -> None:
+        store = self.store("rollback-error")
+        session = RecordingSession(["eDP-1"])
+        controller = SettingsController(store, session)
+        initial = Settings(
+            defaults=MonitorSettings("Aurora", "BTC", "24H", "Moscow"),
+            monitors={
+                "HDMI-A-1": MonitorSettings("Zen", "SOL", "1H", "London")
+            },
+        )
+        controller.save(initial)
+        before = store.path.read_bytes()
+        original = session.configure_monitor
+        calls: list[str] = []
+
+        def flaky(name: str, **values) -> None:
+            calls.append(name)
+            if len(calls) == 2:
+                raise RuntimeError("second monitor failed")
+            original(name, **values)
+
+        session.configure_monitor = flaky
+        session.restore_error = RuntimeError("rollback exploded")
+        changed = Settings(
+            defaults=MonitorSettings("Terminal", "ETH", "7D", "Moscow"),
+            monitors={
+                "HDMI-A-1": MonitorSettings(
+                    "Blueprint", "ETH", "7D", "London"
+                ),
+                "eDP-1": MonitorSettings(
+                    "Terminal", "ETH", "7D", "Moscow"
+                ),
+            },
+        )
+        with self.assertRaises(SettingsRollbackError) as raised:
+            controller.save(changed)
+        error = raised.exception
+        self.assertIsInstance(error.apply_error, RuntimeError)
+        self.assertIn("second monitor failed", str(error))
+        self.assertIn("rollback exploded", str(error))
+        self.assertEqual(error.rollback_errors, ["rollback exploded"])
+        self.assertEqual(
+            controller.last_rollback_errors, ["rollback exploded"]
+        )
+        self.assertEqual(store.path.read_bytes(), before)
+
+        class FailingController:
+            def active_monitors(self) -> list[str]:
+                return []
+
+            def save(self, settings: Settings) -> Settings:
+                raise SettingsRollbackError(
+                    RuntimeError("apply failed"), ["rollback exploded"]
+                )
+
+        window = SettingsWindow(store, controller=FailingController())
+        try:
+            self.assertFalse(window.save_settings())
+            self.assertIn("apply failed", window.status_label.text())
+            self.assertIn("rollback exploded", window.status_label.text())
+        finally:
+            window.close()
+            self.app.processEvents()
 
 
 if __name__ == "__main__":

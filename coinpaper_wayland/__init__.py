@@ -8,8 +8,10 @@ from .settings import (
     Settings,
     SettingsController,
     SettingsError,
+    SettingsRollbackError,
     SettingsStore,
 )
+from .session import SessionRestoreError
 
 __all__ = [
     "CORE_COMMIT",
@@ -21,7 +23,9 @@ __all__ = [
     "Settings",
     "SettingsController",
     "SettingsError",
+    "SettingsRollbackError",
     "SettingsStore",
+    "SessionRestoreError",
     "export_core",
     "validate_city",
     "validate_scene",

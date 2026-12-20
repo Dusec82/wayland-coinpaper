@@ -25,6 +25,20 @@ class SettingsError(ValueError):
     """Raised when settings cannot be validated or persisted."""
 
 
+class SettingsRollbackError(SettingsError):
+    """Raised when applying failed and restoring the previous state failed."""
+
+    def __init__(
+        self, apply_error: BaseException, rollback_errors: list[str]
+    ) -> None:
+        self.apply_error = apply_error
+        self.rollback_errors = list(rollback_errors)
+        super().__init__(
+            f"{apply_error}; rollback failed: "
+            + "; ".join(self.rollback_errors)
+        )
+
+
 def default_config_dir(env: dict[str, str] | None = None) -> Path:
     env = os.environ if env is None else env
     config_home = env.get("XDG_CONFIG_HOME", "").strip()
@@ -302,6 +316,7 @@ class SettingsController:
     def __init__(self, store: SettingsStore, session: Any = None) -> None:
         self.store = store
         self.session = session
+        self.last_rollback_errors: list[str] = []
 
     def active_monitors(self) -> list[str]:
         if self.session is None:
@@ -353,45 +368,64 @@ class SettingsController:
             return ("partial", previous)
         return None
 
-    def _restore_session(self, snapshot: tuple[str, Any] | None) -> None:
+    def _restore_session(
+        self, snapshot: tuple[str, Any] | None
+    ) -> list[str]:
         if snapshot is None or self.session is None:
-            return
+            return []
         kind, data = snapshot
         if kind == "full":
             restore = getattr(self.session, "restore_settings_state", None)
             if callable(restore):
                 try:
                     restore(data)
-                except Exception:
-                    pass
-            return
+                except Exception as error:
+                    details = getattr(error, "errors", None)
+                    if isinstance(details, list) and details:
+                        return [str(item) for item in details]
+                    return [str(error)]
+            return []
+        errors: list[str] = []
         for name, values in data.items():
             try:
                 self.session.configure_monitor(name, **values)
-            except Exception:
-                pass
+            except Exception as error:
+                errors.append(f"{name}: {error}")
+        return errors
 
     def apply(self, settings: Settings) -> Settings:
         normalized = self.store.normalize(settings)
+        self.last_rollback_errors = []
         if self.session is None:
             return normalized
         snapshot = self._snapshot_session(normalized)
         try:
             self._apply_normalized(normalized)
-        except Exception:
-            self._restore_session(snapshot)
+        except Exception as apply_error:
+            rollback_errors = self._restore_session(snapshot)
+            if rollback_errors:
+                self.last_rollback_errors = rollback_errors
+                raise SettingsRollbackError(
+                    apply_error, rollback_errors
+                ) from apply_error
             raise
         return normalized
 
     def save(self, settings: Settings) -> Settings:
         normalized = self.store.normalize(settings)
+        self.last_rollback_errors = []
         if self.session is None:
             return self.store.save(normalized)
         snapshot = self._snapshot_session(normalized)
         try:
             self._apply_normalized(normalized)
             saved = self.store.save(normalized)
-        except Exception:
-            self._restore_session(snapshot)
+        except Exception as apply_error:
+            rollback_errors = self._restore_session(snapshot)
+            if rollback_errors:
+                self.last_rollback_errors = rollback_errors
+                raise SettingsRollbackError(
+                    apply_error, rollback_errors
+                ) from apply_error
             raise
         return saved

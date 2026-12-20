@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from coinpaper_wayland import session as session_module
 from coinpaper_wayland.engine import SCENES, validate_scene
-from coinpaper_wayland.session import DisplaySession
+from coinpaper_wayland.session import DisplaySession, SessionRestoreError
 
 
 class FakeSurface:
@@ -47,6 +47,7 @@ class FakeEngine:
         self._raw_data = None
         self.data_state = "loading"
         self.clears = 0
+        self.set_city_error: Exception | None = None
         self.state_calls = 0
         self.refresh_calls = 0
         self.set_scene_calls: list[str] = []
@@ -68,6 +69,8 @@ class FakeEngine:
         return self._raw_data
 
     def set_city(self, city) -> None:
+        if self.set_city_error is not None:
+            raise self.set_city_error
         self.city = city
 
     def set_data_status(self, status: str) -> None:
@@ -688,6 +691,22 @@ class DisplaySessionTests(unittest.TestCase):
         self.assertEqual(right.engine.city["name"], "Moscow")
         self.assertEqual(session.selection("RIGHT"), "Blueprint")
         self.assertEqual(session.period("RIGHT"), "7D")
+        session.close()
+
+    def test_settings_restore_reports_partial_failure(self) -> None:
+        session = self.make_session()
+        left = session.attach_screen(fake_screen("LEFT"))
+        snapshot = session.settings_snapshot()
+        left.engine.set_city_error = RuntimeError("city restore failed")
+        with self.assertRaises(SessionRestoreError) as raised:
+            session.restore_settings_state(snapshot)
+        self.assertTrue(
+            any(
+                "LEFT: set_city: city restore failed" in item
+                for item in raised.exception.errors
+            )
+        )
+        self.assertIn("city restore failed", str(raised.exception))
         session.close()
 
 

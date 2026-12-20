@@ -23,6 +23,16 @@ AUTO_CLOCK_INTERVAL_MS = 250
 _UNSET = object()
 
 
+class SessionRestoreError(RuntimeError):
+    """Raised when restoring a settings snapshot is incomplete."""
+
+    def __init__(self, errors: list[str]) -> None:
+        self.errors = list(errors)
+        super().__init__(
+            "settings restore failed: " + "; ".join(self.errors)
+        )
+
+
 @dataclass
 class ScreenEntry:
     """An active render engine and display adapter for one screen."""
@@ -258,15 +268,19 @@ class DisplaySession:
         self._asset_selections = dict(state["asset_selections"])
         self._period_selections = dict(state["period_selections"])
         self._city_selections = copy.deepcopy(state["city_selections"])
+        errors: list[str] = []
         for name, entry in list(self._entries.items()):
             old = state["active"].get(name)
             if old is None or entry.engine.released:
                 continue
             try:
                 entry.engine.set_scene(old["scene"])
+            except Exception as error:
+                errors.append(f"{name}: set_scene: {error}")
+            try:
                 entry.engine.set_city(copy.deepcopy(old["city"]))
-            except (ValueError, RuntimeError):
-                pass
+            except Exception as error:
+                errors.append(f"{name}: set_city: {error}")
             if (
                 self._feeds is not None
                 and entry.quote_key != (old["symbol"], old["period"])
@@ -274,8 +288,8 @@ class DisplaySession:
                 try:
                     self._bind_quote(entry)
                     self._feeds.poll()
-                except Exception:
-                    pass
+                except Exception as error:
+                    errors.append(f"{name}: rebind channel: {error}")
             if not entry.engine.released:
                 if old["raw_data"] is not None:
                     try:
@@ -284,14 +298,18 @@ class DisplaySession:
                             symbol=old["symbol"],
                             period=old["period"],
                         )
-                    except (ValueError, RuntimeError):
-                        pass
+                    except Exception as error:
+                        errors.append(f"{name}: restore quote: {error}")
                 elif old["data_state"] in ("loading", "unavailable"):
                     try:
                         entry.engine.clear_data(old["data_state"])
-                    except (ValueError, RuntimeError):
-                        pass
+                    except Exception as error:
+                        errors.append(
+                            f"{name}: restore data state: {error}"
+                        )
             entry.last_data_error = old["last_data_error"]
+        if errors:
+            raise SessionRestoreError(errors)
 
     def _bind_quote(self, entry: ScreenEntry) -> None:
         if self._feeds is None:
