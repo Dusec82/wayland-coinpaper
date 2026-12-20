@@ -1,0 +1,276 @@
+"""Unit tests for shared quote channels, cache startup and XDG paths."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from coinpaper_wayland.core import (
+    CORE_COMMIT,
+    CORE_TAG,
+    export_core,
+)
+from coinpaper_wayland.feeds import (
+    DEFAULT_REFRESH_SECONDS,
+    QuoteService,
+    default_cache_dir,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CORE_REPO = PROJECT_ROOT.parent / "coinpaper-core"
+SIM_SCRIPT = PROJECT_ROOT / "tests" / "sim_quotes.py"
+BASE_TIME = 1720774800
+
+
+def wait_until(predicate, timeout: float = 5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(0.01)
+    raise AssertionError("timeout waiting for condition")
+
+
+def wait_pids_gone(pids: set[int], timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not any(Path(f"/proc/{pid}").exists() for pid in pids):
+            return
+        time.sleep(0.02)
+    raise AssertionError(f"processes still alive: {sorted(pids)}")
+
+
+class QuoteServiceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not CORE_REPO.is_dir():
+            raise unittest.SkipTest("Coinpaper Core repository is unavailable")
+        cls._temporary = tempfile.TemporaryDirectory(prefix="coinpaper-feed-test-")
+        cls.root = Path(cls._temporary.name)
+        cls.core_dir = export_core(
+            CORE_REPO,
+            cls.root / "core",
+            tag=CORE_TAG,
+            commit=CORE_COMMIT,
+        )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._temporary.cleanup()
+
+    def make_service(self, name: str, *, refresh: float | None = None):
+        workspace = self.root / name
+        cache = workspace / "cache"
+        sim = workspace / "sim"
+        sim.mkdir(parents=True)
+        control = sim / "control.json"
+        control.write_text(
+            json.dumps(
+                {
+                    "now": BASE_TIME,
+                    "delay": 0.0,
+                    "exchanges": {
+                        "Coinbase": "ok",
+                        "Kraken": "ok",
+                        "Bitstamp": "ok",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def builder(symbol, period, cache_dir):
+            return [
+                sys.executable,
+                str(SIM_SCRIPT),
+                "--core-dir",
+                str(self.core_dir),
+                "--cache-dir",
+                str(cache_dir),
+                "--sim-dir",
+                str(sim),
+                symbol,
+                period,
+            ]
+
+        options = {
+            "cache_dir": cache,
+            "command_builder": builder,
+            "fetch_timeout": 10.0,
+        }
+        if refresh is not None:
+            options["refresh_interval"] = refresh
+        service = QuoteService(self.core_dir, **options)
+        return service, sim, control
+
+    @staticmethod
+    def sim_pids(control: Path) -> set[int]:
+        log = control.parent / "requests.jsonl"
+        if not log.is_file():
+            return set()
+        pids = set()
+        for line in log.read_text(encoding="utf-8").splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("event") == "start":
+                pids.add(int(event["pid"]))
+        return pids
+
+    def test_xdg_cache_directory_and_validation(self) -> None:
+        self.assertEqual(
+            default_cache_dir(
+                {"XDG_CACHE_HOME": "/tmp/xdg", "HOME": "/home/user"}
+            ),
+            Path("/tmp/xdg/coinpaper-wayland"),
+        )
+        self.assertEqual(
+            default_cache_dir({"HOME": "/home/user"}),
+            Path("/home/user/.cache/coinpaper-wayland"),
+        )
+        self.assertEqual(
+            default_cache_dir(
+                {"XDG_CACHE_HOME": "relative", "HOME": "/home/user"}
+            ),
+            Path("/home/user/.cache/coinpaper-wayland"),
+        )
+        service, _, _ = self.make_service("validation")
+        try:
+            self.assertEqual(
+                service.refresh_interval, DEFAULT_REFRESH_SECONDS
+            )
+            self.assertEqual(
+                service.supported_symbols, ("BTC", "ETH", "SOL")
+            )
+            self.assertEqual(
+                service.supported_periods, ("1H", "24H", "7D", "30D")
+            )
+            self.assertEqual(
+                service.exchanges, ("Coinbase", "Kraken", "Bitstamp")
+            )
+            for bad in ("DOGE", "", None):
+                with self.assertRaises(ValueError):
+                    service.validate_symbol(bad)
+            for bad in ("1M", "", None):
+                with self.assertRaises(ValueError):
+                    service.validate_period(bad)
+        finally:
+            service.close()
+
+    def test_channel_sharing_independence_and_release(self) -> None:
+        service, sim, control = self.make_service("sharing", refresh=0.2)
+        snapshots: dict[str, list[dict]] = {"A": [], "B": [], "C": []}
+        try:
+            service.subscribe(
+                "A", "BTC", "24H", lambda snap: snapshots["A"].append(snap)
+            )
+            service.subscribe(
+                "B", "BTC", "24H", lambda snap: snapshots["B"].append(snap)
+            )
+            service.subscribe(
+                "C", "ETH", "1H", lambda snap: snapshots["C"].append(snap)
+            )
+            self.assertEqual(
+                service.active_channels(),
+                [("BTC", "24H"), ("ETH", "1H")],
+            )
+            btc = service.channel_state("BTC", "24H")
+            eth = service.channel_state("ETH", "1H")
+            self.assertNotEqual(btc["channel_id"], eth["channel_id"])
+            wait_until(
+                lambda: service.channel_state("BTC", "24H")[
+                    "success_count"
+                ]
+                >= 1
+                and service.channel_state("ETH", "1H")["success_count"]
+                >= 1
+            )
+            wait_until(
+                lambda: (
+                    service.poll(),
+                    snapshots["A"] and snapshots["B"] and snapshots["C"],
+                )[1]
+            )
+            self.assertEqual(
+                snapshots["A"][-1]["bars"], snapshots["B"][-1]["bars"]
+            )
+            btc_starts = [
+                json.loads(line)
+                for line in (sim / "requests.jsonl")
+                .read_text(encoding="utf-8")
+                .splitlines()
+                if json.loads(line).get("event") == "start"
+                and json.loads(line).get("symbol") == "BTC"
+            ]
+            self.assertGreaterEqual(len(btc_starts), 1)
+            self.assertTrue(service.unsubscribe("A"))
+            self.assertEqual(
+                service.active_channels(),
+                [("BTC", "24H"), ("ETH", "1H")],
+            )
+            self.assertTrue(service.unsubscribe("B"))
+            self.assertEqual(service.active_channels(), [("ETH", "1H")])
+            self.assertTrue(service.unsubscribe("C"))
+            self.assertEqual(service.active_channels(), [])
+            self.assertEqual(service.channel_state("ETH", "1H"), None)
+        finally:
+            service.close()
+        wait_pids_gone(self.sim_pids(control))
+
+    def test_cached_startup_and_corrupted_cache_repair(self) -> None:
+        service, sim, control = self.make_service(
+            "cache", refresh=0.15
+        )
+        try:
+            updates: list[dict] = []
+            service.subscribe(
+                "A", "BTC", "24H", lambda snap: updates.append(snap)
+            )
+            wait_until(
+                lambda: service.channel_state("BTC", "24H")[
+                    "success_count"
+                ]
+                >= 1
+            )
+            wait_until(lambda: (service.poll(), updates)[1])
+            self.assertIsNotNone(service.cached("BTC", "24H"))
+        finally:
+            service.close()
+        wait_pids_gone(self.sim_pids(control))
+
+        service2, sim2, control2 = self.make_service(
+            "cache2", refresh=5.0
+        )
+        try:
+            cache_path2 = service2.cache_path("BTC", "24H")
+            cache_path2.parent.mkdir(parents=True, exist_ok=True)
+            cache_path2.write_bytes(b'{"truncated":')
+            self.assertIsNone(service2.cached("BTC", "24H"))
+            seen: list[dict] = []
+            service2.subscribe(
+                "A", "BTC", "24H", lambda snap: seen.append(snap)
+            )
+            wait_until(
+                lambda: service2.channel_state("BTC", "24H")[
+                    "success_count"
+                ]
+                >= 1
+            )
+            wait_until(lambda: (service2.poll(), seen)[1])
+            repaired = service2.cached("BTC", "24H")
+            self.assertIsNotNone(repaired)
+            self.assertEqual(repaired["symbol"], "BTC")
+            self.assertEqual(seen[-1]["bars"], repaired["bars"])
+        finally:
+            service2.close()
+        wait_pids_gone(self.sim_pids(control2))
+
+
+if __name__ == "__main__":
+    unittest.main()

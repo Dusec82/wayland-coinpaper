@@ -193,6 +193,12 @@ class RenderEngine:
         self._quote = quote
         self._stage.setProperty("quote", quote)
 
+    def clear_data(self) -> None:
+        """Remove the current quote while keeping the scene surface alive."""
+        self._require_active()
+        self._quote = None
+        self._stage.setProperty("quote", None)
+
     def set_time(self, time_ms: float) -> None:
         self._require_active()
         value = float(time_ms)
@@ -238,10 +244,12 @@ class RenderEngine:
                 front_item = None
         shader_ready = False
         opacity = 0.0
+        stale = False
         if front_item is not None and hasattr(front_item, "property"):
             try:
                 shader_ready = bool(front_item.property("ready"))
                 opacity = float(front_item.property("opacity"))
+                stale = bool(front_item.property("stale"))
             except RuntimeError:
                 pass
         quote = self._quote or {}
@@ -260,6 +268,9 @@ class RenderEngine:
             "symbol": quote.get("symbol"),
             "period": quote.get("period"),
             "price": quote.get("price"),
+            "exchange": quote.get("exchange"),
+            "quote_end": quote.get("end"),
+            "stale": stale,
             "city": (self._city or {}).get("name"),
             "logical_width": float(stage.property("width")),
             "logical_height": float(stage.property("height")),

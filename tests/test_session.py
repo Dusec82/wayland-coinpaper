@@ -40,12 +40,17 @@ class FakeEngine:
         self.surface = FakeSurface()
         self._released = False
         self._data = None
+        self.clears = 0
         self.set_scene_calls: list[str] = []
         self.scene_history = [scene]
         FakeEngine.created.append(self)
 
     def set_data(self, fixture, *, symbol="BTC", period="24H") -> None:
         self._data = (fixture, symbol, period)
+
+    def clear_data(self) -> None:
+        self._data = None
+        self.clears += 1
 
     def set_scene(self, scene: str) -> None:
         self.scene = scene
@@ -91,6 +96,35 @@ def fake_screen(name: str, width: int = 1280, height: int = 720):
         name=lambda: name,
         size=lambda: SimpleNamespace(width=lambda: width, height=lambda: height),
     )
+
+
+class FakeFeeds:
+    symbols = ("BTC", "ETH", "SOL")
+    periods = ("1H", "24H", "7D", "30D")
+
+    def __init__(self) -> None:
+        self.subscriptions: dict[str, tuple[str, str, object]] = {}
+        self.unsubscribed: list[str] = []
+
+    def validate_symbol(self, symbol: str) -> str:
+        if symbol not in self.symbols:
+            raise ValueError(symbol)
+        return symbol
+
+    def validate_period(self, period: str) -> str:
+        if period not in self.periods:
+            raise ValueError(period)
+        return period
+
+    def subscribe(self, owner, symbol, period, callback):
+        self.subscriptions[owner] = (symbol, period, callback)
+
+    def unsubscribe(self, owner: str) -> bool:
+        self.unsubscribed.append(owner)
+        return self.subscriptions.pop(owner, None) is not None
+
+    def poll(self) -> int:
+        return 0
 
 
 class SceneValidationTests(unittest.TestCase):
@@ -224,6 +258,60 @@ class DisplaySessionTests(unittest.TestCase):
         self.assertEqual(len(FakeEngine.created), 1)
         self.assertTrue(FakeEngine.created[0]._released)
         self.assertEqual(session.active_names(), [])
+
+    def test_feed_selection_drops_late_callbacks_and_keeps_selection(self) -> None:
+        feeds = FakeFeeds()
+        session = DisplaySession(
+            "/nonexistent/core",
+            feeds=feeds,
+            adapter_factory=lambda engine, screen, name: FakeAdapter(
+                engine, screen, name
+            ),
+            city={"name": "Moscow", "lat": 55.75, "lon": 37.62},
+            time_ms=1720774800000,
+        )
+        entry = session.attach_screen(fake_screen("LEFT"))
+        self.assertEqual(
+            feeds.subscriptions["LEFT"][:2], ("BTC", "24H")
+        )
+        btc_callback = feeds.subscriptions["LEFT"][2]
+        btc_callback({"symbol": "BTC", "period": "24H", "price": 1})
+        self.assertEqual(entry.engine._data[0]["price"], 1)
+        self.assertEqual(entry.engine._data[1:], ("BTC", "24H"))
+
+        session.select_asset("LEFT", "ETH")
+        self.assertEqual(entry.engine.clears, 1)
+        self.assertEqual(
+            feeds.subscriptions["LEFT"][:2], ("ETH", "24H")
+        )
+        eth_callback = feeds.subscriptions["LEFT"][2]
+        eth_callback({"symbol": "ETH", "period": "24H", "price": 2})
+        self.assertEqual(entry.engine._data[0]["price"], 2)
+        self.assertEqual(entry.engine._data[1:], ("ETH", "24H"))
+        btc_callback({"symbol": "BTC", "period": "24H", "price": 9})
+        self.assertEqual(entry.engine._data[0]["price"], 2)
+
+        session.select_period("LEFT", "1H")
+        self.assertEqual(entry.engine.clears, 2)
+        self.assertEqual(
+            feeds.subscriptions["LEFT"][:2], ("ETH", "1H")
+        )
+        eth_callback({"symbol": "ETH", "period": "24H", "price": 9})
+        self.assertIsNone(entry.engine._data)
+        self.assertEqual(session.asset("LEFT"), "ETH")
+        self.assertEqual(session.period("LEFT"), "1H")
+
+        report = session.detach_screen("LEFT", "disconnect")
+        self.assertTrue(report["unsubscribed"])
+        self.assertIn("LEFT", feeds.unsubscribed)
+        self.assertEqual(session.asset("LEFT"), "ETH")
+        self.assertEqual(session.period("LEFT"), "1H")
+        self.assertEqual(session.select_pair("LEFT", "SOL", "7D"), ("ETH", "1H"))
+        session.attach_screen(fake_screen("LEFT"))
+        self.assertEqual(
+            feeds.subscriptions["LEFT"][:2], ("SOL", "7D")
+        )
+        session.close()
 
 
 if __name__ == "__main__":

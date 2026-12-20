@@ -11,6 +11,7 @@ import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent
 
 from .engine import RenderEngine, validate_scene
+from .feeds import QuoteService
 
 
 AdapterFactory = Callable[[RenderEngine, Any, str], Any]
@@ -24,6 +25,9 @@ class ScreenEntry:
     screen: Any
     engine: RenderEngine
     adapter: Any
+    generation: int = 0
+    quote_key: tuple[str, str] | None = None
+    last_data_error: str | None = None
 
 
 class DisplaySession:
@@ -33,23 +37,35 @@ class DisplaySession:
         self,
         core_dir: Path,
         *,
-        fixture: dict[str, Any] | str,
+        fixture: dict[str, Any] | str | None = None,
         adapter_factory: AdapterFactory,
+        feeds: QuoteService | None = None,
         city: dict[str, Any] | None = None,
         symbol: str = "BTC",
         period: str = "24H",
         default_scene: str = "Aurora",
         time_ms: float = 0.0,
     ) -> None:
+        if fixture is None and feeds is None:
+            raise ValueError("either fixture or feeds must be provided")
+        if fixture is not None and feeds is not None:
+            raise ValueError("pass either fixture or feeds, not both")
         self._core_dir = Path(core_dir)
         self._fixture = fixture
         self._adapter_factory = adapter_factory
+        self._feeds = feeds
         self._city = city
-        self._symbol = str(symbol)
-        self._period = str(period)
+        if feeds is not None:
+            self._symbol = feeds.validate_symbol(symbol)
+            self._period = feeds.validate_period(period)
+        else:
+            self._symbol = str(symbol)
+            self._period = str(period)
         self._default_scene = validate_scene(default_scene)
         self._time_ms = float(time_ms)
         self._selections: dict[str, str] = {}
+        self._asset_selections: dict[str, str] = {}
+        self._period_selections: dict[str, str] = {}
         self._entries: dict[str, ScreenEntry] = {}
 
     @staticmethod
@@ -80,6 +96,89 @@ class DisplaySession:
         entry = self._entries.get(name)
         return entry.engine if entry is not None else None
 
+    def asset(self, name: str) -> str:
+        """Return the asset selected for a screen, including detached ones."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("screen name must be a non-empty string")
+        return self._asset_selections.get(name, self._symbol)
+
+    def period(self, name: str) -> str:
+        """Return the period selected for a screen, including detached ones."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("screen name must be a non-empty string")
+        return self._period_selections.get(name, self._period)
+
+    def _bind_quote(self, entry: ScreenEntry) -> None:
+        if self._feeds is None:
+            return
+        name = entry.name
+        entry.generation += 1
+        generation = entry.generation
+        symbol = self.asset(name)
+        period = self.period(name)
+        entry.quote_key = (symbol, period)
+
+        def apply(snapshot: dict[str, Any]) -> None:
+            if entry.generation != generation:
+                return
+            if self._entries.get(name) is not entry:
+                return
+            if entry.engine.state().get("released"):
+                return
+            if (
+                snapshot.get("symbol") != self.asset(name)
+                or snapshot.get("period") != self.period(name)
+            ):
+                return
+            try:
+                entry.engine.set_data(
+                    snapshot,
+                    symbol=snapshot["symbol"],
+                    period=snapshot["period"],
+                )
+                entry.last_data_error = None
+            except (ValueError, RuntimeError) as error:
+                entry.last_data_error = str(error)
+
+        self._feeds.subscribe(name, symbol, period, apply)
+
+    def _update_pair(
+        self, name: str, symbol: str, period: str
+    ) -> tuple[str, str]:
+        if self._feeds is None:
+            raise RuntimeError("asset and period selection requires feeds")
+        if not isinstance(name, str) or not name:
+            raise ValueError("screen name must be a non-empty string")
+        symbol = self._feeds.validate_symbol(symbol)
+        period = self._feeds.validate_period(period)
+        previous = (self.asset(name), self.period(name))
+        if previous == (symbol, period):
+            return previous
+        self._asset_selections[name] = symbol
+        self._period_selections[name] = period
+        entry = self._entries.get(name)
+        if entry is not None:
+            entry.engine.clear_data()
+            self._bind_quote(entry)
+            self._feeds.poll()
+        return previous
+
+    def select_asset(self, name: str, symbol: str) -> str:
+        """Switch a screen's asset in place or store it for a later attach."""
+        previous = self._update_pair(name, symbol, self.period(name))
+        return previous[0]
+
+    def select_period(self, name: str, period: str) -> str:
+        """Switch a screen's period in place or store it for a later attach."""
+        previous = self._update_pair(name, self.asset(name), period)
+        return previous[1]
+
+    def select_pair(
+        self, name: str, symbol: str, period: str
+    ) -> tuple[str, str]:
+        """Switch asset and period together with one channel rebind."""
+        return self._update_pair(name, symbol, period)
+
     def attach_screen(self, screen: Any) -> ScreenEntry:
         """Create an engine and adapter for a screen using its saved scene."""
         name = self._screen_name(screen)
@@ -101,13 +200,30 @@ class DisplaySession:
             city=self._city,
         )
         adapter = None
+        entry = ScreenEntry(name=name, screen=screen, engine=engine, adapter=None)
+        self._entries[name] = entry
         try:
-            engine.set_data(
-                self._fixture, symbol=self._symbol, period=self._period
-            )
+            if self._feeds is not None:
+                self._bind_quote(entry)
+                self._feeds.poll()
+            else:
+                engine.set_data(
+                    self._fixture,
+                    symbol=self.asset(name),
+                    period=self.period(name),
+                )
             adapter = self._adapter_factory(engine, screen, name)
+            entry.adapter = adapter
             adapter.show()
         except Exception:
+            if self._feeds is not None:
+                try:
+                    self._feeds.unsubscribe(name)
+                except Exception:
+                    pass
+            if self._entries.get(name) is entry:
+                self._entries.pop(name, None)
+            entry.generation += 1
             if adapter is not None:
                 try:
                     adapter.close()
@@ -118,11 +234,21 @@ class DisplaySession:
                 None, QEvent.Type.DeferredDelete
             )
             raise
-        entry = ScreenEntry(
-            name=name, screen=screen, engine=engine, adapter=adapter
-        )
-        self._entries[name] = entry
         return entry
+
+    def poll(self) -> int:
+        """Apply queued quote updates to engines on the calling thread."""
+        if self._feeds is None:
+            return 0
+        return self._feeds.poll()
+
+    def set_time(self, time_ms: float) -> None:
+        """Update engine clocks for all active screens."""
+        value = float(time_ms)
+        self._time_ms = value
+        for entry in list(self._entries.values()):
+            if not entry.engine.state().get("released"):
+                entry.engine.set_time(value)
 
     def select_scene(self, name: str, scene: str) -> str:
         """Change a screen's scene in place or store it for a later attach."""
@@ -150,6 +276,9 @@ class DisplaySession:
                 "detached": False,
             }
         surface = entry.engine.surface
+        if self._feeds is not None:
+            self._feeds.unsubscribe(name)
+        entry.generation += 1
         entry.adapter.close()
         entry.engine.release()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -184,6 +313,7 @@ class DisplaySession:
             ),
             "signals_cleared": bool(signals_cleared),
             "scene": self.selection(name),
+            "unsubscribed": self._feeds is not None,
         }
 
     def close(self) -> list[dict[str, Any]]:
@@ -193,4 +323,6 @@ class DisplaySession:
             for name in list(self._entries)
         ]
         self._selections.clear()
+        self._asset_selections.clear()
+        self._period_selections.clear()
         return reports

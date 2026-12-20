@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import subprocess
+import sys
 from pathlib import Path
 
 # Current Core pin for the renderer and W4 checks.
@@ -15,6 +17,9 @@ W3_CORE_COMMIT = "923214f2616c45e850d37b888d596a8f38abae88"
 
 class CoreExportError(RuntimeError):
     """Raised when Core cannot be verified or exported."""
+
+
+_QUOTE_MODULES: dict[str, object] = {}
 
 
 def _git(core_repo: Path, *args: str) -> bytes:
@@ -72,3 +77,27 @@ def export_core(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(_git(core_repo, "show", f"{commit}:{name}"))
     return destination
+
+
+def load_core_quotes(core_dir: Path):
+    """Load Core scripts/quotes.py from an exported runtime directory."""
+    path = Path(core_dir) / "scripts" / "quotes.py"
+    if not path.is_file():
+        raise FileNotFoundError(f"Core quote module missing: {path}")
+    key = str(path.resolve())
+    cached = _QUOTE_MODULES.get(key)
+    if cached is not None:
+        return cached
+    name = f"_coinpaper_core_quotes_{len(_QUOTE_MODULES)}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load Core quote module: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(name, None)
+        raise
+    _QUOTE_MODULES[key] = module
+    return module

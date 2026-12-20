@@ -2,7 +2,7 @@
 
 [По-русски](README.ru.md) · [Design and milestones](PLAN.md)
 
-Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks and W4.1 five-scene per-monitor selection are implemented. Hyprland and Niri verification, the remaining W4 features, W5 and production desktop integration remain open.
+Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W4.1 five-scene per-monitor selection and W4.2 shared quote channels with XDG cache are implemented. Hyprland and Niri verification, the remaining W4 features, W5 and production desktop integration remain open.
 
 The prototype uses Coinpaper Core v0.1.1-alpha.2, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The accepted W3 live kits stay pinned to Core v0.1.0.
 
@@ -141,6 +141,40 @@ Core is read from `../coinpaper-core` by default; override it with `./tools/chec
 ### W4.1 verified conditions and limitations
 
 Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, deterministic BTC/USD 24H Coinbase fixture, fixed Moscow city record and fixed time `2024-07-12T09:00:00Z`. Unit tests cover scene validation, independent selections, in-place switching, reconnect restoration and resource release. Physical monitors/GPU, Hyprland/Niri, network quotes, the settings window, tray, autostart and the rest of W4–W5 are outside W4.1 and remain unverified.
+
+## W4.2 quotes, caching and data channels
+
+`coinpaper_wayland/feeds.py` adds a data layer separate from `RenderEngine` and Layer Shell. `QuoteService` uses Core `scripts/quotes.py` from the exported runtime for all fetching, validation, five-minute volume failover, concurrency locks and atomic cache publication; the editor does not duplicate quote logic. The default cache directory follows XDG: `$XDG_CACHE_HOME/coinpaper-wayland` (or `~/.cache/coinpaper-wayland` when `XDG_CACHE_HOME` is unset or relative).
+
+Each `(symbol, period)` pair owns one `QuoteChannel`. All subscribers (monitors and scenes) share that channel and its cache file; different pairs have independent channels and refresh threads. A channel reads the last validated cache snapshot immediately on subscription, then refreshes through a background worker every 60 seconds (configurable for tests). Network work runs in a subprocess driven by the channel thread, so the Qt graphic thread is never blocked. `QuoteService.poll()` delivers queued updates to subscribers on the caller thread; `DisplaySession.poll()` forwards it and applies the quote to the matching engine.
+
+When a screen changes asset or period, `DisplaySession.select_asset()`, `select_period()` or `select_pair()` clears the old quote and rebinds the screen to the new shared channel. The previous subscription is removed, the channel is stopped (including an in-flight subprocess) when its last subscriber leaves, and queued responses from the old channel or old pair are ignored. Disconnecting a monitor unsubscribes it and releases unused channels while retaining per-screen selections for the session. Network failure keeps the last quote and graph; Core scene stale marking (`STALE DATA` after 15 minutes) remains active, and the next scheduled refresh after connectivity returns updates the quote automatically. The existing fixed-fixture mode (`DisplaySession(fixture=...)` without `feeds`) remains unchanged for W1–W4.1 checks.
+
+### Reproducible W4.2 check
+
+Requirements: the W4.1 requirements (`sway`, `swaymsg`, `grim`, `g++`, `pkg-config`, Qt 6 Wayland/OpenGL and Mesa software OpenGL) plus Python 3. Simulated exchange responses are produced by `tests/sim_quotes.py`, which loads Core `scripts/quotes.py` and replaces only `request_json` with deterministic Coinbase/Kraken/Bitstamp payloads and controllable outages/delays. From the repository root:
+
+```sh
+./tools/check-w4.2.sh
+```
+
+The check runs in isolated headless Sway with a private XDG cache/config/runtime directory and verifies:
+
+- XDG cache directory and all 12 BTC/ETH/SOL × 1H/24H/7D/30D combinations, each rendered on the same engine/adapter/surface with valid cache files;
+- startup without cache (no quote until first simulated fetch), then quote and cache creation;
+- two monitors sharing one BTC/24H channel (one channel, one process per refresh, identical quote on both) and two monitors with independent channels (separate channel IDs and prices), with unused channel release on switch;
+- network loss keeping the graph and last quote, stale marking after 15 minutes, and automatic refresh recovery without engine recreation;
+- failover from Coinbase without recent volume to Kraken, from unavailable Coinbase/Kraken to Bitstamp, and return to Coinbase, all through Core logic;
+- late delayed responses ignored after asset-only and period-only switches, including when another monitor keeps the old channel alive;
+- startup with a saved cache showing the last valid quote before a delayed network reply;
+- clean release of monitors, channels, QQuickViews and background processes, including terminating an in-flight process without damaging cache files, and all 12 cache files remaining valid;
+- unchanged isolated Sway config sentinel and no Qt/QML messages.
+
+Core is read from `../coinpaper-core` by default; override it with `./tools/check-w4.2.sh --core-repo /path/to/coinpaper-core`. Unit tests (`python3 -m unittest discover -s tests -v`) cover XDG path resolution, channel sharing/independence/release, corrupted-cache rejection and repair, and session callback filtering.
+
+### W4.2 verified conditions and limitations
+
+Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, Core `v0.1.1-alpha.2`, simulated exchange payloads exercising Core parsing, validation, failover and cache publication without network. One control read-only request to the public Coinbase candles endpoint from the sandbox returned HTTP 200; no live quote integration run was performed with real exchange data. Physical monitors/GPU, Hyprland/Niri, the settings window, tray, autostart, GNOME integration and the remaining W4–W5 features are not implemented or verified in W4.2.
 
 ## Standalone live-verification kits (Hyprland and Niri)
 

@@ -1,0 +1,498 @@
+"""Shared background quote channels backed by Core quote logic and cache."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .core import load_core_quotes
+
+CACHE_DIR_NAME = "coinpaper-wayland"
+DEFAULT_REFRESH_SECONDS = 60.0
+DEFAULT_FETCH_TIMEOUT = 30.0
+QuoteCommandBuilder = Callable[[str, str, Path], list[str]]
+
+
+def default_cache_dir(env: Mapping[str, str] | None = None) -> Path:
+    """Return the Wayland edition cache directory according to XDG."""
+    env = os.environ if env is None else env
+    cache_home = env.get("XDG_CACHE_HOME", "").strip()
+    if cache_home and Path(cache_home).is_absolute():
+        base = Path(cache_home)
+    else:
+        home = env.get("HOME", "").strip()
+        base = Path(home) / ".cache" if home else Path.home() / ".cache"
+    return base / CACHE_DIR_NAME
+
+
+@dataclass(frozen=True)
+class QuoteKey:
+    symbol: str
+    period: str
+
+
+@dataclass(frozen=True)
+class Subscription:
+    owner: str
+    symbol: str
+    period: str
+    token: int
+
+
+@dataclass
+class _SubscriptionState:
+    owner: str
+    symbol: str
+    period: str
+    token: int
+    channel_id: int
+    callback: Callable[[dict[str, Any]], None]
+
+    @property
+    def key(self) -> QuoteKey:
+        return QuoteKey(self.symbol, self.period)
+
+
+@dataclass
+class _QuoteEvent:
+    channel_id: int
+    symbol: str
+    period: str
+    snapshot: dict[str, Any]
+    source: str
+
+
+class _QuoteChannel:
+    def __init__(self, service: "QuoteService", key: QuoteKey, channel_id: int):
+        self.service = service
+        self.key = key
+        self.channel_id = channel_id
+        self.snapshot: dict[str, Any] | None = None
+        self.last_error: str | None = None
+        self.fetch_attempts = 0
+        self.success_count = 0
+        self.failure_count = 0
+        self.in_flight = False
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._process: subprocess.Popen[str] | None = None
+        self._thread = threading.Thread(
+            target=self._run,
+            name=f"coinpaper-quote-{key.symbol}-{key.period}",
+            daemon=True,
+        )
+        cached = service._read_cache(key)
+        if cached is not None:
+            self.snapshot = cached
+            service._enqueue(self, cached, "cache")
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._lock:
+            process = self._process
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+        if self._thread.is_alive() and self._thread is not threading.current_thread():
+            self._thread.join(timeout=1.0)
+        if self._thread.is_alive():
+            with self._lock:
+                process = self._process
+            if process is not None and process.poll() is None:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+            if self._thread is not threading.current_thread():
+                self._thread.join(timeout=2.0)
+
+    def alive(self) -> bool:
+        return self._thread.is_alive()
+
+    def state(self) -> dict[str, Any]:
+        with self._lock:
+            snapshot = self.snapshot
+            return {
+                "symbol": self.key.symbol,
+                "period": self.key.period,
+                "channel_id": self.channel_id,
+                "thread_alive": self._thread.is_alive(),
+                "in_flight": self.in_flight,
+                "fetch_attempts": self.fetch_attempts,
+                "success_count": self.success_count,
+                "failure_count": self.failure_count,
+                "last_error": self.last_error,
+                "exchange": snapshot.get("exchange") if snapshot else None,
+                "end": snapshot.get("end") if snapshot else None,
+            }
+
+    def _run(self) -> None:
+        interval = self.service.refresh_interval
+        while not self._stop.is_set():
+            started = time.monotonic()
+            self.service._fetch_channel(self)
+            if self._stop.is_set():
+                break
+            elapsed = time.monotonic() - started
+            self._stop.wait(max(0.0, interval - elapsed))
+
+
+class QuoteService:
+    """Create one shared QuoteChannel per asset/period pair."""
+
+    def __init__(
+        self,
+        core_dir: Path,
+        *,
+        cache_dir: Path | None = None,
+        refresh_interval: float = DEFAULT_REFRESH_SECONDS,
+        command_builder: QuoteCommandBuilder | None = None,
+        fetch_timeout: float = DEFAULT_FETCH_TIMEOUT,
+        python: str = sys.executable,
+    ) -> None:
+        self._core_dir = Path(core_dir)
+        self._quotes = load_core_quotes(self._core_dir)
+        interval = float(refresh_interval)
+        if not math.isfinite(interval) or interval <= 0:
+            raise ValueError("refresh_interval must be positive and finite")
+        timeout = float(fetch_timeout)
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("fetch_timeout must be positive and finite")
+        self.refresh_interval = interval
+        self.fetch_timeout = timeout
+        self._python = python
+        self._cache_dir = (
+            Path(cache_dir) if cache_dir is not None else default_cache_dir()
+        )
+        self._cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._command_builder = command_builder
+        self._lock = threading.RLock()
+        self._events: queue.Queue[_QuoteEvent] = queue.Queue()
+        self._channels: dict[QuoteKey, _QuoteChannel] = {}
+        self._subscriptions: dict[str, _SubscriptionState] = {}
+        self._next_channel_id = 0
+        self._next_token = 0
+        self._closed = False
+
+    @property
+    def cache_dir(self) -> Path:
+        return self._cache_dir
+
+    @property
+    def supported_symbols(self) -> tuple[str, ...]:
+        return tuple(self._quotes.ASSETS)
+
+    @property
+    def supported_periods(self) -> tuple[str, ...]:
+        return tuple(self._quotes.WINDOWS)
+
+    @property
+    def exchanges(self) -> tuple[str, ...]:
+        return tuple(self._quotes.EXCHANGES)
+
+    def validate_symbol(self, symbol: str) -> str:
+        if not isinstance(symbol, str) or symbol not in self._quotes.ASSETS:
+            raise ValueError(f"unsupported symbol: {symbol!r}")
+        return symbol
+
+    def validate_period(self, period: str) -> str:
+        if not isinstance(period, str) or period not in self._quotes.WINDOWS:
+            raise ValueError(f"unsupported period: {period!r}")
+        return period
+
+    def cache_path(self, symbol: str, period: str) -> Path:
+        self.validate_symbol(symbol)
+        self.validate_period(period)
+        return self._quotes.cache_path(self._cache_dir, symbol, period)
+
+    def _read_cache(self, key: QuoteKey) -> dict[str, Any] | None:
+        target = self._quotes.cache_path(
+            self._cache_dir, key.symbol, key.period
+        )
+        return self._quotes.read_cache(target, key.symbol, key.period)
+
+    def cached(self, symbol: str, period: str) -> dict[str, Any] | None:
+        """Read a validated snapshot from the Wayland cache without network."""
+        key = QuoteKey(
+            self.validate_symbol(symbol), self.validate_period(period)
+        )
+        return self._read_cache(key)
+
+    def _default_command(
+        self, symbol: str, period: str, cache_dir: Path
+    ) -> list[str]:
+        return [
+            self._python,
+            str(self._core_dir / "scripts" / "quotes.py"),
+            "--cache-dir",
+            str(cache_dir),
+            symbol,
+            period,
+        ]
+
+    def _enqueue(
+        self, channel: _QuoteChannel, snapshot: dict[str, Any], source: str
+    ) -> None:
+        self._events.put(
+            _QuoteEvent(
+                channel_id=channel.channel_id,
+                symbol=channel.key.symbol,
+                period=channel.key.period,
+                snapshot=snapshot,
+                source=source,
+            )
+        )
+
+    def _fetch_channel(self, channel: _QuoteChannel) -> None:
+        key = channel.key
+        builder = self._command_builder or self._default_command
+        command = builder(key.symbol, key.period, self._cache_dir)
+        with channel._lock:
+            channel.fetch_attempts += 1
+            channel.in_flight = True
+        process: subprocess.Popen[str] | None = None
+        try:
+            if channel._stop.is_set():
+                return
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            with channel._lock:
+                channel._process = process
+            if channel._stop.is_set():
+                process.terminate()
+            try:
+                stdout, stderr = process.communicate(timeout=self.fetch_timeout)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise RuntimeError("quote refresh timed out")
+            if channel._stop.is_set():
+                return
+            if process.returncode != 0:
+                detail = (stderr or stdout).strip()[:300]
+                raise RuntimeError(
+                    f"Core quote refresh failed ({process.returncode}): {detail}"
+                )
+            data = json.loads(stdout)
+            if not isinstance(data, dict):
+                raise ValueError("Core quote refresh returned invalid JSON")
+            if (
+                data.get("symbol") != key.symbol
+                or data.get("period") != key.period
+            ):
+                raise ValueError("Core quote refresh returned another pair")
+            stored = self._read_cache(key)
+            if stored is None:
+                raise ValueError("Core cache is missing or invalid after refresh")
+            snapshot = (
+                stored
+                if int(stored["end"]) >= int(data["end"])
+                else data
+            )
+            with channel._lock:
+                channel.snapshot = snapshot
+                channel.success_count += 1
+                channel.last_error = None
+            self._enqueue(channel, snapshot, "network")
+        except (OSError, ValueError, RuntimeError) as error:
+            if channel._stop.is_set():
+                return
+            with channel._lock:
+                channel.failure_count += 1
+                channel.last_error = f"{type(error).__name__}: {error}"
+        finally:
+            with channel._lock:
+                channel._process = None
+                channel.in_flight = False
+
+    def subscribe(
+        self,
+        owner: str,
+        symbol: str,
+        period: str,
+        callback: Callable[[dict[str, Any]], None],
+    ) -> Subscription:
+        """Bind an owner to a shared pair channel and start it if needed."""
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("subscription owner must be a non-empty string")
+        symbol = self.validate_symbol(symbol)
+        period = self.validate_period(period)
+        key = QuoteKey(symbol, period)
+        to_stop: list[_QuoteChannel] = []
+        created: _QuoteChannel | None = None
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("QuoteService is closed")
+            old = self._subscriptions.get(owner)
+            if (
+                old is not None
+                and old.key == key
+                and (
+                    existing := self._channels.get(key)
+                ) is not None
+                and existing.channel_id == old.channel_id
+            ):
+                self._next_token += 1
+                token = self._next_token
+                state = _SubscriptionState(
+                    owner=owner,
+                    symbol=symbol,
+                    period=period,
+                    token=token,
+                    channel_id=old.channel_id,
+                    callback=callback,
+                )
+                self._subscriptions[owner] = state
+                return Subscription(owner, symbol, period, token)
+            if old is not None:
+                del self._subscriptions[owner]
+                old_channel = self._channels.get(old.key)
+                if old_channel is not None and not any(
+                    item.channel_id == old_channel.channel_id
+                    for item in self._subscriptions.values()
+                ):
+                    self._channels.pop(old.key, None)
+                    to_stop.append(old_channel)
+            channel = self._channels.get(key)
+            if channel is None:
+                self._next_channel_id += 1
+                channel = _QuoteChannel(
+                    self, key, self._next_channel_id
+                )
+                self._channels[key] = channel
+                created = channel
+            self._next_token += 1
+            token = self._next_token
+            self._subscriptions[owner] = _SubscriptionState(
+                owner=owner,
+                symbol=symbol,
+                period=period,
+                token=token,
+                channel_id=channel.channel_id,
+                callback=callback,
+            )
+        for stopped in to_stop:
+            stopped.stop()
+        if created is not None:
+            created.start()
+        elif channel is not None:
+            with channel._lock:
+                current = channel.snapshot
+            if current is not None:
+                self._enqueue(channel, current, "current")
+        return Subscription(owner, symbol, period, token)
+
+    def unsubscribe(self, owner: str) -> bool:
+        """Detach an owner and stop the channel when it has no consumers."""
+        to_stop: list[_QuoteChannel] = []
+        with self._lock:
+            old = self._subscriptions.pop(owner, None)
+            if old is None:
+                return False
+            channel = self._channels.get(old.key)
+            if channel is not None and not any(
+                item.channel_id == old.channel_id
+                for item in self._subscriptions.values()
+            ):
+                self._channels.pop(old.key, None)
+                to_stop.append(channel)
+        for stopped in to_stop:
+            stopped.stop()
+        return True
+
+    def poll(self) -> int:
+        """Deliver queued quote updates to current subscribers on this thread."""
+        delivered = 0
+        while True:
+            try:
+                event = self._events.get_nowait()
+            except queue.Empty:
+                break
+            with self._lock:
+                recipients = [
+                    state
+                    for state in self._subscriptions.values()
+                    if state.channel_id == event.channel_id
+                    and state.symbol == event.symbol
+                    and state.period == event.period
+                ]
+            for state in recipients:
+                with self._lock:
+                    current = self._subscriptions.get(state.owner)
+                    if current is not state:
+                        continue
+                state.callback(event.snapshot)
+                delivered += 1
+        return delivered
+
+    def active_channels(self) -> list[tuple[str, str]]:
+        with self._lock:
+            return sorted(
+                (key.symbol, key.period) for key in self._channels
+            )
+
+    def channel_state(
+        self, symbol: str, period: str
+    ) -> dict[str, Any] | None:
+        key = QuoteKey(
+            self.validate_symbol(symbol), self.validate_period(period)
+        )
+        with self._lock:
+            channel = self._channels.get(key)
+        return channel.state() if channel is not None else None
+
+    def snapshot(self, symbol: str, period: str) -> dict[str, Any] | None:
+        key = QuoteKey(
+            self.validate_symbol(symbol), self.validate_period(period)
+        )
+        with self._lock:
+            channel = self._channels.get(key)
+        if channel is None:
+            return None
+        with channel._lock:
+            return channel.snapshot
+
+    def subscription(self, owner: str) -> Subscription | None:
+        with self._lock:
+            state = self._subscriptions.get(owner)
+        if state is None:
+            return None
+        return Subscription(
+            state.owner, state.symbol, state.period, state.token
+        )
+
+    def close(self) -> None:
+        """Stop all channels, subprocesses and pending events."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            channels = list(self._channels.values())
+            self._channels.clear()
+            self._subscriptions.clear()
+        for channel in channels:
+            channel.stop()
+        while True:
+            try:
+                self._events.get_nowait()
+            except queue.Empty:
+                break
