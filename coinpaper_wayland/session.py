@@ -71,6 +71,8 @@ class DisplaySession:
         self._time_ms = (
             time.time() * 1000.0 if self._auto_time else float(time_ms)
         )
+        if not math.isfinite(self._time_ms):
+            raise ValueError("time_ms must be finite")
         self._selections: dict[str, str] = {}
         self._asset_selections: dict[str, str] = {}
         self._period_selections: dict[str, str] = {}
@@ -522,11 +524,6 @@ class DisplaySession:
                 QCoreApplication.sendPostedEvents(
                     None, QEvent.Type.DeferredDelete
                 )
-            except Exception:
-                pass
-            try:
-                if QCoreApplication.instance() is not None:
-                    QCoreApplication.processEvents()
             except Exception:
                 pass
         adapter_closed = getattr(adapter, "closed", None)

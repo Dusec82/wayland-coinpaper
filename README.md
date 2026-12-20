@@ -2,7 +2,7 @@
 
 [По-русски](README.ru.md) · [Design and milestones](PLAN.md)
 
-Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W4.1 five-scene per-monitor selection and W4.2 shared quote channels with XDG cache are implemented. Hyprland and Niri verification, the remaining W4 features, W5 and production desktop integration remain open.
+Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W3.1 hardware-verified Hyprland reconnect/dual-monitor/125–200% scaling/sleep–wake results, W4.1 five-scene per-monitor selection and W4.2 shared quote channels with XDG cache are implemented. Niri and 175% scaling on Hyprland, the remaining W4 features, W5 and production desktop integration remain open.
 
 The prototype uses Coinpaper Core v0.1.1-alpha.3, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The accepted W3 live kits stay pinned to Core v0.1.0.
 
@@ -96,7 +96,7 @@ The check uses an isolated headless Sway (`pixman`) with a private runtime/confi
 
 Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`). With fractional Sway scales 1.25, 1.5 and 1.75, Qt 6.12 reports `QScreen.devicePixelRatio() == 2.0` while the Sway logical rect is `physical / scale`; the adapter keeps engine `output_scale == 1.0` and the captured compositor frame equals the physical output mode, avoiding double scaling.
 
-Hyprland 0.57.2 and Niri are **not verified**. The Niri binary is not installed and system package installation is not permitted. Isolated Hyprland starts in this sandbox fail with `CBackend::create() failed!` because Aquamarine needs a DRM/GBM allocator or a dmabuf-capable parent, while the sandbox has no `/dev/dri` and Sway's GLES2 renderer also fails without a DRM fd. The active desktop session was not used. Coexistence was tested against an isolated synthetic background layer service, not a real `swaybg`/`hyprpaper`/`swww` daemon (none are installed). Physical monitors/GPU, real system suspend/VRAM loss and W4–W5 remain unverified.
+In the isolated Sway sandbox Hyprland and Niri are not exercised: Niri is not installed and isolated Hyprland starts fail with `CBackend::create() failed!` because Aquamarine needs a DRM/GBM allocator or a dmabuf-capable parent, while the sandbox has no `/dev/dri`. Hyprland hardware verification was completed separately and accepted in W3.1 (HDMI reconnect, two monitors, 125/150/200% scaling, sleep/wake); Niri and 175% scaling on Hyprland remain unverified limitations. The active desktop session was not used by the checks. Coexistence was tested against an isolated synthetic background layer service, not a real `swaybg`/`hyprpaper`/`swww` daemon (none are installed). Physical GPU, real system suspend/VRAM loss and W4–W5 remain outside this prototype's checks.
 
 ## W3.1 layer-order fix after reconnect
 
@@ -110,7 +110,7 @@ Fix:
 - external `grim` captures remain opt-in via `--external-screenshots`; when enabled, they additionally confirm actual visibility and animation;
 - full hardware acceptance (`--require-full`, `complete`) requires confirmed visibility (`visibility_confirmed`) and is not granted from `grabWindow()` alone.
 
-Verified in isolation: unit tests and the isolated Sway check (`tools/check-w3.sh`, including a background created after Aurora) passed. Repeated Hyprland hardware verification and Niri verification remain for the coordinator and user.
+Verified in isolation: unit tests and the isolated Sway check (`tools/check-w3.sh`, including a background created after Aurora) passed. Hyprland hardware verification (HDMI reconnect, dual monitors, 125/150/200% scaling, sleep/wake) was accepted separately in W3.1; Niri and 175% scaling on Hyprland remain unverified limitations.
 
 ## W4.1 all Core scenes and per-screen selection
 
@@ -140,7 +140,7 @@ Core is read from `../coinpaper-core` by default; override it with `./tools/chec
 
 ### W4.1 verified conditions and limitations
 
-Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, deterministic BTC/USD 24H Coinbase fixture, fixed Moscow city record and fixed time `2024-07-12T09:00:00Z`. Unit tests cover scene validation, independent selections, in-place switching, reconnect restoration and resource release. Physical monitors/GPU, Hyprland/Niri, network quotes, the settings window, tray, autostart and the rest of W4–W5 are outside W4.1 and remain unverified.
+Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, deterministic BTC/USD 24H Coinbase fixture, fixed Moscow city record and fixed time `2024-07-12T09:00:00Z`. Unit tests cover scene validation, independent selections, in-place switching, reconnect restoration and resource release. Physical GPU, Niri, 175% scaling on Hyprland (Hyprland hardware results are in W3.1), the settings window, tray, autostart and the rest of W4–W5 are outside W4.1; quoted network data is covered by W4.2.
 
 ## W4.2 quotes, caching and data channels
 
@@ -194,7 +194,7 @@ It verifies that network loss on the current pair keeps its graph, switching to 
 
 ### W4.2 verified conditions and limitations
 
-Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, Core `v0.1.1-alpha.3`, simulated exchange payloads exercising Core parsing, validation, failover and cache publication without network. One control read-only request to the public Coinbase candles endpoint from the sandbox returned HTTP 200; no live quote integration run was performed with real exchange data. Physical monitors/GPU, Hyprland/Niri, the settings window, tray, autostart, GNOME integration and the remaining W4–W5 features are not implemented or verified in W4.2.
+Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, Core `v0.1.1-alpha.3`, simulated exchange payloads exercising Core parsing, validation, failover and cache publication without network. One control read-only request to the public Coinbase candles endpoint from the sandbox returned HTTP 200; no live quote integration run was performed with real exchange data. Physical GPU, Niri, 175% scaling on Hyprland (Hyprland hardware results are in W3.1), the settings window, tray, autostart, GNOME integration and the remaining W4–W5 features are not implemented or verified in W4.2.
 
 ## Architecture, lifecycle and resource notes (P2 audit)
 

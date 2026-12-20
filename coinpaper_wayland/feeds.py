@@ -22,6 +22,7 @@ DEFAULT_REFRESH_SECONDS = 60.0
 DEFAULT_FETCH_TIMEOUT = 30.0
 DEFAULT_STOP_GRACE = 0.5
 DEFAULT_SHUTDOWN_TIMEOUT = 2.0
+EVENT_QUEUE_LIMIT = 512
 QuoteCommandBuilder = Callable[[str, str, Path], list[str]]
 
 
@@ -74,10 +75,17 @@ class _QuoteEvent:
     snapshot: dict[str, Any] | None = None
     source: str = ""
     status: str | None = None
+    target_token: int | None = None
 
 
 class _QuoteChannel:
-    def __init__(self, service: "QuoteService", key: QuoteKey, channel_id: int):
+    def __init__(
+        self,
+        service: "QuoteService",
+        key: QuoteKey,
+        channel_id: int,
+        cached: dict[str, Any] | None = None,
+    ):
         self.service = service
         self.key = key
         self.channel_id = channel_id
@@ -95,7 +103,6 @@ class _QuoteChannel:
             name=f"coinpaper-quote-{key.symbol}-{key.period}",
             daemon=True,
         )
-        cached = service._read_cache(key)
         if cached is not None:
             self.snapshot = cached
             service._enqueue(self, cached, "cache")
@@ -199,7 +206,9 @@ class QuoteService:
         self._reaper_thread: threading.Thread | None = None
         self._shutdown_complete = False
         self._threads: set[threading.Thread] = set()
-        self._events: queue.Queue[_QuoteEvent] = queue.Queue()
+        self._events: queue.Queue[_QuoteEvent] = queue.Queue(
+            maxsize=EVENT_QUEUE_LIMIT
+        )
         self._channels: dict[QuoteKey, _QuoteChannel] = {}
         self._subscriptions: dict[str, _SubscriptionState] = {}
         self._next_channel_id = 0
@@ -237,11 +246,15 @@ class QuoteService:
         self.validate_period(period)
         return self._quotes.cache_path(self._cache_dir, symbol, period)
 
-    def _read_cache(self, key: QuoteKey) -> dict[str, Any] | None:
+    def _read_cache(
+        self, key: QuoteKey, *, now: float | None = None
+    ) -> dict[str, Any] | None:
         target = self._quotes.cache_path(
             self._cache_dir, key.symbol, key.period
         )
-        return self._quotes.read_cache(target, key.symbol, key.period)
+        return self._quotes.read_cache(
+            target, key.symbol, key.period, now
+        )
 
     def cached(self, symbol: str, period: str) -> dict[str, Any] | None:
         """Read a validated snapshot from the Wayland cache without network."""
@@ -262,26 +275,50 @@ class QuoteService:
             period,
         ]
 
+    def _put_event(self, event: _QuoteEvent) -> None:
+        while True:
+            try:
+                self._events.put_nowait(event)
+                return
+            except queue.Full:
+                try:
+                    self._events.get_nowait()
+                except queue.Empty:
+                    pass
+
     def _enqueue(
-        self, channel: _QuoteChannel, snapshot: dict[str, Any], source: str
+        self,
+        channel: _QuoteChannel,
+        snapshot: dict[str, Any],
+        source: str,
+        *,
+        target_token: int | None = None,
     ) -> None:
-        self._events.put(
+        self._put_event(
             _QuoteEvent(
                 channel_id=channel.channel_id,
                 symbol=channel.key.symbol,
                 period=channel.key.period,
                 snapshot=snapshot,
                 source=source,
+                target_token=target_token,
             )
         )
 
-    def _enqueue_status(self, channel: _QuoteChannel, status: str) -> None:
-        self._events.put(
+    def _enqueue_status(
+        self,
+        channel: _QuoteChannel,
+        status: str,
+        *,
+        target_token: int | None = None,
+    ) -> None:
+        self._put_event(
             _QuoteEvent(
                 channel_id=channel.channel_id,
                 symbol=channel.key.symbol,
                 period=channel.key.period,
                 status=status,
+                target_token=target_token,
             )
         )
 
@@ -352,8 +389,6 @@ class QuoteService:
 
     def _fetch_channel(self, channel: _QuoteChannel) -> None:
         key = channel.key
-        builder = self._command_builder or self._default_command
-        command = builder(key.symbol, key.period, self._cache_dir)
         with channel._lock:
             channel.fetch_attempts += 1
             channel.in_flight = True
@@ -361,6 +396,8 @@ class QuoteService:
         try:
             if channel._stop.is_set():
                 return
+            builder = self._command_builder or self._default_command
+            command = builder(key.symbol, key.period, self._cache_dir)
             process = subprocess.Popen(
                 command,
                 stdout=subprocess.PIPE,
@@ -392,7 +429,9 @@ class QuoteService:
                 or data.get("period") != key.period
             ):
                 raise ValueError("Core quote refresh returned another pair")
-            stored = self._read_cache(key)
+            stored = self._read_cache(
+                key, now=max(time.time(), float(data["end"]))
+            )
             if stored is None:
                 raise ValueError("Core cache is missing or invalid after refresh")
             snapshot = (
@@ -405,7 +444,7 @@ class QuoteService:
                 channel.success_count += 1
                 channel.last_error = None
             self._enqueue(channel, snapshot, "network")
-        except (OSError, ValueError, RuntimeError) as error:
+        except Exception as error:
             if channel._stop.is_set():
                 return
             with channel._lock:
@@ -434,6 +473,13 @@ class QuoteService:
         key = QuoteKey(symbol, period)
         to_stop: list[_QuoteChannel] = []
         created: _QuoteChannel | None = None
+        channel: _QuoteChannel | None = None
+        send_current_token: int | None = None
+        with self._lock:
+            existing_channel = self._channels.get(key)
+        cached = (
+            self._read_cache(key) if existing_channel is None else None
+        )
         with self._lock:
             if self._closed:
                 raise RuntimeError("QuoteService is closed")
@@ -458,47 +504,62 @@ class QuoteService:
                     status_callback=status_callback,
                 )
                 self._subscriptions[owner] = state
-                return Subscription(owner, symbol, period, token)
-            if old is not None:
-                del self._subscriptions[owner]
-                old_channel = self._channels.get(old.key)
-                if old_channel is not None and not any(
-                    item.channel_id == old_channel.channel_id
-                    for item in self._subscriptions.values()
-                ):
-                    self._channels.pop(old.key, None)
-                    to_stop.append(old_channel)
-            channel = self._channels.get(key)
-            if channel is None:
-                self._next_channel_id += 1
-                channel = _QuoteChannel(
-                    self, key, self._next_channel_id
+                channel = existing
+                send_current_token = token
+            else:
+                if old is not None:
+                    del self._subscriptions[owner]
+                    old_channel = self._channels.get(old.key)
+                    if old_channel is not None and not any(
+                        item.channel_id == old_channel.channel_id
+                        for item in self._subscriptions.values()
+                    ):
+                        self._channels.pop(old.key, None)
+                        to_stop.append(old_channel)
+                channel = self._channels.get(key)
+                if channel is None:
+                    if cached is None:
+                        cached = self._read_cache(key)
+                    self._next_channel_id += 1
+                    channel = _QuoteChannel(
+                        self, key, self._next_channel_id, cached
+                    )
+                    self._channels[key] = channel
+                    created = channel
+                self._next_token += 1
+                token = self._next_token
+                self._subscriptions[owner] = _SubscriptionState(
+                    owner=owner,
+                    symbol=symbol,
+                    period=period,
+                    token=token,
+                    channel_id=channel.channel_id,
+                    callback=callback,
+                    status_callback=status_callback,
                 )
-                self._channels[key] = channel
-                created = channel
-            self._next_token += 1
-            token = self._next_token
-            self._subscriptions[owner] = _SubscriptionState(
-                owner=owner,
-                symbol=symbol,
-                period=period,
-                token=token,
-                channel_id=channel.channel_id,
-                callback=callback,
-                status_callback=status_callback,
-            )
+                if created is None:
+                    send_current_token = token
         for stopped in to_stop:
             stopped.stop()
         if created is not None:
             created.start()
-        elif channel is not None:
+        elif channel is not None and send_current_token is not None:
             with channel._lock:
                 current = channel.snapshot
                 last_error = channel.last_error
             if current is not None:
-                self._enqueue(channel, current, "current")
+                self._enqueue(
+                    channel,
+                    current,
+                    "current",
+                    target_token=send_current_token,
+                )
             elif last_error is not None:
-                self._enqueue_status(channel, "unavailable")
+                self._enqueue_status(
+                    channel,
+                    "unavailable",
+                    target_token=send_current_token,
+                )
         return Subscription(owner, symbol, period, token)
 
     def unsubscribe(self, owner: str) -> bool:
@@ -534,6 +595,10 @@ class QuoteService:
                     if state.channel_id == event.channel_id
                     and state.symbol == event.symbol
                     and state.period == event.period
+                    and (
+                        event.target_token is None
+                        or state.token == event.target_token
+                    )
                 ]
             for state in recipients:
                 with self._lock:

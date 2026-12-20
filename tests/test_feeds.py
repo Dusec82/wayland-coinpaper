@@ -393,6 +393,123 @@ finally:
         self.assertFalse(marker.exists())
         self.assertFalse(Path(f"/proc/{pid}").exists())
 
+    def test_command_builder_errors_are_reported_and_thread_survives(
+        self,
+    ) -> None:
+        workspace = self.root / "builder-error"
+        workspace.mkdir(parents=True)
+
+        def failing_builder(symbol, period, cache_dir):
+            raise ValueError("bad builder command")
+
+        service = QuoteService(
+            self.core_dir,
+            cache_dir=workspace / "cache",
+            refresh_interval=3600.0,
+            command_builder=failing_builder,
+            fetch_timeout=5.0,
+        )
+        statuses: list[str] = []
+        try:
+            service.subscribe(
+                "A",
+                "BTC",
+                "24H",
+                lambda snap: None,
+                status_callback=statuses.append,
+            )
+            wait_until(
+                lambda: (
+                    (state := service.channel_state("BTC", "24H"))
+                    and state["failure_count"] >= 1
+                    and state
+                )
+            )
+            service.poll()
+            state = service.channel_state("BTC", "24H")
+            self.assertTrue(state["thread_alive"])
+            self.assertIn("bad builder command", state["last_error"])
+            self.assertEqual(statuses, ["unavailable"])
+            self.assertEqual(service.active_channels(), [("BTC", "24H")])
+        finally:
+            service.close()
+
+    def test_current_snapshot_is_targeted_and_resubscribe_refreshes(
+        self,
+    ) -> None:
+        service, _sim, control = self.make_service("targeted", refresh=3600.0)
+        a_old: list[dict] = []
+        b_calls: list[dict] = []
+        a_new: list[dict] = []
+        c_calls: list[dict] = []
+        try:
+            service.subscribe("A", "BTC", "24H", a_old.append)
+            service.subscribe("B", "BTC", "24H", b_calls.append)
+            wait_until(
+                lambda: service.channel_state("BTC", "24H")[
+                    "success_count"
+                ]
+                >= 1
+            )
+            wait_until(lambda: (service.poll(), a_old and b_calls)[1])
+            service.poll()
+            initial = a_old[-1]
+            a_old.clear()
+            b_calls.clear()
+            channel_id = service.channel_state("BTC", "24H")["channel_id"]
+
+            service.subscribe("A", "BTC", "24H", a_new.append)
+            self.assertEqual(
+                service.channel_state("BTC", "24H")["channel_id"],
+                channel_id,
+            )
+            service.subscribe("C", "BTC", "24H", c_calls.append)
+            service.poll()
+            self.assertEqual(a_new, [initial])
+            self.assertEqual(c_calls, [initial])
+            self.assertEqual(a_old, [])
+            self.assertEqual(b_calls, [])
+        finally:
+            service.close()
+            wait_pids_gone(self.sim_pids(control))
+
+    def test_refresh_accepts_cache_when_system_clock_steps_back(self) -> None:
+        future = int(time.time()) + 3600
+        service, _sim, control = self.make_service(
+            "clock-skew", refresh=3600.0
+        )
+        snapshots: list[dict] = []
+        try:
+            control.write_text(
+                json.dumps(
+                    {
+                        "now": future,
+                        "delay": 0.0,
+                        "exchanges": {
+                            "Coinbase": "ok",
+                            "Kraken": "ok",
+                            "Bitstamp": "ok",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            service.subscribe("A", "BTC", "24H", snapshots.append)
+            wait_until(
+                lambda: service.channel_state("BTC", "24H")[
+                    "success_count"
+                ]
+                >= 1
+            )
+            wait_until(lambda: (service.poll(), snapshots)[1])
+            state = service.channel_state("BTC", "24H")
+            self.assertIsNone(state["last_error"])
+            self.assertEqual(state["end"], future)
+            self.assertEqual(snapshots[-1]["end"], future)
+        finally:
+            service.close()
+            wait_pids_gone(self.sim_pids(control))
+
 
 if __name__ == "__main__":
     unittest.main()
