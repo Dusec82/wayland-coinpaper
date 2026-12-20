@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 
 # Current Core pin for the renderer and W4 checks.
-CORE_TAG = "v0.1.1-alpha.2"
-CORE_COMMIT = "7c8812ad4e3027c4176538f66d07e3e0ebdb33b7"
+CORE_TAG = "v0.1.1-alpha.3"
+CORE_COMMIT = "3505e9d0f90d9f2d4ef51b6b15a54b395db25bc6"
 # Accepted W3 kits and live runs remain reproducible on the qualified Core.
 W3_CORE_TAG = "v0.1.0"
 W3_CORE_COMMIT = "923214f2616c45e850d37b888d596a8f38abae88"

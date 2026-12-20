@@ -4,13 +4,13 @@
 
 Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W4.1 five-scene per-monitor selection and W4.2 shared quote channels with XDG cache are implemented. Hyprland and Niri verification, the remaining W4 features, W5 and production desktop integration remain open.
 
-The prototype uses Coinpaper Core v0.1.1-alpha.2, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The accepted W3 live kits stay pinned to Core v0.1.0.
+The prototype uses Coinpaper Core v0.1.1-alpha.3, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The accepted W3 live kits stay pinned to Core v0.1.0.
 
 ## W1 offscreen prototype
 
 The adapter-independent `RenderEngine` loads Core `Stage.qml` directly and receives the scene, normalized quote data, time, logical size and output scale. It exposes a Qt Quick render surface to display adapters and supports resize, pause, resume and release. The W1 `OffscreenAdapter` uses that surface only for the isolated check.
 
-- Core source: Coinpaper Core tag `v0.1.1-alpha.2`, commit `7c8812ad4e3027c4176538f66d07e3e0ebdb33b7`. The check verifies the annotated tag and full commit, then exports the files listed in `runtime.txt` from Git objects into a temporary directory. Core files are not copied into this repository and are not edited.
+- Core source: Coinpaper Core tag `v0.1.1-alpha.3`, commit `3505e9d0f90d9f2d4ef51b6b15a54b395db25bc6`. The check verifies the annotated tag and full commit, then exports the files listed in `runtime.txt` from Git objects into a temporary directory. Core files are not copied into this repository and are not edited.
 - Data: deterministic offline BTC/USD 24H Coinbase fixture `fixtures/btc_24h.json` with time fixed at `2024-07-12T09:00:00Z`. No network, real wallpaper or Layer Shell code is used.
 - Scenes are not duplicated: Aurora, its shaders and market parsing come from the exported Core.
 
@@ -114,7 +114,7 @@ Verified in isolation: unit tests and the isolated Sway check (`tools/check-w3.s
 
 ## W4.1 all Core scenes and per-screen selection
 
-The renderer pins Coinpaper Core `v0.1.1-alpha.2` (`7c8812ad4e3027c4176538f66d07e3e0ebdb33b7`). The runtime file list is identical to `v0.1.0`; the only runtime changes are the `Stage.exchangeBottomMargin` property (default behavior unchanged) and the five-minute volume failover in `scripts/quotes.py`, which is not used with the offline fixture. The accepted W3 kits stay reproducible on Core `v0.1.0`: `tools/build-w3-kits.py` explicitly verifies and exports the `v0.1.0` tag and commit, and the live runner checks its manifest against that pin.
+The renderer pins Coinpaper Core `v0.1.1-alpha.3` (`3505e9d0f90d9f2d4ef51b6b15a54b395db25bc6`). The file list matches `v0.1.0`. Core now supports an adjustable exchange label margin, recovers after long breaks in 24H history and checks the five-minute volume threshold in both Python and QML. Scenes flag timestamps more than 60 seconds ahead of the clock. The accepted W3 kits stay reproducible on Core `v0.1.0`: `tools/build-w3-kits.py` explicitly verifies and exports the `v0.1.0` tag and commit, and the live runner checks its manifest against that pin.
 
 `RenderEngine` validates and switches all five Core scenes (`Aurora`, `Landscape`, `Zen`, `Terminal`, `Blueprint`) without duplicating scene code, passes the selected city record to `Stage.qml`, supports runtime `set_scene()` and `set_city()` changes on the same surface and stays independent of Layer Shell. `DisplaySession` (`coinpaper_wayland/session.py`) keeps an independent in-memory scene selection per screen name, creates one engine and adapter per screen through an injected adapter factory, switches scenes in place without recreating the engine or surface, releases adapter, engine and surface resources on disconnect, and restores the stored scene when the same output name returns during the session.
 
@@ -130,7 +130,7 @@ Requirements: `sway`, `swaymsg`, `grim`, `g++`, `pkg-config`, Qt 6 Wayland/OpenG
 
 The check starts a private headless Sway (`pixman`) with isolated runtime/config/cache/data directories, based on the W3 Sway stand, and verifies:
 
-- Core `v0.1.1-alpha.2` annotated tag, full commit and runtime layout;
+- Core `v0.1.1-alpha.3` annotated tag, full commit and runtime layout;
 - all five scenes one after another in the same engine and adapter without recreation, with non-empty internal and compositor frames and destruction of the previous scene item after each switch;
 - two virtual outputs with different scenes, independent switching (switching one output keeps the other scene and its motion), and resource release on each switch;
 - disconnect and reconnect of the second output with the same name (`output disable`/`enable`): adapter/engine/surface resources are released, the selected scene is preserved and restored on reconnect, and the primary output is unaffected;

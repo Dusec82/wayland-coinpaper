@@ -346,7 +346,7 @@ def _run_sway_check(core_repo: Path) -> None:
             _require(
                 "exchangeBottomMargin" in stage_text
                 and (core_dir / "data" / "cities.db").is_file(),
-                "exported Core does not have the v0.1.1-alpha.2 runtime layout",
+                f"exported Core does not have the {CORE_TAG} runtime layout",
             )
             print(
                 f"PASS core: {CORE_TAG} {CORE_COMMIT} verified, "
