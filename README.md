@@ -2,7 +2,7 @@
 
 [По-русски](README.ru.md) · [Design and milestones](PLAN.md)
 
-Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output and W3 Sway scaling/monitor checks are implemented. Hyprland and Niri verification, W4–W5 and production desktop integration remain open.
+Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks and W4.1 five-scene per-monitor selection are implemented. Hyprland and Niri verification, the remaining W4 features, W5 and production desktop integration remain open.
 
 The prototype uses Coinpaper Core v0.1.1-alpha.2, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The accepted W3 live kits stay pinned to Core v0.1.0.
 
@@ -112,6 +112,36 @@ Fix:
 
 Verified in isolation: unit tests and the isolated Sway check (`tools/check-w3.sh`, including a background created after Aurora) passed. Repeated Hyprland hardware verification and Niri verification remain for the coordinator and user.
 
+## W4.1 all Core scenes and per-screen selection
+
+The renderer pins Coinpaper Core `v0.1.1-alpha.2` (`7c8812ad4e3027c4176538f66d07e3e0ebdb33b7`). The runtime file list is identical to `v0.1.0`; the only runtime changes are the `Stage.exchangeBottomMargin` property (default behavior unchanged) and the five-minute volume failover in `scripts/quotes.py`, which is not used with the offline fixture. The accepted W3 kits stay reproducible on Core `v0.1.0`: `tools/build-w3-kits.py` explicitly verifies and exports the `v0.1.0` tag and commit, and the live runner checks its manifest against that pin.
+
+`RenderEngine` validates and switches all five Core scenes (`Aurora`, `Landscape`, `Zen`, `Terminal`, `Blueprint`) without duplicating scene code, passes the selected city record to `Stage.qml`, supports runtime `set_scene()` and `set_city()` changes on the same surface and stays independent of Layer Shell. `DisplaySession` (`coinpaper_wayland/session.py`) keeps an independent in-memory scene selection per screen name, creates one engine and adapter per screen through an injected adapter factory, switches scenes in place without recreating the engine or surface, releases adapter, engine and surface resources on disconnect, and restores the stored scene when the same output name returns during the session.
+
+`fixtures/moscow.json` is the fixed offline city record (Moscow, `Dfb`) taken from Core's city data and used by Landscape.
+
+### Reproducible W4.1 check
+
+Requirements: `sway`, `swaymsg`, `grim`, `g++`, `pkg-config`, Qt 6 Wayland/OpenGL and Mesa software OpenGL. From the repository root:
+
+```sh
+./tools/check-w4.sh
+```
+
+The check starts a private headless Sway (`pixman`) with isolated runtime/config/cache/data directories, based on the W3 Sway stand, and verifies:
+
+- Core `v0.1.1-alpha.2` annotated tag, full commit and runtime layout;
+- all five scenes one after another in the same engine and adapter without recreation, with non-empty internal and compositor frames and destruction of the previous scene item after each switch;
+- two virtual outputs with different scenes, independent switching (switching one output keeps the other scene and its motion), and resource release on each switch;
+- disconnect and reconnect of the second output with the same name (`output disable`/`enable`): adapter/engine/surface resources are released, the selected scene is preserved and restored on reconnect, and the primary output is unaffected;
+- clean final release of both monitors (QQuickView destruction, engine release, cleared signals, restored black baseline), unchanged isolated Sway configuration sentinel and no Qt/QML messages.
+
+Core is read from `../coinpaper-core` by default; override it with `./tools/check-w4.sh --core-repo /path/to/coinpaper-core`.
+
+### W4.1 verified conditions and limitations
+
+Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, deterministic BTC/USD 24H Coinbase fixture, fixed Moscow city record and fixed time `2024-07-12T09:00:00Z`. Unit tests cover scene validation, independent selections, in-place switching, reconnect restoration and resource release. Physical monitors/GPU, Hyprland/Niri, network quotes, the settings window, tray, autostart and the rest of W4–W5 are outside W4.1 and remain unverified.
+
 ## Standalone live-verification kits (Hyprland and Niri)
 
 Ready-to-run archives for coordinated hardware testing can be built from this repository:
@@ -120,7 +150,7 @@ Ready-to-run archives for coordinated hardware testing can be built from this re
 python3 tools/build-w3-kits.py
 ```
 
-The build verifies Core `v0.1.0` (`923214f...`) for the accepted W3 kits and writes locally ignored archives to `dist/`:
+The build verifies Core `v0.1.0` (`923214f...`) for the accepted W3 kits and writes locally ignored archives to `dist/`. The exact accepted W3 archives reproduce from commit `950d64d`; later W4.1 changes keep the same Core pin.
 
 - `dist/coinpaper-wayland-w3-hyprland-kit.zip`
 - `dist/coinpaper-wayland-w3-niri-kit.zip`

@@ -1,0 +1,230 @@
+"""Unit tests for per-screen scene selection and screen lifecycle."""
+
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from coinpaper_wayland import session as session_module
+from coinpaper_wayland.engine import SCENES, validate_scene
+from coinpaper_wayland.session import DisplaySession
+
+
+class FakeSurface:
+    def __init__(self) -> None:
+        self.destroyed = False
+
+
+class FakeEngine:
+    created: list["FakeEngine"] = []
+
+    def __init__(
+        self,
+        core_dir,
+        *,
+        scene,
+        width,
+        height,
+        scale,
+        time_ms,
+        city=None,
+    ) -> None:
+        self.core_dir = core_dir
+        self.scene = scene
+        self.width = width
+        self.height = height
+        self.scale = scale
+        self.time_ms = time_ms
+        self.city = city
+        self.surface = FakeSurface()
+        self._released = False
+        self._data = None
+        self.set_scene_calls: list[str] = []
+        self.scene_history = [scene]
+        FakeEngine.created.append(self)
+
+    def set_data(self, fixture, *, symbol="BTC", period="24H") -> None:
+        self._data = (fixture, symbol, period)
+
+    def set_scene(self, scene: str) -> None:
+        self.scene = scene
+        self.set_scene_calls.append(scene)
+        self.scene_history.append(scene)
+
+    def state(self):
+        return {
+            "released": self._released,
+            "scene": self.scene,
+        }
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        if self.surface is not None:
+            self.surface.destroyed = True
+        self.surface = None
+
+
+class FakeAdapter:
+    def __init__(self, engine, screen, name) -> None:
+        self.engine = engine
+        self.screen = screen
+        self.name = name
+        self.shown = False
+        self.closed = False
+        self._screen_connection = object()
+        self._surface_connections = [object()]
+
+    def show(self) -> None:
+        self.shown = True
+
+    def close(self) -> None:
+        self.closed = True
+        self._screen_connection = None
+        self._surface_connections = []
+
+
+def fake_screen(name: str, width: int = 1280, height: int = 720):
+    return SimpleNamespace(
+        name=lambda: name,
+        size=lambda: SimpleNamespace(width=lambda: width, height=lambda: height),
+    )
+
+
+class SceneValidationTests(unittest.TestCase):
+    def test_all_core_scenes_are_supported(self) -> None:
+        self.assertEqual(
+            SCENES,
+            ("Aurora", "Landscape", "Zen", "Terminal", "Blueprint"),
+        )
+        for scene in SCENES:
+            self.assertEqual(validate_scene(scene), scene)
+        for invalid in ("", "Bogus", None, 3):
+            with self.subTest(scene=invalid):
+                with self.assertRaises(ValueError):
+                    validate_scene(invalid)  # type: ignore[arg-type]
+
+
+class DisplaySessionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        FakeEngine.created.clear()
+        self.patches = [
+            patch.object(session_module, "RenderEngine", FakeEngine),
+            patch.object(
+                session_module.QCoreApplication,
+                "sendPostedEvents",
+            ),
+            patch.object(
+                session_module.QCoreApplication,
+                "instance",
+                return_value=None,
+            ),
+            patch.object(
+                session_module.shiboken6,
+                "isValid",
+                side_effect=lambda obj: not getattr(obj, "destroyed", False),
+            ),
+        ]
+        for active_patch in self.patches:
+            active_patch.start()
+            self.addCleanup(active_patch.stop)
+
+    def make_session(self, factory=None) -> DisplaySession:
+        if factory is None:
+            factory = lambda engine, screen, name: FakeAdapter(
+                engine, screen, name
+            )
+        return DisplaySession(
+            "/nonexistent/core",
+            fixture={"symbol": "BTC"},
+            adapter_factory=factory,
+            city={"name": "Moscow", "lat": 55.75, "lon": 37.62},
+            time_ms=1720774800000,
+        )
+
+    def test_selection_is_independent_and_validated(self) -> None:
+        session = self.make_session()
+        self.assertEqual(session.selection("HDMI-A-1"), "Aurora")
+        self.assertEqual(
+            session.select_scene("HDMI-A-1", "Zen"), "Aurora"
+        )
+        self.assertEqual(
+            session.select_scene("HDMI-A-2", "Blueprint"), "Aurora"
+        )
+        self.assertEqual(session.selection("HDMI-A-1"), "Zen")
+        self.assertEqual(session.selection("HDMI-A-2"), "Blueprint")
+        with self.assertRaises(ValueError):
+            session.select_scene("HDMI-A-1", "Bogus")
+        self.assertEqual(session.selection("HDMI-A-1"), "Zen")
+        self.assertEqual(
+            session.selected_scenes,
+            {"HDMI-A-1": "Zen", "HDMI-A-2": "Blueprint"},
+        )
+
+    def test_switch_reconnect_and_release(self) -> None:
+        session = self.make_session()
+        session.select_scene("LEFT", "Zen")
+        left = session.attach_screen(fake_screen("LEFT", 1920, 1080))
+        right = session.attach_screen(fake_screen("RIGHT", 1280, 720))
+        self.assertEqual(left.engine.scene, "Zen")
+        self.assertEqual(right.engine.scene, "Aurora")
+        self.assertEqual(left.engine.width, 1920)
+        self.assertEqual(left.engine.city["name"], "Moscow")
+        self.assertIsNone(
+            session.engine("MISSING")
+        )
+        with self.assertRaises(ValueError):
+            session.attach_screen(fake_screen("LEFT"))
+
+        left_engine = left.engine
+        right_engine = right.engine
+        session.select_scene("LEFT", "Landscape")
+        self.assertIs(session.engine("LEFT"), left_engine)
+        self.assertEqual(left_engine.set_scene_calls, ["Landscape"])
+        self.assertEqual(right_engine.scene, "Aurora")
+        self.assertIs(session.engine("RIGHT"), right_engine)
+        self.assertEqual(len(FakeEngine.created), 2)
+
+        report = session.detach_screen("LEFT", "disconnect")
+        self.assertTrue(report["detached"])
+        self.assertTrue(report["surface_destroyed"])
+        self.assertTrue(report["engine_released"])
+        self.assertTrue(report["adapter_closed"])
+        self.assertTrue(report["signals_cleared"])
+        self.assertEqual(report["scene"], "Landscape")
+        self.assertTrue(left_engine._released)
+        self.assertEqual(session.selection("LEFT"), "Landscape")
+        self.assertIsNone(session.engine("LEFT"))
+        self.assertIs(session.engine("RIGHT"), right_engine)
+        self.assertFalse(right_engine._released)
+        self.assertEqual(session.selection("RIGHT"), "Aurora")
+
+        reattached = session.attach_screen(fake_screen("LEFT", 1920, 1080))
+        self.assertIsNot(reattached.engine, left_engine)
+        self.assertEqual(reattached.engine.scene, "Landscape")
+        self.assertEqual(session.engine("LEFT"), reattached.engine)
+
+        reports = session.close()
+        self.assertEqual(len(reports), 2)
+        self.assertTrue(all(item["engine_released"] for item in reports))
+        self.assertTrue(reattached.engine._released)
+        self.assertTrue(right_engine._released)
+        self.assertEqual(session.active_names(), [])
+        self.assertEqual(session.selected_scenes, {})
+
+    def test_adapter_failure_releases_engine(self) -> None:
+        def failing_factory(engine, screen, name):
+            raise RuntimeError("adapter failed")
+
+        session = self.make_session(failing_factory)
+        with self.assertRaises(RuntimeError):
+            session.attach_screen(fake_screen("LEFT"))
+        self.assertEqual(len(FakeEngine.created), 1)
+        self.assertTrue(FakeEngine.created[0]._released)
+        self.assertEqual(session.active_names(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

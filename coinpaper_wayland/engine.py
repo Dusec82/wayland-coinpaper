@@ -13,6 +13,7 @@ from PySide6.QtQml import QJSEngine
 from PySide6.QtQuick import QQuickView
 
 HOST_QML = Path(__file__).resolve().parent / "qml" / "EngineHost.qml"
+SCENES = ("Aurora", "Landscape", "Zen", "Terminal", "Blueprint")
 
 
 def _positive(value: float, name: str) -> float:
@@ -20,6 +21,28 @@ def _positive(value: float, name: str) -> float:
     if not math.isfinite(number) or number <= 0:
         raise ValueError(f"{name} must be a positive finite number")
     return number
+
+
+def validate_scene(scene: str) -> str:
+    """Validate a Core scene name and return it unchanged."""
+    if not isinstance(scene, str) or scene not in SCENES:
+        raise ValueError(
+            f"scene must be one of {', '.join(SCENES)}; got {scene!r}"
+        )
+    return scene
+
+
+def _validate_city(city: dict[str, Any] | None) -> dict[str, Any] | None:
+    if city is None:
+        return None
+    if not isinstance(city, dict):
+        raise TypeError("city must be a dict or None")
+    for key in ("lat", "lon"):
+        if key in city:
+            number = float(city[key])
+            if not math.isfinite(number):
+                raise ValueError(f"city.{key} must be finite")
+    return dict(city)
 
 
 class RenderEngine:
@@ -34,6 +57,7 @@ class RenderEngine:
         height: float = 270,
         scale: float = 1.0,
         time_ms: float = 0.0,
+        city: dict[str, Any] | None = None,
     ) -> None:
         if QGuiApplication.instance() is None:
             raise RuntimeError("RenderEngine requires QGuiApplication")
@@ -43,10 +67,11 @@ class RenderEngine:
                 raise FileNotFoundError(f"Core file missing: {core_dir / name}")
 
         self._core_dir = core_dir
-        self._scene = str(scene)
+        self._scene = validate_scene(scene)
         self._width = _positive(width, "width")
         self._height = _positive(height, "height")
         self._scale = _positive(scale, "scale")
+        self._city = _validate_city(city)
         self._time_ms = float(time_ms)
         if not math.isfinite(self._time_ms):
             raise ValueError("time_ms must be finite")
@@ -91,6 +116,8 @@ class RenderEngine:
         self._stage.setProperty("now", self._time_ms)
         self._stage.setProperty("motion", True)
         self._stage.setProperty("suspended", False)
+        if self._city is not None:
+            self._stage.setProperty("city", self._city)
 
     def _load_market(self, path: Path):
         source = path.read_text(encoding="utf-8")
@@ -125,10 +152,16 @@ class RenderEngine:
 
     def set_scene(self, scene: str) -> None:
         self._require_active()
-        if not isinstance(scene, str) or not scene:
-            raise ValueError("scene must be a non-empty string")
-        self._scene = scene
-        self._stage.setProperty("mode", scene)
+        validated = validate_scene(scene)
+        self._scene = validated
+        self._stage.setProperty("mode", validated)
+
+    def set_city(self, city: dict[str, Any] | None) -> None:
+        """Apply a Core city record to scenes that use local astronomy."""
+        self._require_active()
+        validated = _validate_city(city)
+        self._city = validated
+        self._stage.setProperty("city", validated)
 
     def set_data(self, raw_json: str | dict[str, Any], *, symbol: str = "BTC",
                  period: str = "24H") -> None:
@@ -227,12 +260,24 @@ class RenderEngine:
             "symbol": quote.get("symbol"),
             "period": quote.get("period"),
             "price": quote.get("price"),
+            "city": (self._city or {}).get("name"),
             "logical_width": float(stage.property("width")),
             "logical_height": float(stage.property("height")),
             "output_scale": self._scale,
             "surface_width": int(view.width()) if view is not None else 0,
             "surface_height": int(view.height()) if view is not None else 0,
         }
+
+    def current_scene_item(self):
+        """Return the front scene item for resource-release diagnostics."""
+        self._require_active()
+        front = self._stage.property("front")
+        if front is None or not hasattr(front, "property"):
+            return None
+        try:
+            return front.property("item")
+        except RuntimeError:
+            return None
 
     def release(self) -> None:
         """Stop rendering, unload the scene and schedule surface deletion."""
