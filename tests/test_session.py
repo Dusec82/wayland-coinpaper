@@ -174,6 +174,28 @@ class FakeFeeds:
         return 0
 
 
+class FakeSignal:
+    def __init__(self) -> None:
+        self.handlers: list[object] = []
+
+    def connect(self, handler) -> None:
+        self.handlers.append(handler)
+
+    def disconnect(self, handler) -> None:
+        if handler in self.handlers:
+            self.handlers.remove(handler)
+
+
+class FakeApp:
+    def __init__(self, screens) -> None:
+        self._screens = list(screens)
+        self.screenAdded = FakeSignal()
+        self.screenRemoved = FakeSignal()
+
+    def screens(self):
+        return list(self._screens)
+
+
 class SceneValidationTests(unittest.TestCase):
     def test_all_core_scenes_are_supported(self) -> None:
         self.assertEqual(
@@ -487,6 +509,50 @@ class DisplaySessionTests(unittest.TestCase):
         )
         self.assertEqual(adapter.close_calls, 1)
         session.close()
+
+    def test_stopped_or_closed_session_never_reattaches_on_poll(self) -> None:
+        left = fake_screen("LEFT", 1280, 720)
+        new = fake_screen("NEW", 1280, 720)
+        app = FakeApp([left])
+        with patch(
+            "coinpaper_wayland.session.QGuiApplication.instance",
+            return_value=app,
+        ):
+            session = DisplaySession(
+                "/nonexistent/core",
+                fixture={"symbol": "BTC"},
+                adapter_factory=lambda engine, screen, name: FakeAdapter(
+                    engine, screen, name
+                ),
+                time_ms=1720774800000,
+                track_screens=True,
+            )
+            self.assertEqual(session.active_names(), ["LEFT"])
+            self.assertEqual(len(app.screenAdded.handlers), 1)
+            self.assertEqual(len(app.screenRemoved.handlers), 1)
+
+            session.stop_screen_tracking()
+            self.assertFalse(session._track_screens)
+            self.assertEqual(app.screenAdded.handlers, [])
+            self.assertEqual(app.screenRemoved.handlers, [])
+            app._screens.append(new)
+            session.poll()
+            self.assertEqual(session.active_names(), ["LEFT"])
+
+            session.close()
+            self.assertTrue(session._closed)
+            self.assertEqual(session.active_names(), [])
+            session.poll()
+            self.assertEqual(session.active_names(), [])
+            report = session.reconcile_screens()
+            self.assertEqual(report["attached"], [])
+            self.assertEqual(report["detached"], [])
+            self.assertEqual(session.active_names(), [])
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                session.attach_screen(new)
+            session.start_screen_tracking()
+            self.assertFalse(session._track_screens)
+            self.assertEqual(app.screenAdded.handlers, [])
 
 
 if __name__ == "__main__":

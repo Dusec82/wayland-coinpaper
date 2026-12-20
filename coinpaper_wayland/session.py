@@ -77,6 +77,7 @@ class DisplaySession:
         self._entries: dict[str, ScreenEntry] = {}
         self._timer: QTimer | None = None
         self._track_screens = bool(track_screens)
+        self._closed = False
         self._screen_connections: list[tuple[object, object]] = []
         self._reconciling = False
         self.screen_errors: list[dict[str, Any]] = []
@@ -222,6 +223,8 @@ class DisplaySession:
 
     def attach_screen(self, screen: Any) -> ScreenEntry:
         """Create an engine and adapter for a screen using its saved scene."""
+        if self._closed:
+            raise RuntimeError("DisplaySession is closed")
         if not self._screen_valid(screen):
             raise RuntimeError("QScreen is not valid")
         try:
@@ -295,6 +298,8 @@ class DisplaySession:
 
     def poll(self) -> int:
         """Apply queued quote updates to engines on the calling thread."""
+        if self._closed:
+            return 0
         if self._track_screens and not self._reconciling:
             try:
                 self.reconcile_screens()
@@ -308,11 +313,13 @@ class DisplaySession:
         return self._feeds.poll()
 
     def _on_screens_changed(self, *_args) -> None:
-        if not self._reconciling:
+        if not self._closed and self._track_screens and not self._reconciling:
             self.reconcile_screens()
 
     def start_screen_tracking(self) -> None:
         """Connect to Qt screen add/remove signals when available."""
+        if self._closed:
+            return
         self._track_screens = True
         if self._screen_connections:
             return
@@ -330,6 +337,7 @@ class DisplaySession:
             self.reconcile_screens()
 
     def stop_screen_tracking(self) -> None:
+        self._track_screens = False
         for signal, handler in self._screen_connections:
             try:
                 signal.disconnect(handler)
@@ -346,6 +354,8 @@ class DisplaySession:
             "attached": [],
             "errors": [],
         }
+        if self._closed:
+            return report
         if self._reconciling:
             return report
         if screens is None:
@@ -554,8 +564,11 @@ class DisplaySession:
 
     def close(self) -> list[dict[str, Any]]:
         """Release all active screens and end the in-memory session state."""
+        if self._closed:
+            return []
         self._stop_timer()
         self.stop_screen_tracking()
+        self._closed = True
         reports = []
         for name in list(self._entries):
             try:
