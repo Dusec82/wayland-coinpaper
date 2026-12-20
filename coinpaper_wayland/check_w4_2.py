@@ -19,7 +19,7 @@ import shiboken6
 from PySide6.QtCore import qInstallMessageHandler, qVersion
 from PySide6.QtGui import QGuiApplication, QScreen
 
-from .adapters.layer_shell import LayerShellAdapter, _build_helper
+from .adapters.layer_shell import LayerShellAdapter, build_helper
 from .check_w1 import CheckError, _require
 from .check_w2 import (
     _capture_grim,
@@ -308,6 +308,7 @@ def _run_check(core_repo: Path) -> None:
     city = json.loads(CITY_PATH.read_text(encoding="utf-8"))
     for tool in ("sway", "swaymsg", "grim", "g++", "pkg-config"):
         _require(shutil.which(tool) is not None, f"required tool missing: {tool}")
+    build_helper()
     _require(not _MESSAGES, "Qt messages emitted before W4.2 check started")
     _require(
         math.isclose(DEFAULT_REFRESH_SECONDS, 60.0),
@@ -459,7 +460,6 @@ def _run_check(core_repo: Path) -> None:
                 flush=True,
             )
             core_dir = export_core(core_repo, root / "core")
-            _build_helper()
             expected_cache = root / "xdg-cache" / "coinpaper-wayland"
             simulator = Simulator(root / "sim")
             simulator.write(now=BASE_TIME, delay=0.0)

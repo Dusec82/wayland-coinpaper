@@ -39,7 +39,7 @@ The `LayerShellAdapter` attaches the unchanged `RenderEngine` surface to the low
 - `Qt::WindowTransparentForInput`, which makes Qt Wayland send an empty `wl_surface` input region (click-through);
 - engine logical size synchronized to the screen while Qt applies the output device pixel ratio; the engine receives scale `1.0` to avoid double scaling.
 
-The helper is built on demand from `coinpaper_wayland/native/layershell_helper.cpp` into the ignored `.local/coinpaper-wayland/` directory using `g++`, `pkg-config`, Qt 6 development headers and `layer-shell-qt`. No system packages are modified.
+The helper is built explicitly from `coinpaper_wayland/native/layershell_helper.cpp` into the ignored `.local/coinpaper-wayland/` directory using `g++`, `pkg-config`, Qt 6 development headers and `layer-shell-qt`. No system packages are modified. The interactive adapter never runs the compiler: packaging, W3 kits and check harnesses prepare it in advance with `python3 -m coinpaper_wayland.prepare_helper` (or `prepare_helper --check`) before entering the Qt GUI path. Missing `pkg-config`, compiler, headers/library or build failures produce a clear error before the GUI starts.
 
 The `bottom` level is intentional. `wlr-layer-shell` orders levels as `background` < `bottom` < `top` < `overlay`, so the wallpaper stays above the system background (`omarchy-background` on `background`) regardless of surface creation order within one level, while remaining below normal windows. This is the architectural fix for the W3.1 defect: after a monitor reconnect, a background surface created later by another application appeared above Coinpaper on the `background` level. The `bottom` layer reserves no work area (`exclusive_zone = -1`), takes no input or focus, and is part of the standard protocol supported by Hyprland, Sway and Niri; the engine, Core and the boundary for a future GNOME Shell adapter are unchanged.
 
@@ -152,7 +152,7 @@ When a screen changes asset or period, `DisplaySession.select_asset()`, `select_
 
 Engine host pending state is explicit: when a new pair has no quote yet, the old graph is hidden under an opaque overlay (`LOADING QUOTES...`), failed refreshes switch it to `NO QUOTES AVAILABLE`, and `RenderEngine.state()` reports `data_state` and `has_quote` consistent with the rendered frame. Failures on a pair that already has a valid quote keep the graph and Core stale indication instead of showing the overlay. A cached pair applies synchronously during the switch without a loading flash; the next automatic refresh restores `ready` state after network connectivity returns.
 
-When `time_ms` is omitted, `RenderEngine` and `DisplaySession` follow the current wall-clock time. `DisplaySession.poll()` reads the wall clock once and applies that value in a single refresh per screen, and `RenderEngine.refresh_time()`/`set_data()` update `now`, including offline periods without feed events; `RenderEngine.state()` is a pure read without clock side effects. `set_time()` or an explicit `time_ms` pins a fixed clock for deterministic tests. The W4.2 check prebuilds the Layer Shell helper before timing-sensitive startup assertions and verifies cached startup with the default clock.
+When `time_ms` is omitted, `RenderEngine` and `DisplaySession` follow the current wall-clock time. `RenderEngine` owns the logical `now` value and updates it only on explicit `refresh_time()`/`set_data()`/`set_time()`; it has no internal timer so any host can supply time. `DisplaySession` owns one `QTimer` per auto-time session while screens are attached; its 250 ms tick calls the same `poll()` path (one wall-clock read and at most one refresh per screen, skipped when the time value is unchanged) and also delivers queued feed updates, so stale marking and quotes keep working during long offline periods without external `poll()` calls. Fixed sessions create no timer, and `set_time()` stops it. `RenderEngine.state()` is a pure read without clock side effects. `set_time()` or an explicit `time_ms` pins a fixed clock for deterministic tests. The W4.2 check prebuilds the Layer Shell helper before timing-sensitive startup assertions and verifies cached startup with the default clock.
 
 ### Reproducible W4.2 check
 
@@ -194,7 +194,32 @@ It verifies that network loss on the current pair keeps its graph, switching to 
 
 ### W4.2 verified conditions and limitations
 
-Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, Core `v0.1.1-alpha.2`, simulated exchange payloads exercising Core parsing, validation, failover and cache publication without network. One control read-only request to the public Coinbase candles endpoint from the sandbox returned HTTP 200; no live quote integration run was performed with real exchange data. Physical monitors/GPU, Hyprland/Niri, the settings window, tray, autostart, GNOME integration and the remaining W4–W5 features are not implemented or verified in W4.2.
+Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`llvmpipe`), two `1280x720` scale `1.0` virtual outputs, Core `v0.1.1-alpha.3`, simulated exchange payloads exercising Core parsing, validation, failover and cache publication without network. One control read-only request to the public Coinbase candles endpoint from the sandbox returned HTTP 200; no live quote integration run was performed with real exchange data. Physical monitors/GPU, Hyprland/Niri, the settings window, tray, autostart, GNOME integration and the remaining W4–W5 features are not implemented or verified in W4.2.
+
+## Architecture, lifecycle and resource notes (P2 audit)
+
+### Time responsibility (P2-3)
+
+- `RenderEngine` is passive: it owns the logical quote time (`now`) and accepts explicit time/data updates; it contains no timer and remains reusable by adapters with their own event loop.
+- `DisplaySession` owns the single automatic timer for interactive use: one timer while auto-time screens are attached, stopped when the last screen detaches, when fixed time is selected with `set_time()`, and on `close()`. One timer covers both clock refresh and feed-queue delivery, avoiding per-engine timers and repeated updates. A custom host may still call `poll()`/`refresh_time()` itself; the duplicate-time guard prevents redundant `Stage.now` writes.
+
+### Layer Shell helper preparation (P2-4)
+
+`prepare_helper.py` and `build_helper()` are the only places that compile the native helper. `LayerShellAdapter`/`_Helper` load the already-built library and raise a descriptive error when it is missing or cannot be loaded. Checks and the W3 live runner call `build_helper()` before creating Qt surfaces; the accepted W3 kits remain pinned to Core `v0.1.0`, and newly built kits keep the same helper source and build flow.
+
+### Screen lifecycle boundaries (P2-5)
+
+`DisplaySession` owns per-screen engine/adapter lifetimes, saved scene/asset/period selections, safe `detach_screen()` (idempotent, exception-safe cleanup and signal disconnection), and `reconcile_screens()`. Reconcile handles removed screens, invalid/replaced `QScreen` objects and `LayerShellAdapter.dismissed`, recreating only the affected screen with its previous settings. Optional `track_screens=True` connects `QGuiApplication.screenAdded/screenRemoved` and reconciles automatically; the default remains manual so existing checks and custom hosts keep control. The future application owns the Qt event loop, deciding which screens are active, settings/tray/UI; adapters expose `dismissed` and never access destroyed surfaces.
+
+### GNOME reuse boundary (P2-6)
+
+`engine.py` has no Layer Shell, compositor or native helper dependency; all LayerShellQt code is isolated in `adapters/layer_shell.py` and the native helper, and quote channels are separate in `feeds.py`. However the current engine still directly creates and exposes a concrete `QQuickView` (`RenderEngine._view`, `surface`), and `EngineHost.qml` is loaded into that Qt Quick window. This is a confirmed architectural limitation for GNOME Shell reuse, not a runtime defect of W1–W4.2.
+
+Minimal future boundary (requires coordinator approval for the refactor, not implemented now): keep the logical operations (`set_scene`, `set_city`, `set_data`/pending state, `set_time`/`refresh_time`, pause/resume/resize, release) and inject/separate a render backend that owns the Qt Quick view/surface and exposes a frame-ready or texture/presenter output. A GNOME adapter would run Qt rendering offscreen (`QQuickRenderControl`/FBO or equivalent) and share GPU frames via a texture/dmabuf/PipeWire-style mechanism; otherwise `grabWindow()` costs a CPU copy per frame (about 3.7 MB per 1280×720 frame) and is suitable only for fallback/debug capture. GNOME Shell extensions cannot host a `wlr-layer-shell` surface, so the current Layer Shell presentation path is not reusable there; the GNOME editor itself is out of scope.
+
+### Resource release (P2-7)
+
+`RenderEngine.release()` now clears the scene, quote, JS/QML references (`_js`, `_read_quote`, `_decimals`, city) and processes deferred deletion immediately when a Qt application exists; partial constructor failures use the same disposal path. `LayerShellAdapter.close()` clears its engine/helper/surface references and initialization failures disconnect any partial subscriptions. `DisplaySession.attach_screen()`/`detach_screen()`/`close()` use exception-safe cleanup, stop timers/tracking, keep selections for reconnection, and repeated attach/detach cycles leave no active entries or owned surfaces. Physical GPU/QML driver memory reclamation and future app-level caches remain outside this prototype.
 
 ## Standalone live-verification kits (Hyprland and Niri)
 

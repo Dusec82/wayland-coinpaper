@@ -22,7 +22,7 @@ import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, qInstallMessageHandler, qVersion
 from PySide6.QtGui import QGuiApplication, QImage, QScreen
 
-from .adapters.layer_shell import LayerShellAdapter
+from .adapters.layer_shell import LayerShellAdapter, build_helper
 from .check_w1 import (
     FIXED_TIME_MS,
     NOISE_FLOOR,
@@ -1603,6 +1603,13 @@ def _run_live(args: argparse.Namespace) -> int:
             "4) переведите систему в сон и верните; "
             "5) завершите по таймеру или Ctrl+C."
         )
+        try:
+            helper = build_helper()
+            recorder.note(f"Layer Shell helper подготовлен: {helper}")
+        except (OSError, RuntimeError) as error:
+            raise LiveFailure(
+                f"не удалось подготовить Layer Shell helper: {error}"
+            ) from error
 
         qInstallMessageHandler(_qt_message_handler)
         app = QGuiApplication([])

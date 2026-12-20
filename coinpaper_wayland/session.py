@@ -10,13 +10,15 @@ from pathlib import Path
 from typing import Any
 
 import shiboken6
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QTimer
+from PySide6.QtGui import QGuiApplication
 
 from .engine import RenderEngine, validate_scene
 from .feeds import QuoteService
 
 
 AdapterFactory = Callable[[RenderEngine, Any, str], Any]
+AUTO_CLOCK_INTERVAL_MS = 250
 
 
 @dataclass
@@ -47,6 +49,7 @@ class DisplaySession:
         period: str = "24H",
         default_scene: str = "Aurora",
         time_ms: float | None = None,
+        track_screens: bool = False,
     ) -> None:
         if fixture is None and feeds is None:
             raise ValueError("either fixture or feeds must be provided")
@@ -72,6 +75,13 @@ class DisplaySession:
         self._asset_selections: dict[str, str] = {}
         self._period_selections: dict[str, str] = {}
         self._entries: dict[str, ScreenEntry] = {}
+        self._timer: QTimer | None = None
+        self._track_screens = bool(track_screens)
+        self._screen_connections: list[tuple[object, object]] = []
+        self._reconciling = False
+        self.screen_errors: list[dict[str, Any]] = []
+        if self._track_screens:
+            self.start_screen_tracking()
 
     @staticmethod
     def _screen_name(screen: Any) -> str:
@@ -79,6 +89,15 @@ class DisplaySession:
         if not isinstance(name, str) or not name:
             raise ValueError("screen name must be a non-empty string")
         return name
+
+    @staticmethod
+    def _screen_valid(screen: Any) -> bool:
+        if screen is None:
+            return False
+        try:
+            return bool(shiboken6.isValid(screen))
+        except (TypeError, RuntimeError):
+            return True
 
     def selection(self, name: str) -> str:
         """Return the scene selected for a screen name, including detached ones."""
@@ -203,12 +222,17 @@ class DisplaySession:
 
     def attach_screen(self, screen: Any) -> ScreenEntry:
         """Create an engine and adapter for a screen using its saved scene."""
-        name = self._screen_name(screen)
+        if not self._screen_valid(screen):
+            raise RuntimeError("QScreen is not valid")
+        try:
+            name = self._screen_name(screen)
+            size = screen.size()
+            width = float(size.width())
+            height = float(size.height())
+        except (RuntimeError, AttributeError) as error:
+            raise RuntimeError(f"QScreen is unavailable: {error}") from error
         if name in self._entries:
             raise ValueError(f"screen already attached: {name}")
-        size = screen.size()
-        width = float(size.width())
-        height = float(size.height())
         if width <= 0 or height <= 0:
             raise ValueError(f"screen {name} has a non-positive size")
         scene = self.selection(name)
@@ -251,24 +275,168 @@ class DisplaySession:
                     adapter.close()
                 except Exception:
                     pass
-            engine.release()
-            QCoreApplication.sendPostedEvents(
-                None, QEvent.Type.DeferredDelete
-            )
+            try:
+                engine.release()
+            except Exception:
+                pass
+            try:
+                QCoreApplication.sendPostedEvents(
+                    None, QEvent.Type.DeferredDelete
+                )
+            except Exception:
+                pass
+            if not self._entries:
+                self._stop_timer()
             raise
+        self._ensure_timer()
+        if self._timer is not None and not self._timer.isActive():
+            self._timer.start()
         return entry
 
     def poll(self) -> int:
         """Apply queued quote updates to engines on the calling thread."""
+        if self._track_screens and not self._reconciling:
+            try:
+                self.reconcile_screens()
+            except Exception as error:
+                self.screen_errors.append(
+                    {"action": "reconcile", "error": str(error)}
+                )
         self._sync_clock()
         if self._feeds is None:
             return 0
         return self._feeds.poll()
 
+    def _on_screens_changed(self, *_args) -> None:
+        if not self._reconciling:
+            self.reconcile_screens()
+
+    def start_screen_tracking(self) -> None:
+        """Connect to Qt screen add/remove signals when available."""
+        self._track_screens = True
+        if self._screen_connections:
+            return
+        app = QGuiApplication.instance()
+        if app is None or not hasattr(app, "screenAdded"):
+            return
+        for signal in (app.screenAdded, app.screenRemoved):
+            handler = self._on_screens_changed
+            try:
+                signal.connect(handler)
+            except (RuntimeError, TypeError):
+                continue
+            self._screen_connections.append((signal, handler))
+        if not self._reconciling:
+            self.reconcile_screens()
+
+    def stop_screen_tracking(self) -> None:
+        for signal, handler in self._screen_connections:
+            try:
+                signal.disconnect(handler)
+            except (RuntimeError, TypeError):
+                pass
+        self._screen_connections.clear()
+
+    def reconcile_screens(
+        self, screens: list[Any] | None = None
+    ) -> dict[str, Any]:
+        """Reconcile active engines with current QScreens and dismissals."""
+        report: dict[str, Any] = {
+            "detached": [],
+            "attached": [],
+            "errors": [],
+        }
+        if self._reconciling:
+            return report
+        if screens is None:
+            app = QGuiApplication.instance()
+            raw_screens = list(app.screens()) if app is not None else []
+        else:
+            raw_screens = list(screens)
+        current: dict[str, Any] = {}
+        for screen in raw_screens:
+            if not self._screen_valid(screen):
+                continue
+            try:
+                name = self._screen_name(screen)
+            except (RuntimeError, ValueError):
+                continue
+            current[name] = screen
+        self._reconciling = True
+        try:
+            for name in list(self._entries):
+                entry = self._entries[name]
+                candidate = current.get(name)
+                reason = None
+                if candidate is None:
+                    reason = "screen_removed"
+                elif not self._screen_valid(entry.screen):
+                    reason = "screen_invalid"
+                elif entry.screen is not candidate:
+                    reason = "screen_replaced"
+                elif getattr(entry.adapter, "dismissed", False):
+                    reason = "dismissed"
+                if reason is not None:
+                    try:
+                        report["detached"].append(
+                            self.detach_screen(name, reason)
+                        )
+                    except Exception as error:
+                        report["errors"].append(
+                            {
+                                "screen": name,
+                                "action": "detach",
+                                "error": str(error),
+                            }
+                        )
+            for name, screen in current.items():
+                if name in self._entries:
+                    continue
+                try:
+                    self.attach_screen(screen)
+                except Exception as error:
+                    report["errors"].append(
+                        {
+                            "screen": name,
+                            "action": "attach",
+                            "error": str(error),
+                        }
+                    )
+                else:
+                    report["attached"].append(name)
+        finally:
+            self._reconciling = False
+        return report
+
+    def _on_timer(self) -> None:
+        try:
+            self.poll()
+        except RuntimeError:
+            pass
+
+    def _ensure_timer(self) -> None:
+        if not self._auto_time or self._timer is not None:
+            return
+        if QCoreApplication.instance() is None:
+            return
+        timer = QTimer()
+        timer.setInterval(AUTO_CLOCK_INTERVAL_MS)
+        timer.timeout.connect(self._on_timer)
+        self._timer = timer
+
+    def _stop_timer(self) -> None:
+        timer = self._timer
+        self._timer = None
+        if timer is not None:
+            timer.stop()
+            timer.deleteLater()
+
     def _sync_clock(self) -> None:
         if not self._auto_time:
             return
         value = time.time() * 1000.0
+        if value == self._time_ms:
+            return
         self._time_ms = value
         for entry in list(self._entries.values()):
             try:
@@ -288,6 +456,7 @@ class DisplaySession:
         if not math.isfinite(value):
             raise ValueError("time_ms must be finite")
         self._auto_time = False
+        self._stop_timer()
         self._time_ms = value
         for entry in list(self._entries.values()):
             if not entry.engine.released:
@@ -318,21 +487,44 @@ class DisplaySession:
                 "reason": reason,
                 "detached": False,
             }
+        if not self._entries:
+            self._stop_timer()
         surface = entry.engine.surface
-        if self._feeds is not None:
-            self._feeds.unsubscribe(name)
         entry.generation += 1
-        entry.adapter.close()
-        entry.engine.release()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        if QCoreApplication.instance() is not None:
-            QCoreApplication.processEvents()
-        adapter_closed = getattr(entry.adapter, "closed", None)
+        errors: list[str] = []
+        if self._feeds is not None:
+            try:
+                self._feeds.unsubscribe(name)
+            except Exception as error:
+                errors.append(f"unsubscribe: {error}")
+        adapter = entry.adapter
+        if adapter is not None:
+            try:
+                adapter.close()
+            except Exception as error:
+                errors.append(f"adapter.close: {error}")
+        try:
+            entry.engine.release()
+        except Exception as error:
+            errors.append(f"engine.release: {error}")
+        finally:
+            try:
+                QCoreApplication.sendPostedEvents(
+                    None, QEvent.Type.DeferredDelete
+                )
+            except Exception:
+                pass
+            try:
+                if QCoreApplication.instance() is not None:
+                    QCoreApplication.processEvents()
+            except Exception:
+                pass
+        adapter_closed = getattr(adapter, "closed", None)
         connection_cleared = getattr(
-            entry.adapter, "_screen_connection", None
+            adapter, "_screen_connection", None
         )
         surface_connections = getattr(
-            entry.adapter, "_surface_connections", None
+            adapter, "_surface_connections", None
         )
         surface_destroyed = (
             surface is None
@@ -357,14 +549,26 @@ class DisplaySession:
             "signals_cleared": bool(signals_cleared),
             "scene": self.selection(name),
             "unsubscribed": self._feeds is not None,
+            "errors": errors,
         }
 
     def close(self) -> list[dict[str, Any]]:
         """Release all active screens and end the in-memory session state."""
-        reports = [
-            self.detach_screen(name, "close")
-            for name in list(self._entries)
-        ]
+        self._stop_timer()
+        self.stop_screen_tracking()
+        reports = []
+        for name in list(self._entries):
+            try:
+                reports.append(self.detach_screen(name, "close"))
+            except Exception as error:
+                reports.append(
+                    {
+                        "screen": name,
+                        "reason": "close",
+                        "detached": False,
+                        "errors": [str(error)],
+                    }
+                )
         self._selections.clear()
         self._asset_selections.clear()
         self._period_selections.clear()

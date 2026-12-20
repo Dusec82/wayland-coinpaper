@@ -115,6 +115,9 @@ class FakeAdapter:
         self.name = name
         self.shown = False
         self.closed = False
+        self.dismissed = False
+        self.close_error: Exception | None = None
+        self.close_calls = 0
         self._screen_connection = object()
         self._surface_connections = [object()]
 
@@ -122,9 +125,12 @@ class FakeAdapter:
         self.shown = True
 
     def close(self) -> None:
+        self.close_calls += 1
         self.closed = True
         self._screen_connection = None
         self._surface_connections = []
+        if self.close_error is not None:
+            raise self.close_error
 
 
 def fake_screen(name: str, width: int = 1280, height: int = 720):
@@ -406,6 +412,80 @@ class DisplaySessionTests(unittest.TestCase):
             session.poll()
             self.assertFalse(entry.engine.auto_time)
             self.assertEqual(entry.engine.time_ms, 1060.0 * 1000.0)
+        session.close()
+
+    def test_reconcile_screens_handles_dismiss_remove_replace_and_errors(
+        self,
+    ) -> None:
+        feeds = FakeFeeds()
+        session = DisplaySession(
+            "/nonexistent/core",
+            feeds=feeds,
+            adapter_factory=lambda engine, screen, name: FakeAdapter(
+                engine, screen, name
+            ),
+            time_ms=1720774800000,
+        )
+        left = fake_screen("LEFT", 1920, 1080)
+        right = fake_screen("RIGHT", 1280, 720)
+        left_entry = session.attach_screen(left)
+        right_entry = session.attach_screen(right)
+        session.select_scene("LEFT", "Zen")
+        session.select_pair("LEFT", "ETH", "1H")
+        session.select_scene("RIGHT", "Blueprint")
+        session.select_pair("RIGHT", "SOL", "7D")
+
+        right_entry.adapter.dismissed = True
+        old_right_engine = right_entry.engine
+        report = session.reconcile_screens([left, right])
+        self.assertEqual([item["reason"] for item in report["detached"]], ["dismissed"])
+        self.assertEqual(report["attached"], ["RIGHT"])
+        self.assertTrue(old_right_engine.released)
+        self.assertIsNot(session.entry("RIGHT").engine, old_right_engine)
+        self.assertEqual(session.entry("RIGHT").engine.scene, "Blueprint")
+        self.assertEqual(session.asset("RIGHT"), "SOL")
+        self.assertEqual(session.period("RIGHT"), "7D")
+
+        report = session.reconcile_screens([right])
+        self.assertEqual([item["reason"] for item in report["detached"]], ["screen_removed"])
+        self.assertEqual(session.active_names(), ["RIGHT"])
+        self.assertEqual(session.asset("LEFT"), "ETH")
+        self.assertEqual(session.period("LEFT"), "1H")
+
+        left_new = fake_screen("LEFT", 1920, 1080)
+        report = session.reconcile_screens([left_new, right])
+        self.assertEqual(report["detached"], [])
+        self.assertEqual(report["attached"], ["LEFT"])
+        self.assertEqual(session.entry("LEFT").engine.scene, "Zen")
+        self.assertEqual(session.asset("LEFT"), "ETH")
+        self.assertEqual(session.period("LEFT"), "1H")
+
+        class BrokenScreen:
+            def name(self):
+                raise RuntimeError("destroyed")
+
+            def size(self):
+                raise RuntimeError("destroyed")
+
+        before = session.active_names()
+        report = session.reconcile_screens([BrokenScreen(), left_new, right])
+        self.assertEqual(session.active_names(), before)
+        self.assertEqual(report["errors"], [])
+
+        report = session.reconcile_screens([left_new, right])
+        self.assertEqual(report["errors"], [])
+        adapter = session.entry("LEFT").adapter
+        engine = session.entry("LEFT").engine
+        adapter.close_error = RuntimeError("adapter boom")
+        detached = session.detach_screen("LEFT", "test")
+        self.assertTrue(detached["engine_released"])
+        self.assertTrue(engine.released)
+        self.assertEqual(adapter.close_calls, 1)
+        self.assertIn("adapter.close: adapter boom", detached["errors"][0])
+        self.assertEqual(
+            session.detach_screen("LEFT", "again")["detached"], False
+        )
+        self.assertEqual(adapter.close_calls, 1)
         session.close()
 
 

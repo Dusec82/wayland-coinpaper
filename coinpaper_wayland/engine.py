@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QCoreApplication, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QJSEngine
 from PySide6.QtQuick import QQuickView
@@ -83,6 +83,11 @@ class RenderEngine:
         self._released = False
         self._quote: dict[str, Any] | None = None
         self._data_state = "loading"
+        self._js = None
+        self._read_quote = None
+        self._view = None
+        self._host = None
+        self._stage = None
 
         assets = json.loads((core_dir / "assets.json").read_text(encoding="utf-8"))
         self._decimals = {
@@ -91,39 +96,47 @@ class RenderEngine:
             if isinstance(asset, dict) and isinstance(asset.get("decimals"), int)
         }
 
-        self._js = QJSEngine()
-        self._read_quote = self._load_market(core_dir / "Market.js")
+        try:
+            self._js = QJSEngine()
+            self._read_quote = self._load_market(core_dir / "Market.js")
 
-        self._view = QQuickView()
-        self._view.setResizeMode(QQuickView.SizeViewToRootObject)
-        self._view.setSource(QUrl.fromLocalFile(str(HOST_QML)))
-        if self._view.status() == QQuickView.Error:
-            errors = "; ".join(error.toString() for error in self._view.errors())
-            raise RuntimeError(f"Engine host failed to load: {errors}")
-        self._host = self._view.rootObject()
-        if self._host is None:
-            raise RuntimeError("Engine host has no root item")
-        self._host.setProperty("dataState", self._data_state)
+            view = QQuickView()
+            self._view = view
+            view.setResizeMode(QQuickView.SizeViewToRootObject)
+            view.setSource(QUrl.fromLocalFile(str(HOST_QML)))
+            if view.status() == QQuickView.Error:
+                errors = "; ".join(
+                    error.toString() for error in view.errors()
+                )
+                raise RuntimeError(f"Engine host failed to load: {errors}")
+            self._host = view.rootObject()
+            if self._host is None:
+                raise RuntimeError("Engine host has no root item")
+            self._host.setProperty("dataState", self._data_state)
 
-        self._host.setProperty("logicalWidth", self._width)
-        self._host.setProperty("logicalHeight", self._height)
-        self._host.setProperty("outputScale", self._scale)
-        self._host.setProperty(
-            "sceneSource", QUrl.fromLocalFile(str(core_dir / "Stage.qml"))
-        )
-        stage = self._host.property("stageItem")
-        if stage is None:
-            QCoreApplication.processEvents()
+            self._host.setProperty("logicalWidth", self._width)
+            self._host.setProperty("logicalHeight", self._height)
+            self._host.setProperty("outputScale", self._scale)
+            self._host.setProperty(
+                "sceneSource",
+                QUrl.fromLocalFile(str(core_dir / "Stage.qml")),
+            )
             stage = self._host.property("stageItem")
-        if stage is None:
-            raise RuntimeError("Core Stage.qml did not load")
-        self._stage = stage
-        self._stage.setProperty("mode", self._scene)
-        self._stage.setProperty("now", self._time_ms)
-        self._stage.setProperty("motion", True)
-        self._stage.setProperty("suspended", False)
-        if self._city is not None:
-            self._stage.setProperty("city", self._city)
+            if stage is None:
+                QCoreApplication.processEvents()
+                stage = self._host.property("stageItem")
+            if stage is None:
+                raise RuntimeError("Core Stage.qml did not load")
+            self._stage = stage
+            self._stage.setProperty("mode", self._scene)
+            self._stage.setProperty("now", self._time_ms)
+            self._stage.setProperty("motion", True)
+            self._stage.setProperty("suspended", False)
+            if self._city is not None:
+                self._stage.setProperty("city", self._city)
+        except Exception:
+            self._dispose_resources(process_delete=True)
+            raise
 
     def _load_market(self, path: Path):
         source = path.read_text(encoding="utf-8")
@@ -361,13 +374,30 @@ class RenderEngine:
                 stage.setProperty("quote", None)
             except RuntimeError:
                 pass
+        self._dispose_resources(process_delete=True)
+
+    def _dispose_resources(self, *, process_delete: bool) -> None:
         view = self._view
-        if view is not None:
-            view.close()
-            view.setSource(QUrl())
-            view.deleteLater()
         self._view = None
         self._host = None
         self._stage = None
         self._quote = None
+        self._read_quote = None
+        self._js = None
+        self._decimals = {}
+        self._city = None
         self._released = True
+        if view is not None:
+            try:
+                view.close()
+                view.setSource(QUrl())
+                view.deleteLater()
+            except RuntimeError:
+                pass
+        if (
+            process_delete
+            and QCoreApplication.instance() is not None
+        ):
+            QCoreApplication.sendPostedEvents(
+                None, QEvent.Type.DeferredDelete
+            )

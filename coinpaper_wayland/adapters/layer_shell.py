@@ -6,6 +6,7 @@ import ctypes
 import hashlib
 import os
 import shlex
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -29,24 +30,47 @@ def _cpp_pointer(obj: object) -> int:
     return int(pointers[0])
 
 
-def _build_helper() -> Path:
+def helper_path() -> Path:
     source = HELPER_SOURCE.read_bytes()
     digest = hashlib.sha256(source).hexdigest()[:16]
-    output = BUILD_DIR / f"liblayershell_helper_{digest}.so"
+    return BUILD_DIR / f"liblayershell_helper_{digest}.so"
+
+
+def build_helper() -> Path:
+    """Build the native Layer Shell helper explicitly before GUI startup."""
+    output = helper_path()
     if output.is_file():
         return output
+    if not HELPER_SOURCE.is_file():
+        raise RuntimeError(f"Layer Shell helper source missing: {HELPER_SOURCE}")
+    if shutil.which("pkg-config") is None:
+        raise RuntimeError(
+            "LayerShellQt helper build requires pkg-config and Qt6 "
+            "development files"
+        )
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     try:
         flags = subprocess.check_output(
             ["pkg-config", "--cflags", "--libs", "Qt6Gui", "Qt6Core"],
             text=True,
+            timeout=15,
         )
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+    ) as error:
         raise RuntimeError(
             "LayerShellQt build requires pkg-config and Qt6 development files: "
             f"{error}"
         ) from error
     compiler = os.environ.get("CXX", "g++")
+    compiler_parts = shlex.split(compiler)
+    if not compiler_parts or shutil.which(compiler_parts[0]) is None:
+        raise RuntimeError(
+            "LayerShellQt helper build requires a C++ compiler: "
+            f"{compiler!r} not found"
+        )
     temporary = tempfile.NamedTemporaryFile(
         prefix=".layershell-", suffix=".so", dir=BUILD_DIR, delete=False
     )
@@ -54,7 +78,7 @@ def _build_helper() -> Path:
     temporary.close()
     try:
         command = [
-            compiler,
+            *compiler_parts,
             "-shared",
             "-fPIC",
             "-O2",
@@ -65,14 +89,25 @@ def _build_helper() -> Path:
             "-lLayerShellQtInterface",
             *shlex.split(flags),
         ]
-        result = subprocess.run(
-            command, capture_output=True, text=True, check=False
-        )
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(
+                "LayerShellQt helper build timed out"
+            ) from error
         if result.returncode != 0:
             raise RuntimeError(
                 "LayerShellQt helper build failed: "
                 + (result.stderr or result.stdout).strip()
             )
+        if not temporary_path.is_file():
+            raise RuntimeError("LayerShellQt helper build produced no library")
         os.replace(temporary_path, output)
     finally:
         if temporary_path.exists():
@@ -80,10 +115,30 @@ def _build_helper() -> Path:
     return output
 
 
+_build_helper = build_helper
+
+
 class _Helper:
     def __init__(self) -> None:
-        self._library = ctypes.CDLL(str(_build_helper()))
-        self._configure = self._library.coinpaper_layer_shell_configure
+        path = helper_path()
+        if not path.is_file():
+            raise RuntimeError(
+                "Layer Shell native helper is not built; run "
+                "`python3 -m coinpaper_wayland.prepare_helper` before "
+                f"starting the GUI ({path})"
+            )
+        try:
+            self._library = ctypes.CDLL(str(path))
+        except OSError as error:
+            raise RuntimeError(
+                f"cannot load Layer Shell helper {path}: {error}"
+            ) from error
+        try:
+            self._configure = self._library.coinpaper_layer_shell_configure
+        except AttributeError as error:
+            raise RuntimeError(
+                f"Layer Shell helper has no configure symbol: {path}"
+            ) from error
         self._configure.argtypes = [
             ctypes.c_void_p,
             ctypes.c_void_p,
@@ -147,16 +202,36 @@ class LayerShellAdapter:
         self._syncing = False
         self._shown = False
         self._fixed_screen = fixed_screen
-
-        if surface.screen() is not screen:
-            surface.setScreen(screen)
-        self._helper = _Helper()
-        self._helper.configure(surface, screen, scope)
-        self._bind_screen(screen)
-        self._connect(surface.widthChanged, self._on_surface_resized)
-        self._connect(surface.heightChanged, self._on_surface_resized)
-        self._connect(surface.screenChanged, self._on_window_screen_changed)
-        self._sync_geometry()
+        self._helper: _Helper | None = None
+        original_screen = surface.screen()
+        try:
+            if surface.screen() is not screen:
+                surface.setScreen(screen)
+            self._helper = _Helper()
+            self._helper.configure(surface, screen, scope)
+            self._bind_screen(screen)
+            self._connect(surface.widthChanged, self._on_surface_resized)
+            self._connect(surface.heightChanged, self._on_surface_resized)
+            self._connect(surface.screenChanged, self._on_window_screen_changed)
+            self._sync_geometry()
+        except Exception:
+            self._disconnect_surface()
+            self._disconnect_screen()
+            try:
+                if (
+                    original_screen is not None
+                    and original_screen is not screen
+                    and shiboken6.isValid(original_screen)
+                    and surface.screen() is not original_screen
+                ):
+                    surface.setScreen(original_screen)
+            except RuntimeError:
+                pass
+            self._helper = None
+            self._surface = None
+            self._engine = None
+            self._closed = True
+            raise
 
     def _connect(self, signal, slot) -> None:
         signal.connect(slot)
@@ -198,11 +273,7 @@ class LayerShellAdapter:
         self._sync_geometry()
 
     def _on_window_screen_changed(self, screen: QScreen | None) -> None:
-        if (
-            self._fixed_screen
-            and self._screen is not None
-            and shiboken6.isValid(self._screen)
-        ):
+        if self._fixed_screen:
             return
         self._bind_screen(screen)
         self._sync_geometry()
@@ -249,7 +320,11 @@ class LayerShellAdapter:
         self._sync_geometry()
 
     def show(self) -> None:
-        if self._closed or self._surface is None:
+        if (
+            self._closed
+            or self._surface is None
+            or not shiboken6.isValid(self._surface)
+        ):
             raise RuntimeError("LayerShellAdapter is closed")
         self._sync_geometry()
         self._surface.show()
@@ -262,10 +337,15 @@ class LayerShellAdapter:
         self._shown = False
         self._disconnect_surface()
         self._disconnect_screen()
-        surface = self._engine.surface
-        if surface is not None:
-            surface.close()
-        self._surface = None
+        engine = self._engine
+        try:
+            surface = engine.surface if engine is not None else None
+            if surface is not None:
+                surface.close()
+        finally:
+            self._surface = None
+            self._engine = None
+            self._helper = None
 
     @property
     def screen(self) -> QScreen | None:
@@ -281,5 +361,6 @@ class LayerShellAdapter:
             self._shown
             and not self._closed
             and self._surface is not None
+            and shiboken6.isValid(self._surface)
             and not self._surface.isVisible()
         )

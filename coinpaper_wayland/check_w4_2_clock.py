@@ -119,8 +119,10 @@ def _run_check(core_repo: Path) -> None:
     qInstallMessageHandler(_message_handler)
     feeds = None
     feeds_fixed = None
+    feeds_timer = None
     session = None
     session_fixed = None
+    session_timer = None
     try:
         with tempfile.TemporaryDirectory(prefix="coinpaper-clock-") as temporary:
             root = Path(temporary)
@@ -292,6 +294,100 @@ def _run_check(core_repo: Path) -> None:
             feeds = None
             session = None
 
+            # The session's single automatic timer must advance time and
+            # deliver quotes without external poll() calls.
+            feeds_timer = QuoteService(
+                core_dir,
+                cache_dir=root / "timer-cache",
+                refresh_interval=3600.0,
+                command_builder=_failing_builder,
+                fetch_timeout=5.0,
+            )
+            timer_target = feeds_timer.cache_path("BTC", "24H")
+            with patch("time.time", return_value=float(FIXED_TIME)) as timer_clock:
+                _publish(feeds_timer, timer_target, FIXED_TIME, NOISE_START)
+                session_timer = DisplaySession(
+                    core_dir,
+                    feeds=feeds_timer,
+                    adapter_factory=lambda engine, screen, name: OffscreenAdapter(
+                        engine
+                    ),
+                )
+                timer_entry = session_timer.attach_screen(
+                    FakeScreen("clock-timer", screen_size)
+                )
+                timer_engine = timer_entry.engine
+                _pump(
+                    app,
+                    session_timer,
+                    lambda: (
+                        timer_engine.state()
+                        if timer_engine.state().get("quote_end")
+                        == FIXED_TIME
+                        else None
+                    ),
+                    what="initial timer quote",
+                )
+                timer_channel = next(
+                    iter(feeds_timer._channels.values())
+                )
+                timer_clock.return_value = float(FIXED_TIME + 901)
+                deadline = time.monotonic() + 2.5
+                while time.monotonic() < deadline:
+                    app.processEvents()
+                    if timer_engine.state().get("stale"):
+                        break
+                    time.sleep(0.01)
+                timer_state = timer_engine.state()
+                _require(
+                    timer_state.get("stale") is True
+                    and timer_state.get("now") >= (FIXED_TIME + 901) * 1000.0,
+                    f"automatic timer did not advance clock/stale: "
+                    f"{timer_state}",
+                )
+                recovered_timer = FIXED_TIME + 1000
+                timer_clock.return_value = float(recovered_timer)
+                snapshot = _publish(
+                    feeds_timer,
+                    timer_target,
+                    recovered_timer,
+                    NOISE_START + 700,
+                )
+                feeds_timer._enqueue(timer_channel, snapshot, "network")
+                deadline = time.monotonic() + 2.5
+                while time.monotonic() < deadline:
+                    app.processEvents()
+                    current = timer_engine.state()
+                    if (
+                        current.get("quote_end") == recovered_timer
+                        and not current.get("stale")
+                    ):
+                        break
+                    time.sleep(0.01)
+                timer_state = timer_engine.state()
+                _require(
+                    timer_state.get("quote_end") == recovered_timer
+                    and timer_state.get("price") == NOISE_START + 700
+                    and not timer_state.get("stale"),
+                    f"automatic timer did not deliver quote update: "
+                    f"{timer_state}",
+                )
+                timer_reports = session_timer.close()
+                _require(
+                    len(timer_reports) == 1
+                    and timer_reports[0]["surface_destroyed"]
+                    and timer_reports[0]["engine_released"],
+                    "timer session release failed",
+                )
+                feeds_timer.close()
+                feeds_timer = None
+                session_timer = None
+            print(
+                "PASS automatic timer: clock/stale and quote delivery "
+                "without external poll()",
+                flush=True,
+            )
+
             # Explicit fixed time must stay fixed until set_time is called.
             feeds_fixed = QuoteService(
                 core_dir,
@@ -313,6 +409,10 @@ def _run_check(core_repo: Path) -> None:
                 )
                 fixed_entry = session_fixed.attach_screen(
                     FakeScreen("clock-fixed", screen_size)
+                )
+                _require(
+                    session_fixed._timer is None,
+                    "fixed clock session created an automatic timer",
                 )
                 fixed_engine = fixed_entry.engine
                 fixed_channel = next(
@@ -393,13 +493,13 @@ def _run_check(core_repo: Path) -> None:
             _pump(app, None, lambda: True, timeout_ms=100)
             _require(not _MESSAGES, "Qt/QML messages: " + " | ".join(_MESSAGES[:3]))
     finally:
-        for active_session in (session_fixed, session):
+        for active_session in (session_fixed, session_timer, session):
             if active_session is not None:
                 try:
                     active_session.close()
                 except Exception:
                     pass
-        for active_service in (feeds_fixed, feeds):
+        for active_service in (feeds_fixed, feeds_timer, feeds):
             if active_service is not None:
                 try:
                     active_service.close()

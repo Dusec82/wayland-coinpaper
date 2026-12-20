@@ -20,7 +20,7 @@ import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, qInstallMessageHandler, qVersion
 from PySide6.QtGui import QGuiApplication, QImage
 
-from .adapters.layer_shell import DEFAULT_SCOPE, LayerShellAdapter
+from .adapters.layer_shell import DEFAULT_SCOPE, LayerShellAdapter, build_helper
 from .adapters.offscreen import OffscreenAdapter
 from .check_w1 import (
     CheckError,
@@ -709,6 +709,7 @@ def _run_layer_shell_check(core_repo: Path) -> None:
     )
     for name in ("sway", "swaymsg", "grim", "foot", "wtype", "g++", "pkg-config", "xvfb-run"):
         _require(shutil.which(name) is not None, f"required tool missing: {name}")
+    build_helper()
     _require(not _MESSAGES, "Qt messages emitted before W2 check started")
 
     qInstallMessageHandler(_message_handler)
