@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import math
 import os
 import socket
 import stat
@@ -11,6 +12,8 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+CLIENT_TIMEOUT_SECONDS = 1.0
 
 
 class InstanceError(RuntimeError):
@@ -26,6 +29,7 @@ class _Client:
         "response",
         "offset",
         "closed",
+        "timer",
     )
 
     def __init__(self, connection: socket.socket) -> None:
@@ -36,6 +40,7 @@ class _Client:
         self.response: bytes | None = None
         self.offset = 0
         self.closed = False
+        self.timer = None
 
 
 def default_runtime_dir(env: dict[str, str] | None = None) -> Path:
@@ -58,6 +63,7 @@ class SingleInstance:
         *,
         socket_path: Path | None = None,
         env: dict[str, str] | None = None,
+        client_timeout: float = CLIENT_TIMEOUT_SECONDS,
     ) -> None:
         self.socket_path = (
             Path(socket_path)
@@ -74,6 +80,35 @@ class SingleInstance:
         self._qt_parent = None
         self._clients: set[_Client] = set()
         self._socket_identity: tuple[int, int] | None = None
+        timeout = float(client_timeout)
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("client_timeout must be positive and finite")
+        self._client_timeout = timeout
+
+    def _check_socket_directory(self) -> None:
+        """Require an owner-only 0700 socket directory."""
+        directory = self.socket_path.parent
+        try:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = os.lstat(directory)
+        except OSError as error:
+            raise InstanceError(
+                f"cannot prepare socket directory {directory}: {error}"
+            ) from error
+        if not stat.S_ISDIR(info.st_mode):
+            raise InstanceError(
+                f"socket directory is not a directory: {directory}"
+            )
+        if info.st_uid != os.getuid():
+            raise InstanceError(
+                f"socket directory is not owned by this user: {directory}"
+            )
+        mode = stat.S_IMODE(info.st_mode)
+        if mode != 0o700:
+            raise InstanceError(
+                "socket directory permissions must be 0700, "
+                f"got {mode:04o}: {directory}"
+            )
 
     def _check_socket_path_not_foreign(self) -> None:
         """Refuse to touch anything at the socket path that is not a socket."""
@@ -157,14 +192,7 @@ class SingleInstance:
             ) from error
 
     def acquire(self) -> bool:
-        try:
-            self.socket_path.parent.mkdir(
-                mode=0o700, parents=True, exist_ok=True
-            )
-        except OSError as error:
-            raise InstanceError(
-                f"cannot create runtime directory: {error}"
-            ) from error
+        self._check_socket_directory()
         # Check before creating the lock file so a bogus path has no side effect.
         self._check_socket_path_not_foreign()
         flags = (
@@ -250,7 +278,7 @@ class SingleInstance:
             client = _Client(connection)
             try:
                 connection.setblocking(False)
-                from PySide6.QtCore import QSocketNotifier
+                from PySide6.QtCore import QSocketNotifier, QTimer
 
                 client.read_notifier = QSocketNotifier(
                     connection.fileno(),
@@ -261,6 +289,11 @@ class SingleInstance:
                     connection.fileno(),
                     QSocketNotifier.Type.Write,
                     self._qt_parent,
+                )
+                client.timer = QTimer(self._qt_parent)
+                client.timer.setSingleShot(True)
+                client.timer.timeout.connect(
+                    lambda item=client: self._on_client_timeout(item)
                 )
             except Exception:
                 for notifier in (
@@ -273,6 +306,11 @@ class SingleInstance:
                             notifier.deleteLater()
                         except Exception:
                             pass
+                if client.timer is not None:
+                    try:
+                        client.timer.deleteLater()
+                    except Exception:
+                        pass
                 connection.close()
                 continue
             client.write_notifier.setEnabled(False)
@@ -283,6 +321,11 @@ class SingleInstance:
                 lambda *_args, item=client: self._on_client_write(item)
             )
             self._clients.add(client)
+            client.timer.start(max(1, int(self._client_timeout * 1000)))
+
+    def _on_client_timeout(self, client: _Client) -> None:
+        if not client.closed:
+            self._close_client(client)
 
     def _on_client_read(self, client: _Client, *_args) -> None:
         if client.closed:
@@ -377,6 +420,13 @@ class SingleInstance:
                     notifier.deleteLater()
                 except Exception:
                     pass
+        if client.timer is not None:
+            try:
+                client.timer.stop()
+                client.timer.deleteLater()
+            except Exception:
+                pass
+            client.timer = None
         try:
             client.socket.close()
         except OSError:

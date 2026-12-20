@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from coinpaper_wayland.core import CORE_COMMIT, CORE_TAG, export_core
 from coinpaper_wayland.application import prepare_qt_environment
@@ -119,6 +120,35 @@ class ApplicationProcessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("usage:", result.stdout)
         self.assertNotIn("RuntimeWarning", result.stderr)
+
+    def test_socket_directory_requires_private_owned_directory(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="coinpaper-dir-") as tmp:
+            directory = Path(tmp) / "run"
+            directory.mkdir(mode=0o700)
+            os.chmod(directory, 0o777)
+            socket_path = directory / "coinpaper-wayland.sock"
+            guard = SingleInstance(socket_path=socket_path)
+            with self.assertRaises(InstanceError) as raised:
+                guard.acquire()
+            self.assertIn("0700", str(raised.exception))
+            self.assertFalse(guard.held)
+            self.assertFalse(socket_path.exists())
+            self.assertFalse(
+                socket_path.with_name(socket_path.name + ".lock").exists()
+            )
+            os.chmod(directory, 0o700)
+            with patch(
+                "coinpaper_wayland.instance.os.getuid",
+                return_value=os.getuid() + 1,
+            ):
+                other_owner = SingleInstance(socket_path=socket_path)
+                with self.assertRaises(InstanceError) as raised_owner:
+                    other_owner.acquire()
+            self.assertIn("owned", str(raised_owner.exception))
+            self.assertFalse(other_owner.held)
+            self.assertFalse(socket_path.exists())
+            self.assertTrue(guard.acquire())
+            guard.release()
 
     def test_prepare_qt_environment_keeps_dialogs_on_xdg_shell(self) -> None:
         env = {
@@ -277,6 +307,21 @@ class ApplicationProcessTests(unittest.TestCase):
                 )
                 self.assertLess(elapsed, 0.7)
                 idle.close()
+
+                partial = socket.socket(
+                    socket.AF_UNIX, socket.SOCK_STREAM
+                )
+                partial.settimeout(2.5)
+                partial.connect(str(socket_path))
+                partial.sendall(b"sta")
+                try:
+                    closed = partial.recv(1024)
+                except ConnectionResetError:
+                    closed = b""
+                finally:
+                    partial.close()
+                self.assertEqual(closed, b"")
+                self.assertIsNone(process.poll())
 
                 opened = client("settings")
                 self.assertEqual(opened.returncode, 0, opened.stderr)
