@@ -82,6 +82,7 @@ class RenderEngine:
         self._paused = False
         self._released = False
         self._quote: dict[str, Any] | None = None
+        self._quote_raw: str | None = None
         self._data_state = "loading"
         self._js = None
         self._read_quote = None
@@ -195,6 +196,10 @@ class RenderEngine:
     def has_quote(self) -> bool:
         return self._quote is not None
 
+    def raw_data(self) -> str | None:
+        """Return the last accepted raw snapshot for rollback diagnostics."""
+        return self._quote_raw
+
     def _apply_data_state(self, state: str) -> None:
         self._data_state = state
         if self._host is not None:
@@ -247,6 +252,7 @@ class RenderEngine:
         if not isinstance(quote, dict):
             raise ValueError("Core Market.read returned an unexpected quote")
         self._quote = quote
+        self._quote_raw = raw
         self._stage.setProperty("quote", quote)
         self._apply_data_state("ready")
 
@@ -256,6 +262,7 @@ class RenderEngine:
         if status not in ("loading", "unavailable"):
             raise ValueError("status must be 'loading' or 'unavailable'")
         self._quote = None
+        self._quote_raw = None
         self._stage.setProperty("quote", None)
         self._apply_data_state(status)
 
@@ -382,6 +389,7 @@ class RenderEngine:
         self._host = None
         self._stage = None
         self._quote = None
+        self._quote_raw = None
         self._read_quote = None
         self._js = None
         self._decimals = {}

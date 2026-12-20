@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import copy
 import os
 import sqlite3
 import tempfile
@@ -307,10 +308,9 @@ class SettingsController:
             return []
         return list(self.session.active_names())
 
-    def apply(self, settings: Settings) -> Settings:
-        normalized = self.store.normalize(settings)
+    def _apply_normalized(self, normalized: Settings) -> None:
         if self.session is None:
-            return normalized
+            return
         defaults = normalized.defaults
         self.session.set_defaults(
             scene=defaults.scene,
@@ -328,9 +328,70 @@ class SettingsController:
                 period=monitor.period,
                 city=self.store.resolve_city(monitor.city),
             )
+
+    def _snapshot_session(
+        self, normalized: Settings
+    ) -> tuple[str, Any] | None:
+        if self.session is None:
+            return None
+        snapshot = getattr(self.session, "settings_snapshot", None)
+        if callable(snapshot):
+            return ("full", snapshot())
+        names = set(normalized.monitors) | set(self.session.active_names())
+        previous: dict[str, dict[str, Any]] = {}
+        for name in names:
+            try:
+                previous[name] = {
+                    "scene": self.session.selection(name),
+                    "symbol": self.session.asset(name),
+                    "period": self.session.period(name),
+                    "city": copy.deepcopy(self.session.city(name)),
+                }
+            except Exception:
+                continue
+        if previous:
+            return ("partial", previous)
+        return None
+
+    def _restore_session(self, snapshot: tuple[str, Any] | None) -> None:
+        if snapshot is None or self.session is None:
+            return
+        kind, data = snapshot
+        if kind == "full":
+            restore = getattr(self.session, "restore_settings_state", None)
+            if callable(restore):
+                try:
+                    restore(data)
+                except Exception:
+                    pass
+            return
+        for name, values in data.items():
+            try:
+                self.session.configure_monitor(name, **values)
+            except Exception:
+                pass
+
+    def apply(self, settings: Settings) -> Settings:
+        normalized = self.store.normalize(settings)
+        if self.session is None:
+            return normalized
+        snapshot = self._snapshot_session(normalized)
+        try:
+            self._apply_normalized(normalized)
+        except Exception:
+            self._restore_session(snapshot)
+            raise
         return normalized
 
     def save(self, settings: Settings) -> Settings:
-        normalized = self.store.save(settings)
-        self.apply(normalized)
-        return normalized
+        normalized = self.store.normalize(settings)
+        if self.session is None:
+            return self.store.save(normalized)
+        snapshot = self._snapshot_session(normalized)
+        try:
+            self._apply_normalized(normalized)
+            saved = self.store.save(normalized)
+        except Exception:
+            self._restore_session(snapshot)
+            raise
+        return saved

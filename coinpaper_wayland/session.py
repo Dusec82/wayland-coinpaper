@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import time
 from collections.abc import Callable
@@ -206,6 +207,91 @@ class DisplaySession:
             self._update_pair(name, target_symbol, target_period)
         if city is not _UNSET:
             self.select_city(name, city)
+
+    def settings_snapshot(self) -> dict[str, Any]:
+        """Capture defaults, selections and active engine state for rollback."""
+        active: dict[str, dict[str, Any]] = {}
+        for name, entry in self._entries.items():
+            engine = entry.engine
+            raw_data = (
+                engine.raw_data()
+                if hasattr(engine, "raw_data")
+                else None
+            )
+            data_state = (
+                engine.state().get("data_state")
+                if not engine.released
+                else None
+            )
+            active[name] = {
+                "scene": self.selection(name),
+                "symbol": self.asset(name),
+                "period": self.period(name),
+                "city": copy.deepcopy(self.city(name)),
+                "quote_key": entry.quote_key,
+                "raw_data": raw_data,
+                "data_state": data_state,
+                "last_data_error": entry.last_data_error,
+            }
+        return {
+            "defaults": {
+                "scene": self._default_scene,
+                "symbol": self._symbol,
+                "period": self._period,
+                "city": copy.deepcopy(self._city),
+            },
+            "selections": dict(self._selections),
+            "asset_selections": dict(self._asset_selections),
+            "period_selections": dict(self._period_selections),
+            "city_selections": copy.deepcopy(self._city_selections),
+            "active": active,
+        }
+
+    def restore_settings_state(self, state: dict[str, Any]) -> None:
+        """Restore state captured by settings_snapshot()."""
+        defaults = state["defaults"]
+        self._default_scene = validate_scene(defaults["scene"])
+        self._symbol = str(defaults["symbol"])
+        self._period = str(defaults["period"])
+        self._city = copy.deepcopy(defaults["city"])
+        self._selections = dict(state["selections"])
+        self._asset_selections = dict(state["asset_selections"])
+        self._period_selections = dict(state["period_selections"])
+        self._city_selections = copy.deepcopy(state["city_selections"])
+        for name, entry in list(self._entries.items()):
+            old = state["active"].get(name)
+            if old is None or entry.engine.released:
+                continue
+            try:
+                entry.engine.set_scene(old["scene"])
+                entry.engine.set_city(copy.deepcopy(old["city"]))
+            except (ValueError, RuntimeError):
+                pass
+            if (
+                self._feeds is not None
+                and entry.quote_key != (old["symbol"], old["period"])
+            ):
+                try:
+                    self._bind_quote(entry)
+                    self._feeds.poll()
+                except Exception:
+                    pass
+            if not entry.engine.released:
+                if old["raw_data"] is not None:
+                    try:
+                        entry.engine.set_data(
+                            old["raw_data"],
+                            symbol=old["symbol"],
+                            period=old["period"],
+                        )
+                    except (ValueError, RuntimeError):
+                        pass
+                elif old["data_state"] in ("loading", "unavailable"):
+                    try:
+                        entry.engine.clear_data(old["data_state"])
+                    except (ValueError, RuntimeError):
+                        pass
+            entry.last_data_error = old["last_data_error"]
 
     def _bind_quote(self, entry: ScreenEntry) -> None:
         if self._feeds is None:

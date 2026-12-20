@@ -44,6 +44,7 @@ class FakeEngine:
         self.surface = FakeSurface()
         self._released = False
         self._data = None
+        self._raw_data = None
         self.data_state = "loading"
         self.clears = 0
         self.state_calls = 0
@@ -54,12 +55,17 @@ class FakeEngine:
 
     def set_data(self, fixture, *, symbol="BTC", period="24H") -> None:
         self._data = (fixture, symbol, period)
+        self._raw_data = fixture
         self.data_state = "ready"
 
     def clear_data(self, status: str = "loading") -> None:
         self._data = None
+        self._raw_data = None
         self.data_state = status
         self.clears += 1
+
+    def raw_data(self):
+        return self._raw_data
 
     def set_city(self, city) -> None:
         self.city = city
@@ -618,6 +624,70 @@ class DisplaySessionTests(unittest.TestCase):
         reattached = session.attach_screen(fake_screen("LEFT"))
         self.assertEqual(reattached.engine.city["name"], "London")
         self.assertEqual(reattached.engine.scene, "Terminal")
+        session.close()
+
+    def test_settings_snapshot_restore_rolls_back_active_screen(self) -> None:
+        feeds = FakeFeeds()
+        session = DisplaySession(
+            "/nonexistent/core",
+            feeds=feeds,
+            adapter_factory=lambda engine, screen, name: FakeAdapter(
+                engine, screen, name
+            ),
+            time_ms=1720774800000,
+        )
+        moscow = {"name": "Moscow", "lat": 55.75, "lon": 37.62}
+        london = {"name": "London", "lat": 51.5, "lon": -0.12}
+        left = session.attach_screen(fake_screen("LEFT"))
+        right = session.attach_screen(fake_screen("RIGHT"))
+        session.configure_monitor(
+            "LEFT",
+            scene="Zen",
+            symbol="ETH",
+            period="1H",
+            city=london,
+        )
+        session.configure_monitor(
+            "RIGHT",
+            scene="Blueprint",
+            symbol="SOL",
+            period="7D",
+            city=moscow,
+        )
+        feeds.subscriptions["LEFT"][2](
+            {"symbol": "ETH", "period": "1H", "price": 10}
+        )
+        feeds.subscriptions["RIGHT"][2](
+            {"symbol": "SOL", "period": "7D", "price": 20}
+        )
+        snapshot = session.settings_snapshot()
+
+        session.set_defaults(
+            scene="Terminal", symbol="BTC", period="24H", city=moscow
+        )
+        session.configure_monitor(
+            "LEFT",
+            scene="Terminal",
+            symbol="BTC",
+            period="24H",
+            city=moscow,
+        )
+        self.assertEqual(left.engine.scene, "Terminal")
+        self.assertEqual(session.asset("LEFT"), "BTC")
+
+        session.restore_settings_state(snapshot)
+        self.assertEqual(session.selection("LEFT"), "Zen")
+        self.assertEqual(session.asset("LEFT"), "ETH")
+        self.assertEqual(session.period("LEFT"), "1H")
+        self.assertEqual(session.city("LEFT")["name"], "London")
+        self.assertEqual(left.engine.scene, "Zen")
+        self.assertEqual(left.engine.city["name"], "London")
+        self.assertEqual(left.engine._data[1:], ("ETH", "1H"))
+        self.assertEqual(feeds.subscriptions["LEFT"][:2], ("ETH", "1H"))
+        self.assertEqual(right.engine.scene, "Blueprint")
+        self.assertEqual(right.engine.city["name"], "Moscow")
+        self.assertEqual(session.selection("RIGHT"), "Blueprint")
+        self.assertEqual(session.period("RIGHT"), "7D")
         session.close()
 
 

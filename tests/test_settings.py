@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -42,6 +44,20 @@ class RecordingSession:
 
     def configure_monitor(self, name: str, **values) -> None:
         self.configured[name] = values
+
+    def settings_snapshot(self):
+        return copy.deepcopy(
+            {
+                "active": self.active,
+                "defaults": self.defaults,
+                "configured": self.configured,
+            }
+        )
+
+    def restore_settings_state(self, state) -> None:
+        self.active = list(state["active"])
+        self.defaults = state["defaults"]
+        self.configured = state["configured"]
 
 
 class SettingsTests(unittest.TestCase):
@@ -221,6 +237,58 @@ class SettingsTests(unittest.TestCase):
         finally:
             window.close()
             self.app.processEvents()
+
+    def test_controller_save_rolls_back_session_and_file(self) -> None:
+        store = self.store("rollback")
+        session = RecordingSession(["eDP-1"])
+        controller = SettingsController(store, session)
+        initial = Settings(
+            defaults=MonitorSettings("Aurora", "BTC", "24H", "Moscow"),
+            monitors={
+                "HDMI-A-1": MonitorSettings("Zen", "SOL", "1H", "London")
+            },
+        )
+        controller.save(initial)
+        before_bytes = store.path.read_bytes()
+        before_defaults = copy.deepcopy(session.defaults)
+        before_configured = copy.deepcopy(session.configured)
+        original = session.configure_monitor
+        calls: list[str] = []
+
+        def flaky(name: str, **values) -> None:
+            calls.append(name)
+            if len(calls) == 2:
+                raise RuntimeError("second monitor failed")
+            original(name, **values)
+
+        session.configure_monitor = flaky
+        changed = Settings(
+            defaults=MonitorSettings("Terminal", "ETH", "7D", "Moscow"),
+            monitors={
+                "HDMI-A-1": MonitorSettings(
+                    "Blueprint", "ETH", "7D", "London"
+                ),
+                "eDP-1": MonitorSettings(
+                    "Terminal", "ETH", "7D", "Moscow"
+                ),
+            },
+        )
+        with self.assertRaisesRegex(RuntimeError, "second monitor failed"):
+            controller.save(changed)
+        self.assertEqual(calls, ["HDMI-A-1", "eDP-1"])
+        self.assertEqual(store.path.read_bytes(), before_bytes)
+        self.assertEqual(session.defaults, before_defaults)
+        self.assertEqual(session.configured, before_configured)
+
+        session.configure_monitor = original
+        with patch.object(
+            store, "save", side_effect=OSError("disk full")
+        ):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                controller.save(changed)
+        self.assertEqual(store.path.read_bytes(), before_bytes)
+        self.assertEqual(session.defaults, before_defaults)
+        self.assertEqual(session.configured, before_configured)
 
 
 if __name__ == "__main__":
