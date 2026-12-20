@@ -14,6 +14,7 @@ from typing import Any
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QHBoxLayout,
@@ -49,12 +50,16 @@ TEXT = {
         "period": "Period:",
         "city": "City:",
         "language": "Language:",
+        "pause": "Pause monitor:",
+        "pause_all": "Pause all:",
         "language_auto": "Auto",
         "language_ru": "Russian",
         "language_en": "English",
         "save": "Save",
         "cancel": "Cancel",
         "saved": "Settings saved",
+        "paused": "Monitor paused",
+        "resumed": "Monitor resumed",
         "city_not_found": "City not found in the offline index",
         "error": "Settings error: ",
     },
@@ -67,12 +72,16 @@ TEXT = {
         "period": "Диапазон:",
         "city": "Город:",
         "language": "Язык:",
+        "pause": "Пауза монитора:",
+        "pause_all": "Пауза всех мониторов:",
         "language_auto": "Авто",
         "language_ru": "Русский",
         "language_en": "English",
         "save": "Сохранить",
         "cancel": "Отмена",
         "saved": "Настройки сохранены",
+        "paused": "Монитор поставлен на паузу",
+        "resumed": "Монитор возобновлён",
         "city_not_found": "Город не найден в локальном справочнике",
         "error": "Ошибка настроек: ",
     },
@@ -91,12 +100,14 @@ class SettingsWindow(QWidget):
         controller: SettingsController | None = None,
         monitor_provider: Callable[[], list[str]] | None = None,
         settings: Settings | None = None,
+        runtime: Any = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._store = store
         self._controller = controller
         self._monitor_provider = monitor_provider
+        self._runtime = runtime
         self._labels: dict[str, QLabel] = {}
         self._current_monitor: Any = _NO_MONITOR
         self._initial_error: str | None = None
@@ -146,6 +157,14 @@ class SettingsWindow(QWidget):
             self.language_combo.addItem(value, value)
         self._add_form_row(form, "language", self.language_combo)
 
+        self.pause_check = QCheckBox()
+        self.pause_check.setObjectName("pauseCheck")
+        self._add_form_row(form, "pause", self.pause_check)
+
+        self.pause_all_check = QCheckBox()
+        self.pause_all_check.setObjectName("pauseAllCheck")
+        self._add_form_row(form, "pause_all", self.pause_all_check)
+
         buttons = QHBoxLayout()
         self.save_button = QPushButton()
         self.save_button.setObjectName("saveButton")
@@ -166,6 +185,8 @@ class SettingsWindow(QWidget):
         self.language_combo.currentIndexChanged.connect(
             self._on_language_changed
         )
+        self.pause_check.toggled.connect(self._on_pause_toggled)
+        self.pause_all_check.toggled.connect(self._on_pause_all_toggled)
         self.save_button.clicked.connect(self.save_settings)
         self.cancel_button.clicked.connect(self.close)
 
@@ -249,6 +270,67 @@ class SettingsWindow(QWidget):
         if "city" in self._labels:
             self._labels["city"].setEnabled(enabled)
 
+    def _update_pause_enabled(self) -> None:
+        has_runtime = self._runtime is not None
+        enabled = (
+            has_runtime
+            and self._current_monitor is not None
+            and self._current_monitor is not _NO_MONITOR
+        )
+        self.pause_check.setEnabled(enabled)
+        if "pause" in self._labels:
+            self._labels["pause"].setEnabled(enabled)
+        self.pause_check.blockSignals(True)
+        self.pause_check.setChecked(
+            bool(
+                enabled
+                and self._runtime is not None
+                and self._runtime.is_paused(str(self._current_monitor))
+            )
+        )
+        self.pause_check.blockSignals(False)
+        self.pause_all_check.setEnabled(has_runtime)
+        if "pause_all" in self._labels:
+            self._labels["pause_all"].setEnabled(has_runtime)
+        self.pause_all_check.blockSignals(True)
+        self.pause_all_check.setChecked(
+            bool(has_runtime and self._runtime.default_paused)
+        )
+        self.pause_all_check.blockSignals(False)
+
+    def _on_pause_toggled(self, checked: bool) -> None:
+        if (
+            self._runtime is None
+            or self._current_monitor is None
+            or self._current_monitor is _NO_MONITOR
+        ):
+            return
+        try:
+            self._runtime.set_paused(str(self._current_monitor), checked)
+        except Exception as error:
+            self.status_label.setText(self._t("error") + str(error))
+            return
+        self.status_label.setText(
+            self._t("paused") if checked else self._t("resumed")
+        )
+        self._update_pause_enabled()
+
+    def _on_pause_all_toggled(self, checked: bool) -> None:
+        if self._runtime is None:
+            return
+        try:
+            if checked:
+                self._runtime.pause_all()
+            else:
+                self._runtime.resume_all()
+        except Exception as error:
+            self.status_label.setText(self._t("error") + str(error))
+            return
+        self.status_label.setText(
+            self._t("paused") if checked else self._t("resumed")
+        )
+        self._update_pause_enabled()
+
     def _current_settings(self) -> MonitorSettings:
         if self._current_monitor is None:
             return self._working.defaults
@@ -267,6 +349,7 @@ class SettingsWindow(QWidget):
             combo.blockSignals(False)
         self.city_edit.setText(monitor.city)
         self._update_city_enabled()
+        self._update_pause_enabled()
 
     def _commit_fields(self) -> None:
         if self._current_monitor is _NO_MONITOR:

@@ -10,11 +10,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtWidgets import QApplication
 
 from coinpaper_wayland.core import CORE_COMMIT, CORE_TAG, export_core
+from coinpaper_wayland.adapters.offscreen import OffscreenAdapter
+from coinpaper_wayland.application import WallpaperRuntime
 from coinpaper_wayland.settings import (
     MonitorSettings,
     Settings,
@@ -356,6 +358,126 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("rollback exploded", window.status_label.text())
         finally:
             window.close()
+            self.app.processEvents()
+
+    def test_runtime_live_settings_pause_and_window_close(self) -> None:
+        store = self.store("runtime")
+        screen_name = self.app.screens()[0].name() or "screen"
+        store.save(
+            Settings(
+                defaults=MonitorSettings(
+                    "Aurora", "BTC", "24H", "Moscow"
+                ),
+                monitors={
+                    screen_name: MonitorSettings(
+                        "Zen", "ETH", "7D", "London"
+                    )
+                },
+            )
+        )
+        runtime = WallpaperRuntime(
+            self.core_dir,
+            adapter_factory=lambda engine, screen, name: OffscreenAdapter(
+                engine
+            ),
+            settings_path=store.path,
+            cache_dir=self.root / "runtime-cache",
+            offline=True,
+            app=self.app,
+        )
+        try:
+            self.app.processEvents()
+            self.assertEqual(runtime.session.active_names(), [screen_name])
+            self.assertEqual(
+                runtime.session.selection(screen_name), "Zen"
+            )
+            self.assertEqual(runtime.session.asset(screen_name), "ETH")
+            self.assertEqual(runtime.session.period(screen_name), "7D")
+            self.assertEqual(
+                runtime.session.city(screen_name)["name"], "London"
+            )
+            self.assertIn(screen_name, runtime.status()["screens"])
+            self.assertEqual(
+                runtime.status()["screens"][screen_name]["scene"], "Zen"
+            )
+
+            self.assertTrue(
+                runtime.handle_command(f"pause {screen_name}").startswith(
+                    "OK"
+                )
+            )
+            self.assertTrue(runtime.session.is_paused(screen_name))
+            self.assertTrue(
+                runtime.session.engine(screen_name)
+                .state()
+                .get("paused")
+            )
+            self.assertTrue(
+                runtime.handle_command(f"resume {screen_name}").startswith(
+                    "OK"
+                )
+            )
+            self.assertFalse(runtime.session.is_paused(screen_name))
+
+            self.assertTrue(
+                runtime.handle_command("settings").startswith("OK")
+            )
+            self.app.processEvents()
+            window = runtime.settings_window
+            self.assertIsNotNone(window)
+            self.assertTrue(runtime.settings_window_visible())
+            self.assertEqual(
+                runtime.handle_command("settings"), "OK settings"
+            )
+            self.assertIs(runtime.settings_window, window)
+            window.select_monitor(screen_name)
+            window.scene_combo.setCurrentText("Terminal")
+            window.symbol_combo.setCurrentText("SOL")
+            window.period_combo.setCurrentText("1H")
+            window.city_edit.setText("london")
+            self.assertTrue(window.save_settings())
+            self.app.processEvents()
+            saved = store.load()
+            self.assertEqual(
+                saved.monitors[screen_name],
+                MonitorSettings("Terminal", "SOL", "1H", "London"),
+            )
+            self.assertEqual(
+                runtime.session.selection(screen_name), "Terminal"
+            )
+            self.assertEqual(runtime.session.asset(screen_name), "SOL")
+            self.assertEqual(runtime.session.period(screen_name), "1H")
+
+            window.pause_check.setChecked(True)
+            self.app.processEvents()
+            self.assertTrue(runtime.session.is_paused(screen_name))
+            window.pause_all_check.setChecked(True)
+            self.app.processEvents()
+            self.assertTrue(runtime.default_paused)
+            window.pause_all_check.setChecked(False)
+            self.app.processEvents()
+            self.assertFalse(runtime.default_paused)
+
+            engine = runtime.session.engine(screen_name)
+            window.close()
+            self.app.processEvents()
+            self.assertFalse(runtime.settings_window_visible())
+            self.assertEqual(
+                runtime.session.active_names(), [screen_name]
+            )
+            self.assertFalse(engine.released)
+            reopened = runtime.open_settings()
+            self.assertIsNotNone(reopened)
+            self.app.processEvents()
+            self.assertTrue(runtime.settings_window_visible())
+            runtime.close_settings_window()
+            self.app.processEvents()
+            self.assertEqual(
+                runtime.session.active_names(), [screen_name]
+            )
+            self.assertFalse(engine.released)
+        finally:
+            runtime.close()
             self.app.processEvents()
 
 

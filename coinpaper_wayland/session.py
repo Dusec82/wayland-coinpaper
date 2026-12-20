@@ -90,6 +90,8 @@ class DisplaySession:
         self._period_selections: dict[str, str] = {}
         self._city_selections: dict[str, dict[str, Any] | None] = {}
         self._entries: dict[str, ScreenEntry] = {}
+        self._paused: dict[str, bool] = {}
+        self._default_paused = False
         self._timer: QTimer | None = None
         self._track_screens = bool(track_screens)
         self._closed = False
@@ -102,8 +104,15 @@ class DisplaySession:
     @staticmethod
     def _screen_name(screen: Any) -> str:
         name = screen.name() if hasattr(screen, "name") else str(screen)
-        if not isinstance(name, str) or not name:
-            raise ValueError("screen name must be a non-empty string")
+        if not isinstance(name, str):
+            name = ""
+        if not name:
+            app = QGuiApplication.instance()
+            platform = app.platformName() if app is not None else ""
+            if platform in ("offscreen", "minimal"):
+                name = "screen"
+            else:
+                raise ValueError("screen name must be a non-empty string")
         return name
 
     @staticmethod
@@ -218,6 +227,55 @@ class DisplaySession:
         if city is not _UNSET:
             self.select_city(name, city)
 
+    def is_paused(self, name: str) -> bool:
+        if not isinstance(name, str) or not name:
+            raise ValueError("screen name must be a non-empty string")
+        return self._paused.get(name, self._default_paused)
+
+    def set_paused(self, name: str, paused: bool) -> None:
+        """Pause or resume one screen without affecting other screens."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("screen name must be a non-empty string")
+        value = bool(paused)
+        self._paused[name] = value
+        entry = self._entries.get(name)
+        if entry is not None and not entry.engine.released:
+            if value:
+                entry.engine.pause()
+            else:
+                entry.engine.resume()
+
+    def pause(self, name: str) -> None:
+        self.set_paused(name, True)
+
+    def resume(self, name: str) -> None:
+        self.set_paused(name, False)
+
+    def pause_all(self) -> None:
+        """Pause all current and future screens until resumed."""
+        self._default_paused = True
+        self._paused.clear()
+        for entry in list(self._entries.values()):
+            if not entry.engine.released:
+                entry.engine.pause()
+
+    def resume_all(self) -> None:
+        """Resume all current and future screens."""
+        self._default_paused = False
+        self._paused.clear()
+        for entry in list(self._entries.values()):
+            if not entry.engine.released:
+                entry.engine.resume()
+
+    def any_paused(self) -> bool:
+        if self._entries:
+            return any(self.is_paused(name) for name in self._entries)
+        return self._default_paused or any(self._paused.values())
+
+    @property
+    def default_paused(self) -> bool:
+        return self._default_paused
+
     def settings_snapshot(self) -> dict[str, Any]:
         """Capture defaults, selections and active engine state for rollback."""
         active: dict[str, dict[str, Any]] = {}
@@ -254,6 +312,8 @@ class DisplaySession:
             "asset_selections": dict(self._asset_selections),
             "period_selections": dict(self._period_selections),
             "city_selections": copy.deepcopy(self._city_selections),
+            "paused": dict(self._paused),
+            "default_paused": self._default_paused,
             "active": active,
         }
 
@@ -268,6 +328,8 @@ class DisplaySession:
         self._asset_selections = dict(state["asset_selections"])
         self._period_selections = dict(state["period_selections"])
         self._city_selections = copy.deepcopy(state["city_selections"])
+        self._paused = dict(state.get("paused", {}))
+        self._default_paused = bool(state.get("default_paused", False))
         errors: list[str] = []
         for name, entry in list(self._entries.items()):
             old = state["active"].get(name)
@@ -308,6 +370,13 @@ class DisplaySession:
                             f"{name}: restore data state: {error}"
                         )
             entry.last_data_error = old["last_data_error"]
+            try:
+                if self.is_paused(name):
+                    entry.engine.pause()
+                else:
+                    entry.engine.resume()
+            except Exception as error:
+                errors.append(f"{name}: restore pause: {error}")
         if errors:
             raise SessionRestoreError(errors)
 
@@ -426,6 +495,8 @@ class DisplaySession:
             time_ms=None if self._auto_time else self._time_ms,
             city=self.city(name),
         )
+        if self.is_paused(name):
+            engine.pause()
         adapter = None
         entry = ScreenEntry(name=name, screen=screen, engine=engine, adapter=None)
         self._entries[name] = entry
@@ -759,4 +830,6 @@ class DisplaySession:
         self._asset_selections.clear()
         self._period_selections.clear()
         self._city_selections.clear()
+        self._paused.clear()
+        self._default_paused = False
         return reports

@@ -1,8 +1,10 @@
-"""Offscreen renderer prototype for Coinpaper Wayland."""
+"""Coinpaper Wayland live wallpaper edition."""
 
+from .application import WallpaperRuntime
 from .core import CORE_COMMIT, CORE_TAG, export_core
 from .engine import SCENES, RenderEngine, validate_city, validate_scene
 from .feeds import QuoteService
+from .instance import InstanceError, SingleInstance
 from .settings import (
     MonitorSettings,
     Settings,
@@ -19,6 +21,9 @@ __all__ = [
     "RenderEngine",
     "SCENES",
     "QuoteService",
+    "WallpaperRuntime",
+    "InstanceError",
+    "SingleInstance",
     "MonitorSettings",
     "Settings",
     "SettingsController",

@@ -2,7 +2,7 @@
 
 [По-русски](README.ru.md) · [Design and milestones](PLAN.md)
 
-Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W3.1 hardware-verified Hyprland reconnect/dual-monitor/125–200% scaling/sleep–wake results, W4.1 five-scene per-monitor selection, W4.2 shared quote channels with XDG cache and W4.3 persistent per-monitor settings with a settings window are implemented. Niri and 175% scaling on Hyprland, the remaining W4 features (tray, autostart, performance measurements), W5 and production desktop integration remain open.
+Planned live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W3.1 hardware-verified Hyprland reconnect/dual-monitor/125–200% scaling/sleep–wake results, W4.1 five-scene per-monitor selection, W4.2 shared quote channels with XDG cache, W4.3 persistent per-monitor settings with a settings window and W4.4 single-process application with live settings, pause/resume and IPC control are implemented. Niri and 175% scaling on Hyprland, the remaining W4 features (tray, autostart, performance measurements), W5 and production desktop integration remain open.
 
 The prototype uses Coinpaper Core v0.1.1, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The accepted W3 live kits stay pinned to Core v0.1.0.
 
@@ -208,7 +208,28 @@ Verified in the sandbox: Sway 1.12 headless/pixman, Qt 6.12.1 Wayland/OpenGL (`l
 python3 -m coinpaper_wayland.settings_window --core-repo /path/to/coinpaper-core
 ```
 
-`--core-dir` accepts an already exported Core runtime and `--settings` overrides the settings file. Unit tests (`python3 -m unittest discover -s tests -v`) cover XDG paths, defaults, round-trip, canonical city resolution, rejection of malformed settings without overwriting, controller application to per-monitor defaults/overrides, session city persistence across detach/reattach and the offscreen settings window workflow. This stage does not yet include tray, autostart, desktop launcher integration or live hardware verification; W4.4/W5 remain future work.
+`--core-dir` accepts an already exported Core runtime and `--settings` overrides the settings file. Unit tests (`python3 -m unittest discover -s tests -v`) cover XDG paths, defaults, round-trip, canonical city resolution, rejection of malformed settings without overwriting, controller application to per-monitor defaults/overrides, session city persistence across detach/reattach and the offscreen settings window workflow. This stage itself does not include tray, autostart or desktop launcher integration; W4.4 wires the window into the running application, and W5/desktop integration remain future work.
+
+## W4.4 long-running application and live settings window
+
+`coinpaper_wayland/application.py` is the single long-running wallpaper process. It builds/loads the exported Core runtime, creates one shared `QuoteService`, loads per-monitor settings, applies them to `DisplaySession` before the initial screen attach, then starts screen tracking. The default adapter is `LayerShellAdapter` (the native helper is built explicitly before Qt startup); `RenderEngine`, `DisplaySession`, feeds and settings remain adapter-independent, so a future GNOME Shell transport can replace only the adapter factory.
+
+The settings window is created in the same Qt event loop as the wallpapers. Opening it via `settings` does not restart rendering; saving calls `SettingsController` transactionally and applies scene/asset/period/city to each monitor in place. Closing the window deletes only the widget and does not stop the process or release the engines. Per-monitor and global pause/resume are supported both in the window and through IPC; pause is runtime state (not stored in `settings.json`).
+
+The process holds an exclusive lock and local Unix socket in `$XDG_RUNTIME_DIR` (`coinpaper-wayland.sock`). A second `run` exits with "already running" instead of starting another renderer; stale sockets are removed when the lock is free. Commands can be sent without a system tray:
+
+```sh
+python3 -m coinpaper_wayland.application run --core-repo /path/to/coinpaper-core
+python3 -m coinpaper_wayland.application settings
+python3 -m coinpaper_wayland.application pause [--monitor HDMI-A-1]
+python3 -m coinpaper_wayland.application resume [--monitor HDMI-A-1]
+python3 -m coinpaper_wayland.application toggle-pause [--monitor HDMI-A-1]
+python3 -m coinpaper_wayland.application status
+python3 -m coinpaper_wayland.application close-settings
+python3 -m coinpaper_wayland.application quit
+```
+
+`status` prints JSON (pid, screens with scene/asset/period/city/paused/engine state, settings path, window visibility). `--core-dir`, `--settings` and `--socket` override defaults; `--adapter offscreen --offline` is available for isolated tests without Layer Shell/network. The app normalizes `QT_WAYLAND_SHELL_INTEGRATION` for the layer-shell mode so the wallpaper remains a `zwlr_layer_surface_v1` while the settings dialog is a normal `xdg_toplevel`. Verification: `tests/test_application.py` runs the real CLI in a temporary runtime/config environment with offscreen adapter and offline quotes, checks startup per-monitor settings, opening/closing the settings window in the same process, duplicate-instance rejection, per-monitor and global pause/resume, engine continuity while the window closes, and clean `quit`; `tests/test_settings.py` verifies live in-process apply/pause/window lifecycle, and `tests/test_session.py` verifies independent monitor pause and snapshot rollback. An isolated Sway headless/pixman check with Core `v0.1.1` confirmed one Layer Shell wallpaper surface, a normal xdg settings window, live IPC controls and clean shutdown. No live physical/desktop Sway/Hyprland/Niri hardware run was done for W4.4; tray, autostart, desktop launcher and W5 remain future work.
 
 ## Architecture, lifecycle and resource notes (P2 audit)
 

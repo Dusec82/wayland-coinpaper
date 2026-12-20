@@ -50,6 +50,7 @@ class FakeEngine:
         self.set_city_error: Exception | None = None
         self.state_calls = 0
         self.refresh_calls = 0
+        self.paused = False
         self.set_scene_calls: list[str] = []
         self.scene_history = [scene]
         FakeEngine.created.append(self)
@@ -72,6 +73,12 @@ class FakeEngine:
         if self.set_city_error is not None:
             raise self.set_city_error
         self.city = city
+
+    def pause(self) -> None:
+        self.paused = True
+
+    def resume(self) -> None:
+        self.paused = False
 
     def set_data_status(self, status: str) -> None:
         if self._data is None:
@@ -707,6 +714,44 @@ class DisplaySessionTests(unittest.TestCase):
             )
         )
         self.assertIn("city restore failed", str(raised.exception))
+        session.close()
+
+    def test_pause_resume_per_monitor_and_global(self) -> None:
+        feeds = FakeFeeds()
+        session = DisplaySession(
+            "/nonexistent/core",
+            feeds=feeds,
+            adapter_factory=lambda engine, screen, name: FakeAdapter(
+                engine, screen, name
+            ),
+            time_ms=1720774800000,
+        )
+        left = session.attach_screen(fake_screen("LEFT"))
+        right = session.attach_screen(fake_screen("RIGHT"))
+        session.pause("LEFT")
+        self.assertTrue(left.engine.paused)
+        self.assertFalse(right.engine.paused)
+        self.assertTrue(session.is_paused("LEFT"))
+        self.assertFalse(session.is_paused("RIGHT"))
+        self.assertTrue(session.any_paused())
+
+        session.pause_all()
+        self.assertTrue(left.engine.paused)
+        self.assertTrue(right.engine.paused)
+        self.assertTrue(session.is_paused("NEW"))
+        session.resume("RIGHT")
+        self.assertFalse(right.engine.paused)
+        self.assertTrue(left.engine.paused)
+        session.resume_all()
+        self.assertFalse(left.engine.paused)
+        self.assertFalse(right.engine.paused)
+        self.assertFalse(session.any_paused())
+
+        session.pause("LEFT")
+        session.detach_screen("LEFT", "test")
+        reattached = session.attach_screen(fake_screen("LEFT"))
+        self.assertTrue(reattached.engine.paused)
+        self.assertFalse(right.engine.paused)
         session.close()
 
 
