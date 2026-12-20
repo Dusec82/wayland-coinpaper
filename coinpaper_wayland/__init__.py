@@ -30,16 +30,23 @@ def __getattr__(name: str):
         from .tray import SystemTray
 
         return SystemTray
-    if name in ("AutostartError", "AutostartManager", "detect_compositor"):
+    if name in (
+        "AutostartError",
+        "AutostartManager",
+        "AutostartRollbackError",
+        "detect_compositor",
+    ):
         from .autostart import (
             AutostartError,
             AutostartManager,
+            AutostartRollbackError,
             detect_compositor,
         )
 
         return {
             "AutostartError": AutostartError,
             "AutostartManager": AutostartManager,
+            "AutostartRollbackError": AutostartRollbackError,
             "detect_compositor": detect_compositor,
         }[name]
     raise AttributeError(
@@ -58,6 +65,7 @@ __all__ = [
     "SystemTray",
     "AutostartError",
     "AutostartManager",
+    "AutostartRollbackError",
     "detect_compositor",
     "MonitorSettings",
     "Settings",

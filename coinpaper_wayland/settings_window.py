@@ -429,13 +429,16 @@ class SettingsWindow(QWidget):
             return False
         autostart_changed = new_autostart != previous_autostart
         manager = None
+        autostart_change = None
         if autostart_changed:
             try:
                 manager = self._autostart
                 if manager is None:
                     manager = AutostartManager(env=self._store.env)
                     self._autostart = manager
-                manager.set_enabled(new_autostart)
+                autostart_change = manager.set_enabled_change(
+                    new_autostart
+                )
             except (AutostartError, OSError, ValueError) as error:
                 self.status_label.setText(
                     self._t("error") + str(error)
@@ -448,9 +451,9 @@ class SettingsWindow(QWidget):
                 normalized = self._store.save(self._working)
         except (SettingsError, OSError, RuntimeError) as error:
             rollback_error: Exception | None = None
-            if autostart_changed and manager is not None:
+            if autostart_change is not None:
                 try:
-                    manager.set_enabled(previous_autostart)
+                    autostart_change.restore()
                 except Exception as rollback:
                     rollback_error = rollback
             message = str(error)

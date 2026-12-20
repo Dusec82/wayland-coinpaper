@@ -763,6 +763,112 @@ class SettingsTests(unittest.TestCase):
             runtime.close()
             self.app.processEvents()
 
+    def test_autostart_settings_failure_restores_all_snapshots(
+        self,
+    ) -> None:
+        root = self.root / "autostart-snapshots"
+        env = {
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "HOME": str(root / "home"),
+            "PATH": os.environ.get("PATH", ""),
+            "SWAYSOCK": "isolated-sway",
+        }
+        (root / "home").mkdir(parents=True)
+        sway = root / "config" / "sway" / "config"
+        niri = root / "config" / "niri" / "config.kdl"
+        for path, text, mode in (
+            (sway, "# user sway\n", 0o640),
+            (niri, "// user niri\n", 0o600),
+        ):
+            path.parent.mkdir(parents=True)
+            path.write_text(text, encoding="utf-8")
+            os.chmod(path, mode)
+        store = SettingsStore(
+            self.core_dir, path=root / "settings.json", env=env
+        )
+        store.save(Settings(autostart=True))
+        manager = AutostartManager(
+            env=env,
+            launch_command=[
+                "/usr/bin/python3",
+                "-m",
+                "coinpaper_wayland.application",
+                "run",
+            ],
+        )
+        manager.enable("sway")
+        manager.enable("niri")
+        sway_enabled = sway.read_bytes()
+        niri_enabled = niri.read_bytes()
+        sway_mode = sway.stat().st_mode & 0o777
+        niri_mode = niri.stat().st_mode & 0o777
+        settings_before = store.path.read_bytes()
+        runtime = WallpaperRuntime(
+            self.core_dir,
+            adapter_factory=lambda engine, screen, name: OffscreenAdapter(
+                engine
+            ),
+            settings_path=store.path,
+            cache_dir=root / "cache",
+            offline=True,
+            app=self.app,
+            enable_tray=False,
+            env=env,
+            autostart=manager,
+        )
+        try:
+            window = runtime.open_settings()
+            self.app.processEvents()
+            self.assertTrue(window.autostart_check.isChecked())
+            window.autostart_check.setChecked(False)
+            with patch.object(
+                runtime.settings_controller,
+                "save",
+                side_effect=OSError("settings save failed"),
+            ):
+                self.assertFalse(window.save_settings())
+            self.assertIn(
+                "settings save failed", window.status_label.text()
+            )
+            self.assertEqual(sway.read_bytes(), sway_enabled)
+            self.assertEqual(niri.read_bytes(), niri_enabled)
+            self.assertEqual(sway.stat().st_mode & 0o777, sway_mode)
+            self.assertEqual(niri.stat().st_mode & 0o777, niri_mode)
+            self.assertEqual(store.path.read_bytes(), settings_before)
+            for directory in (sway.parent, niri.parent):
+                self.assertEqual(
+                    list(directory.glob(".coinpaper-autostart-*.tmp")),
+                    [],
+                )
+
+            real_write = manager._write_config
+            counts: dict[Path, int] = {}
+
+            def failing_restore(target, content, mode):
+                counts[target] = counts.get(target, 0) + 1
+                if counts[target] >= 2:
+                    raise OSError("snapshot restore failed")
+                return real_write(target, content, mode)
+
+            with patch.object(
+                runtime.settings_controller,
+                "save",
+                side_effect=OSError("settings save failed 2"),
+            ), patch.object(
+                manager,
+                "_write_config",
+                side_effect=failing_restore,
+            ):
+                self.assertFalse(window.save_settings())
+            status = window.status_label.text()
+            self.assertIn("settings save failed 2", status)
+            self.assertIn("incomplete autostart rollback", status)
+            self.assertIn("snapshot restore failed", status)
+            self.assertEqual(store.path.read_bytes(), settings_before)
+        finally:
+            runtime.close()
+            self.app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

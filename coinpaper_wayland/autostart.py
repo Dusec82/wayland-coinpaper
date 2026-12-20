@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shlex
 import shutil
@@ -27,6 +28,26 @@ NIRI_END = "// <<< coinpaper-wayland autostart <<<"
 
 class AutostartError(RuntimeError):
     """Raised when an autostart entry cannot be safely changed."""
+
+
+class AutostartRollbackError(AutostartError):
+    """Raised when restoring snapshots after a failure is incomplete."""
+
+    def __init__(
+        self,
+        original_error: BaseException | None,
+        rollback_errors: Sequence[str],
+    ) -> None:
+        self.original_error = original_error
+        self.rollback_errors = list(rollback_errors)
+        prefix = (
+            f"{original_error}; " if original_error is not None else ""
+        )
+        super().__init__(
+            prefix
+            + "incomplete autostart rollback: "
+            + "; ".join(self.rollback_errors)
+        )
 
 
 def _env_dict(env: Mapping[str, str] | None) -> dict[str, str]:
@@ -66,7 +87,9 @@ def _validate_command(command: Sequence[str]) -> tuple[str, ...]:
         raise AutostartError("autostart command must not be empty")
     for argument in args:
         if not isinstance(argument, str):
-            raise AutostartError("autostart command arguments must be strings")
+            raise AutostartError(
+                "autostart command arguments must be strings"
+            )
         if any(ord(char) < 32 or ord(char) == 127 for char in argument):
             raise AutostartError(
                 "autostart command must not contain control characters"
@@ -131,6 +154,22 @@ class _Target:
     format: str
 
 
+@dataclass(frozen=True)
+class _Plan:
+    logical_path: Path
+    resolved_path: Path
+    content: str
+    mode: int
+
+
+@dataclass(frozen=True)
+class FileSnapshot:
+    path: Path
+    existed: bool
+    content: str | None
+    mode: int | None
+
+
 def _lua_quote(value: str) -> str:
     escaped: list[str] = []
     for char in value:
@@ -179,38 +218,89 @@ def _markers(format_name: str) -> tuple[str, str]:
     return CONF_BEGIN, CONF_END
 
 
-def _format_block(
+def _meta_prefix(format_name: str) -> str:
+    if format_name == "lua":
+        return "-- coinpaper-wayland-managed: sha256="
+    if format_name == "niri":
+        return "// coinpaper-wayland-managed: sha256="
+    return "# coinpaper-wayland-managed: sha256="
+
+
+def _directive_lines(
     format_name: str, command: tuple[str, ...]
 ) -> list[str]:
     if format_name == "lua":
         shell_command = shlex.join(command)
         return [
-            LUA_BEGIN,
             'hl.on("hyprland.start", function()',
             f"    hl.exec_cmd({_lua_quote(shell_command)})",
             "end)",
-            LUA_END,
         ]
     if format_name == "hypr":
-        return [
-            CONF_BEGIN,
-            "exec-once = " + shlex.join(command),
-            CONF_END,
-        ]
+        return ["exec-once = " + shlex.join(command)]
     if format_name == "sway":
-        return [
-            CONF_BEGIN,
-            "exec " + shlex.join(command),
-            CONF_END,
-        ]
+        return ["exec " + shlex.join(command)]
     if format_name == "niri":
         return [
-            NIRI_BEGIN,
             "spawn-at-startup "
-            + " ".join(_kdl_quote(arg) for arg in command),
-            NIRI_END,
+            + " ".join(_kdl_quote(arg) for arg in command)
         ]
     raise AutostartError(f"unknown autostart format: {format_name}")
+
+
+def _block_digest(
+    format_name: str, directives: Sequence[str]
+) -> str:
+    payload = (
+        format_name + "\n" + "\n".join(directives)
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _format_block(
+    format_name: str, command: tuple[str, ...]
+) -> list[str]:
+    directives = _directive_lines(format_name, command)
+    digest = _block_digest(format_name, directives)
+    begin, end = _markers(format_name)
+    return [
+        begin,
+        _meta_prefix(format_name) + digest,
+        *directives,
+        end,
+    ]
+
+
+def _valid_directive_structure(
+    format_name: str, directives: list[str]
+) -> bool:
+    if format_name == "lua":
+        return (
+            len(directives) == 3
+            and directives[0] == 'hl.on("hyprland.start", function()'
+            and directives[1].startswith("    hl.exec_cmd(")
+            and directives[1].endswith(")")
+            and directives[2] == "end)"
+        )
+    if format_name == "hypr":
+        return (
+            len(directives) == 1
+            and directives[0].startswith("exec-once = ")
+            and len(directives[0]) > len("exec-once = ")
+        )
+    if format_name == "sway":
+        return (
+            len(directives) == 1
+            and directives[0].startswith("exec ")
+            and len(directives[0]) > len("exec ")
+        )
+    if format_name == "niri":
+        return (
+            len(directives) == 1
+            and directives[0].startswith("spawn-at-startup ")
+            and len(directives[0]) > len("spawn-at-startup ")
+        )
+    return False
 
 
 def _find_managed_block(
@@ -233,6 +323,37 @@ def _find_managed_block(
     return begins[0], ends[0]
 
 
+def _validate_managed_block(
+    lines: list[str],
+    begin_index: int,
+    end_index: int,
+    format_name: str,
+    path: Path,
+) -> None:
+    middle = [
+        line.rstrip("\r\n")
+        for line in lines[begin_index + 1 : end_index]
+    ]
+    prefix = _meta_prefix(format_name)
+    if len(middle) < 2 or not middle[0].startswith(prefix):
+        raise AutostartError(
+            "managed autostart block was modified; "
+            f"refusing to change or remove it: {path}"
+        )
+    digest = middle[0][len(prefix) :]
+    directives = middle[1:]
+    if (
+        len(digest) != 64
+        or any(char not in "0123456789abcdef" for char in digest)
+        or _block_digest(format_name, directives) != digest
+        or not _valid_directive_structure(format_name, directives)
+    ):
+        raise AutostartError(
+            "managed autostart block was modified; "
+            f"refusing to change or remove it: {path}"
+        )
+
+
 def _update_content(
     content: str,
     format_name: str,
@@ -245,6 +366,10 @@ def _update_content(
     lines = content.splitlines(keepends=True)
     begin, end = _markers(format_name)
     found = _find_managed_block(lines, begin, end, path)
+    if found is not None:
+        _validate_managed_block(
+            lines, found[0], found[1], format_name, path
+        )
     if not enabled:
         if found is None:
             return content, False
@@ -273,6 +398,34 @@ def _update_content(
     return updated, updated != content
 
 
+class AutostartChange:
+    """Snapshots of files touched by one autostart operation."""
+
+    def __init__(
+        self,
+        manager: "AutostartManager",
+        snapshots: list[FileSnapshot],
+        paths: list[Path],
+    ) -> None:
+        self.manager = manager
+        self.snapshots = snapshots
+        self.paths = paths
+        self._restored = False
+
+    def restore(self) -> None:
+        if self._restored:
+            return
+        errors: list[str] = []
+        for snapshot in reversed(self.snapshots):
+            try:
+                self.manager._restore_snapshot(snapshot)
+            except Exception as error:
+                errors.append(f"{snapshot.path}: {error}")
+        if errors:
+            raise AutostartRollbackError(None, errors)
+        self._restored = True
+
+
 class AutostartManager:
     """Manage only the marked Coinpaper entry in each compositor config."""
 
@@ -287,46 +440,48 @@ class AutostartManager:
             launch_command = default_launch_command(env=self.env)
         self.launch_command = _validate_command(launch_command)
         self.config_home = default_config_dir(self.env).parent
+        home = self.env.get("HOME", "").strip()
+        self.home = Path(home) if home else Path.home()
 
-    def _hypr_targets(self) -> list[_Target]:
-        hypr_dir = self.config_home / "hypr"
-        candidates = [
-            _Target(
-                "hyprland",
-                hypr_dir / "hyprland.lua",
-                "lua",
-            ),
-            _Target(
-                "hyprland",
-                hypr_dir / "hyprland.conf",
-                "hypr",
-            ),
-        ]
-        existing = [
-            target
-            for target in candidates
-            if target.path.exists() or target.path.is_symlink()
-        ]
-        if existing:
-            return existing
-        try:
-            has_lua = hypr_dir.is_dir() and any(
-                path.suffix == ".lua" for path in hypr_dir.iterdir()
-            )
-        except OSError:
-            has_lua = False
-        return [candidates[0] if has_lua else candidates[1]]
-
-    def _targets(self, compositor: str) -> list[_Target]:
+    def _candidate_targets(self, compositor: str) -> list[_Target]:
         if compositor == "hyprland":
-            return self._hypr_targets()
+            configured = self.env.get("HYPRLAND_CONFIG", "").strip()
+            if configured and not configured.startswith("$"):
+                path = Path(configured)
+                if configured.startswith("~/"):
+                    path = self.home / configured[2:]
+                elif not path.is_absolute():
+                    path = self.home / path
+                return [
+                    _Target(
+                        "hyprland",
+                        path,
+                        "lua"
+                        if path.suffix.lower() == ".lua"
+                        else "hypr",
+                    )
+                ]
+            hypr_dir = self.config_home / "hypr"
+            return [
+                _Target(
+                    "hyprland", hypr_dir / "hyprland.lua", "lua"
+                ),
+                _Target(
+                    "hyprland", hypr_dir / "hyprland.conf", "hypr"
+                ),
+            ]
         if compositor == "sway":
             return [
                 _Target(
                     "sway",
                     self.config_home / "sway" / "config",
                     "sway",
-                )
+                ),
+                _Target(
+                    "sway",
+                    self.home / ".sway" / "config",
+                    "sway",
+                ),
             ]
         if compositor == "niri":
             return [
@@ -338,8 +493,36 @@ class AutostartManager:
             ]
         raise AutostartError(f"unsupported compositor: {compositor}")
 
+    def _existing_targets(self, compositor: str) -> list[_Target]:
+        return [
+            target
+            for target in self._candidate_targets(compositor)
+            if target.path.exists()
+        ]
+
+    def _require_active_target(self, compositor: str) -> _Target:
+        existing = self._existing_targets(compositor)
+        if len(existing) == 1:
+            return existing[0]
+        candidates = ", ".join(
+            str(target.path)
+            for target in self._candidate_targets(compositor)
+        )
+        if not existing:
+            raise AutostartError(
+                f"cannot determine active {compositor} config: "
+                f"no user config exists ({candidates}); "
+                "refusing to create a new main config"
+            )
+        paths = ", ".join(str(target.path) for target in existing)
+        raise AutostartError(
+            f"cannot determine active {compositor} config: "
+            f"multiple config files exist ({paths}); "
+            "refusing to modify them"
+        )
+
     def target_path(self, compositor: str) -> Path:
-        return self._targets(compositor)[0].path
+        return self._require_active_target(compositor).path
 
     def _read_config(
         self, path: Path
@@ -362,10 +545,6 @@ class AutostartManager:
                 f"autostart config is not a regular file: {path}"
             )
         target = path.resolve(strict=False) if path.is_symlink() else path
-        if not target.parent.is_dir() and path.exists():
-            raise AutostartError(
-                f"autostart config directory is missing: {target.parent}"
-            )
         try:
             target_info = os.stat(target)
         except FileNotFoundError:
@@ -397,18 +576,42 @@ class AutostartManager:
             stat.S_IMODE(target_info.st_mode),
         )
 
+    def _snapshot_file(self, path: Path) -> FileSnapshot:
+        target = path.resolve(strict=False) if path.is_symlink() else path
+        try:
+            info = os.stat(target)
+        except FileNotFoundError:
+            return FileSnapshot(target, False, None, None)
+        except OSError as error:
+            raise AutostartError(
+                f"cannot snapshot autostart config {target}: {error}"
+            ) from error
+        if not stat.S_ISREG(info.st_mode):
+            raise AutostartError(
+                f"autostart config is not a regular file: {target}"
+            )
+        try:
+            payload = target.read_bytes()
+        except OSError as error:
+            raise AutostartError(
+                f"cannot snapshot autostart config {target}: {error}"
+            ) from error
+        try:
+            text = payload.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise AutostartError(
+                f"autostart config is not UTF-8 text: {target}"
+            ) from error
+        return FileSnapshot(
+            target, True, text, stat.S_IMODE(info.st_mode)
+        )
+
     def _write_config(
         self, target: Path, content: str, mode: int
     ) -> None:
-        try:
-            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        except OSError as error:
-            raise AutostartError(
-                f"cannot create autostart directory {target.parent}: {error}"
-            ) from error
         if not target.parent.is_dir():
             raise AutostartError(
-                f"autostart directory is not a directory: {target.parent}"
+                f"autostart directory is missing: {target.parent}"
             )
         try:
             descriptor, temporary_name = tempfile.mkstemp(
@@ -437,6 +640,80 @@ class AutostartManager:
         finally:
             temporary.unlink(missing_ok=True)
 
+    def _restore_snapshot(self, snapshot: FileSnapshot) -> None:
+        if snapshot.existed:
+            if snapshot.content is None or snapshot.mode is None:
+                raise AutostartError(
+                    f"incomplete snapshot for {snapshot.path}"
+                )
+            try:
+                info = os.stat(snapshot.path)
+                current = snapshot.path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                info = None
+                current = None
+            if (
+                info is not None
+                and stat.S_ISREG(info.st_mode)
+                and stat.S_IMODE(info.st_mode) == snapshot.mode
+                and current == snapshot.content
+            ):
+                return
+            self._write_config(
+                snapshot.path, snapshot.content, snapshot.mode
+            )
+            return
+        try:
+            info = os.lstat(snapshot.path)
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise AutostartError(
+                f"cannot remove created autostart config "
+                f"{snapshot.path}: {error}"
+            ) from error
+        if stat.S_ISDIR(info.st_mode):
+            raise AutostartError(
+                f"cannot remove autostart directory: {snapshot.path}"
+            )
+        try:
+            os.unlink(snapshot.path)
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise AutostartError(
+                f"cannot remove created autostart config "
+                f"{snapshot.path}: {error}"
+            ) from error
+
+    def _apply_plans(
+        self, plans: list[_Plan], output_paths: list[Path]
+    ) -> AutostartChange:
+        snapshots: list[FileSnapshot] = []
+        seen: set[Path] = set()
+        for plan in plans:
+            if plan.resolved_path in seen:
+                continue
+            seen.add(plan.resolved_path)
+            snapshots.append(
+                self._snapshot_file(plan.resolved_path)
+            )
+        change = AutostartChange(self, snapshots, output_paths)
+        try:
+            for plan in plans:
+                self._write_config(
+                    plan.resolved_path, plan.content, plan.mode
+                )
+        except Exception as error:
+            try:
+                change.restore()
+            except AutostartRollbackError as rollback_error:
+                raise AutostartRollbackError(
+                    error, rollback_error.rollback_errors
+                ) from error
+            raise
+        return change
+
     def _require_compositor(
         self, compositor: str | None
     ) -> str:
@@ -448,50 +725,55 @@ class AutostartManager:
             )
         return name
 
-    def enable(self, compositor: str | None = None) -> Path:
+    def enable_change(
+        self, compositor: str | None = None
+    ) -> AutostartChange:
         name = self._require_compositor(compositor)
-        targets = self._targets(name)
-        selected = targets[0]
-        for target in targets:
-            if not target.path.exists() and not target.path.is_symlink():
-                continue
-            _, content, _, _ = self._read_config(target.path)
-            begin, end = _markers(target.format)
-            if any(
-                line.rstrip("\r\n") in (begin, end)
-                for line in content.splitlines()
-            ):
-                selected = target
-                break
-        target_path, content, existed, mode = self._read_config(
-            selected.path
+        target = self._require_active_target(name)
+        resolved, content, existed, mode = self._read_config(
+            target.path
         )
-        block = _format_block(selected.format, self.launch_command)
+        if not existed:
+            raise AutostartError(
+                f"cannot determine active {name} config: "
+                f"{target.path} is not a readable regular file"
+            )
+        block = _format_block(target.format, self.launch_command)
         new_content, changed = _update_content(
             content,
-            selected.format,
+            target.format,
             block,
-            selected.path,
+            target.path,
             enabled=True,
         )
+        plans = []
         if changed:
-            self._write_config(target_path, new_content, mode)
-        return selected.path
+            plans.append(
+                _Plan(target.path, resolved, new_content, mode)
+            )
+        return self._apply_plans(plans, [target.path])
 
-    def disable(
+    def enable(self, compositor: str | None = None) -> Path:
+        change = self.enable_change(compositor)
+        return change.paths[0]
+
+    def disable_change(
         self, compositor: str | None = None
-    ) -> list[Path]:
+    ) -> AutostartChange:
         if compositor is not None and compositor not in COMPOSITORS:
             raise AutostartError(
                 f"unsupported compositor: {compositor}"
             )
         names = (compositor,) if compositor else COMPOSITORS
-        plans: list[tuple[Path, str, int]] = []
+        plans: list[_Plan] = []
+        output_paths: list[Path] = []
         for name in names:
-            for target in self._targets(name):
-                if not target.path.exists() and not target.path.is_symlink():
+            for target in self._existing_targets(name):
+                resolved, content, existed, mode = self._read_config(
+                    target.path
+                )
+                if not existed:
                     continue
-                resolved, content, _, mode = self._read_config(target.path)
                 updated, changed = _update_content(
                     content,
                     target.format,
@@ -500,12 +782,16 @@ class AutostartManager:
                     enabled=False,
                 )
                 if changed:
-                    plans.append((resolved, updated, mode))
-        written: list[Path] = []
-        for target, content, mode in plans:
-            self._write_config(target, content, mode)
-            written.append(target)
-        return written
+                    plans.append(
+                        _Plan(target.path, resolved, updated, mode)
+                    )
+                    output_paths.append(resolved)
+        return self._apply_plans(plans, output_paths)
+
+    def disable(
+        self, compositor: str | None = None
+    ) -> list[Path]:
+        return list(self.disable_change(compositor).paths)
 
     def is_enabled(self, compositor: str | None = None) -> bool:
         if compositor is not None and compositor not in COMPOSITORS:
@@ -518,12 +804,14 @@ class AutostartManager:
         else:
             names = (compositor,)
         for name in names:
-            for target in self._targets(name):
-                if not target.path.exists() and not target.path.is_symlink():
-                    continue
+            for target in self._existing_targets(name):
                 try:
-                    _, content, _, _ = self._read_config(target.path)
+                    _, content, existed, _ = self._read_config(
+                        target.path
+                    )
                 except AutostartError:
+                    continue
+                if not existed:
                     continue
                 begin, end = _markers(target.format)
                 if any(
@@ -533,20 +821,29 @@ class AutostartManager:
                     return True
         return False
 
+    def set_enabled_change(
+        self, enabled: bool, compositor: str | None = None
+    ) -> AutostartChange:
+        if enabled:
+            return self.enable_change(compositor)
+        return self.disable_change(compositor)
+
     def set_enabled(
         self, enabled: bool, compositor: str | None = None
     ) -> Path | list[Path]:
+        change = self.set_enabled_change(enabled, compositor)
         if enabled:
-            return self.enable(compositor)
-        return self.disable(compositor)
+            return change.paths[0]
+        return list(change.paths)
 
     def status(self) -> dict[str, Any]:
         compositor = detect_compositor(self.env)
-        config = (
-            str(self.target_path(compositor))
-            if compositor is not None
-            else None
-        )
+        config = None
+        if compositor is not None:
+            try:
+                config = str(self.target_path(compositor))
+            except AutostartError:
+                config = None
         return {
             "compositor": compositor,
             "enabled": self.is_enabled(),

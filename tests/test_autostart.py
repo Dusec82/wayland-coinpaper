@@ -17,8 +17,10 @@ from coinpaper_wayland.autostart import (
     NIRI_END,
     AutostartError,
     AutostartManager,
+    AutostartRollbackError,
     detect_compositor,
 )
+from unittest.mock import patch
 
 LAUNCH = ["/opt/My App/python", "-m", "coinpaper_wayland.application", "run"]
 
@@ -229,6 +231,287 @@ class AutostartTests(unittest.TestCase):
             with self.assertRaises(AutostartError):
                 manager.enable()
             self.assertFalse((root / "config").exists())
+
+    def test_active_config_selection_refuses_missing_or_ambiguous(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
+            root = Path(tmp)
+            for marker in (
+                "HYPRLAND_INSTANCE_SIGNATURE",
+                "SWAYSOCK",
+                "NIRI_SOCKET",
+            ):
+                with self.subTest(marker=marker):
+                    manager = self.manager(root, {marker: "isolated"})
+                    with self.assertRaises(AutostartError) as raised:
+                        manager.enable()
+                    self.assertIn(
+                        "refusing to create a new main config",
+                        str(raised.exception),
+                    )
+                    self.assertEqual(manager.disable(), [])
+            config_home = root / "config"
+            self.assertFalse((config_home / "sway").exists())
+            self.assertFalse((config_home / "niri").exists())
+            self.assertFalse((config_home / "hypr").exists())
+
+            sway = config_home / "sway" / "config"
+            niri = config_home / "niri" / "config.kdl"
+            hypr = config_home / "hypr" / "hyprland.conf"
+            for path in (sway, niri, hypr):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            sway.write_text("# sway user\n", encoding="utf-8")
+            niri_original = "// niri user\n"
+            hypr_original = "# hypr user\n"
+            niri.write_text(niri_original, encoding="utf-8")
+            hypr.write_text(hypr_original, encoding="utf-8")
+            niri_mtime = niri.stat().st_mtime_ns
+            hypr_mtime = hypr.stat().st_mtime_ns
+            self.manager(root, {"SWAYSOCK": "isolated"}).enable()
+            self.assertIn(CONF_BEGIN, sway.read_text(encoding="utf-8"))
+            self.assertEqual(niri.read_text(encoding="utf-8"), niri_original)
+            self.assertEqual(hypr.read_text(encoding="utf-8"), hypr_original)
+            self.assertEqual(niri.stat().st_mtime_ns, niri_mtime)
+            self.assertEqual(hypr.stat().st_mtime_ns, hypr_mtime)
+
+        with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
+            root = Path(tmp)
+            hypr_dir = root / "config" / "hypr"
+            hypr_dir.mkdir(parents=True)
+            lua = hypr_dir / "hyprland.lua"
+            conf = hypr_dir / "hyprland.conf"
+            lua.write_text("-- user lua\n", encoding="utf-8")
+            conf.write_text("# user conf\n", encoding="utf-8")
+            manager = self.manager(
+                root, {"HYPRLAND_INSTANCE_SIGNATURE": "isolated"}
+            )
+            with self.assertRaises(AutostartError) as raised:
+                manager.enable()
+            self.assertIn("multiple config files", str(raised.exception))
+            self.assertEqual(lua.read_text(encoding="utf-8"), "-- user lua\n")
+            self.assertEqual(
+                conf.read_text(encoding="utf-8"), "# user conf\n"
+            )
+
+        with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
+            root = Path(tmp)
+            xdg = root / "config" / "sway" / "config"
+            legacy = root / "home" / ".sway" / "config"
+            xdg.parent.mkdir(parents=True)
+            legacy.parent.mkdir(parents=True)
+            xdg.write_text("# xdg\n", encoding="utf-8")
+            legacy.write_text("# legacy\n", encoding="utf-8")
+            manager = self.manager(root, {"SWAYSOCK": "isolated"})
+            with self.assertRaises(AutostartError) as raised:
+                manager.enable()
+            self.assertIn("multiple config files", str(raised.exception))
+            self.assertEqual(xdg.read_text(encoding="utf-8"), "# xdg\n")
+            self.assertEqual(
+                legacy.read_text(encoding="utf-8"), "# legacy\n"
+            )
+
+        with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
+            root = Path(tmp)
+            custom = root / "custom" / "hyprland.lua"
+            custom.parent.mkdir(parents=True)
+            custom.write_text("-- custom hypr\n", encoding="utf-8")
+            manager = self.manager(
+                root,
+                {
+                    "HYPRLAND_INSTANCE_SIGNATURE": "isolated",
+                    "HYPRLAND_CONFIG": str(custom),
+                },
+            )
+            self.assertEqual(manager.enable(), custom)
+            self.assertIn(LUA_BEGIN, custom.read_text(encoding="utf-8"))
+            self.assertFalse((root / "config" / "hypr").exists())
+            manager.disable()
+            self.assertEqual(
+                custom.read_text(encoding="utf-8"), "-- custom hypr\n"
+            )
+
+    def test_modified_managed_block_refuses_replace_and_disable(self) -> None:
+        cases = (
+            ("hyprland", "config/hypr/hyprland.lua", LUA_END, "-- added\nhl.bind('SUPER', 'Q', 'killactive')\n"),
+            ("hyprland", "config/hypr/hyprland.conf", CONF_END, "# added\nbindsym $mod+Return exec foot\n"),
+            ("sway", "config/sway/config", CONF_END, "# added\nbindsym $mod+Return exec foot\n"),
+            ("niri", "config/niri/config.kdl", NIRI_END, "// added\nspawn-at-startup \"foot\"\n"),
+        )
+        for compositor, relative, end_marker, injected in cases:
+            with self.subTest(compositor=compositor, path=relative):
+                with tempfile.TemporaryDirectory(
+                    prefix="coinpaper-auto-"
+                ) as tmp:
+                    root = Path(tmp)
+                    config = root / relative
+                    config.parent.mkdir(parents=True)
+                    config.write_text("// user\n" if compositor == "niri" else "# user\n", encoding="utf-8")
+                    os.chmod(config, 0o640)
+                    manager = self.manager(root, {})
+                    manager.enable(compositor)
+                    lines = config.read_text(encoding="utf-8").splitlines(keepends=True)
+                    end_index = next(
+                        index
+                        for index, line in enumerate(lines)
+                        if line.rstrip("\r\n") == end_marker
+                    )
+                    lines.insert(end_index, injected)
+                    modified = "".join(lines)
+                    config.write_text(modified, encoding="utf-8")
+                    os.chmod(config, 0o640)
+                    before = config.read_bytes()
+                    with self.assertRaises(AutostartError) as raised:
+                        manager.enable(compositor)
+                    self.assertIn("modified", str(raised.exception).lower())
+                    self.assertEqual(config.read_bytes(), before)
+                    with self.assertRaises(AutostartError):
+                        manager.disable(compositor)
+                    self.assertEqual(config.read_bytes(), before)
+                    self.assertEqual(
+                        stat.S_IMODE(config.stat().st_mode), 0o640
+                    )
+                    leftovers = list(
+                        config.parent.glob(".coinpaper-autostart-*.tmp")
+                    )
+                    self.assertEqual(leftovers, [])
+
+        with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
+            root = Path(tmp)
+            sway = root / "config" / "sway" / "config"
+            sway.parent.mkdir(parents=True)
+            sway.write_text("# user\n", encoding="utf-8")
+            manager = self.manager(root, {})
+            manager.enable("sway")
+            text = sway.read_text(encoding="utf-8")
+            edited = text.replace(
+                "exec ", "exec true # user edit\n# old ", 1
+            )
+            self.assertNotEqual(edited, text)
+            sway.write_text(edited, encoding="utf-8")
+            before = sway.read_bytes()
+            with self.assertRaises(AutostartError):
+                manager.enable("sway")
+            self.assertEqual(sway.read_bytes(), before)
+            with self.assertRaises(AutostartError):
+                manager.disable("sway")
+            self.assertEqual(sway.read_bytes(), before)
+
+    def test_partial_disable_failure_restores_all_files(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
+            root = Path(tmp)
+            sway = root / "config" / "sway" / "config"
+            niri = root / "config" / "niri" / "config.kdl"
+            for path, text, mode in (
+                (sway, "# user sway\n", 0o640),
+                (niri, "// user niri\n", 0o600),
+            ):
+                path.parent.mkdir(parents=True)
+                path.write_text(text, encoding="utf-8")
+                os.chmod(path, mode)
+            manager = self.manager(root, {})
+            manager.enable("sway")
+            manager.enable("niri")
+            sway_before = sway.read_bytes()
+            niri_before = niri.read_bytes()
+            sway_mode = stat.S_IMODE(sway.stat().st_mode)
+            niri_mode = stat.S_IMODE(niri.stat().st_mode)
+            real_write = manager._write_config
+
+            def flaky(target, content, mode):
+                if target == niri.resolve():
+                    raise OSError("niri write failed")
+                return real_write(target, content, mode)
+
+            with patch.object(
+                manager, "_write_config", side_effect=flaky
+            ):
+                with self.assertRaises(OSError):
+                    manager.disable()
+            self.assertEqual(sway.read_bytes(), sway_before)
+            self.assertEqual(niri.read_bytes(), niri_before)
+            self.assertEqual(
+                stat.S_IMODE(sway.stat().st_mode), sway_mode
+            )
+            self.assertEqual(
+                stat.S_IMODE(niri.stat().st_mode), niri_mode
+            )
+            self.assertTrue(manager.is_enabled("sway"))
+            self.assertTrue(manager.is_enabled("niri"))
+            self.assertFalse(
+                (root / "config" / "hypr").exists()
+            )
+            for directory in (sway.parent, niri.parent):
+                self.assertEqual(
+                    list(directory.glob(".coinpaper-autostart-*.tmp")),
+                    [],
+                )
+
+    def test_incomplete_rollback_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
+            root = Path(tmp)
+            sway = root / "config" / "sway" / "config"
+            niri = root / "config" / "niri" / "config.kdl"
+            for path, text in (
+                (sway, "# user sway\n"),
+                (niri, "// user niri\n"),
+            ):
+                path.parent.mkdir(parents=True)
+                path.write_text(text, encoding="utf-8")
+            manager = self.manager(root, {})
+            manager.enable("sway")
+            manager.enable("niri")
+            real_write = manager._write_config
+            counts: dict[Path, int] = {}
+
+            def flaky(target, content, mode):
+                counts[target] = counts.get(target, 0) + 1
+                if target == niri.resolve() and counts[target] == 1:
+                    raise OSError("niri write failed")
+                if target == sway.resolve() and counts[target] == 2:
+                    raise OSError("sway restore failed")
+                return real_write(target, content, mode)
+
+            with patch.object(
+                manager, "_write_config", side_effect=flaky
+            ):
+                with self.assertRaises(
+                    AutostartRollbackError
+                ) as raised:
+                    manager.disable()
+            message = str(raised.exception)
+            self.assertIn("niri write failed", message)
+            self.assertIn("incomplete autostart rollback", message)
+            self.assertIn("sway restore failed", message)
+
+    def test_snapshot_restores_absence_and_mode(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
+            root = Path(tmp)
+            manager = self.manager(root, {})
+            directory = root / "config" / "niri"
+            directory.mkdir(parents=True)
+            missing = directory / "config.kdl"
+            snapshot = manager._snapshot_file(missing)
+            self.assertFalse(snapshot.existed)
+            manager._write_config(missing, "created\n", 0o600)
+            self.assertTrue(missing.exists())
+            manager._restore_snapshot(snapshot)
+            self.assertFalse(missing.exists())
+
+            existing = directory / "existing.kdl"
+            existing.write_text("original\n", encoding="utf-8")
+            os.chmod(existing, 0o640)
+            snapshot = manager._snapshot_file(existing)
+            self.assertTrue(snapshot.existed)
+            manager._write_config(existing, "changed\n", 0o600)
+            self.assertEqual(
+                stat.S_IMODE(existing.stat().st_mode), 0o600
+            )
+            manager._restore_snapshot(snapshot)
+            self.assertEqual(
+                existing.read_text(encoding="utf-8"), "original\n"
+            )
+            self.assertEqual(
+                stat.S_IMODE(existing.stat().st_mode), 0o640
+            )
 
 
 if __name__ == "__main__":
