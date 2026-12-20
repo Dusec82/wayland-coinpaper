@@ -152,15 +152,29 @@ class RenderEngine:
     def _sync_auto_time(self) -> None:
         if not self._auto_time or self._released or self._stage is None:
             return
-        value = time.time() * 1000.0
+        self._apply_auto_time(time.time() * 1000.0)
+
+    def _apply_auto_time(self, value: float) -> None:
         self._time_ms = value
         self._stage.setProperty("now", value)
 
-    def refresh_time(self) -> float:
-        """Update the automatic wall clock and return milliseconds."""
+    def refresh_time(self, time_ms: float | None = None) -> float:
+        """Update the automatic wall clock once and return milliseconds."""
         self._require_active()
-        self._sync_auto_time()
+        if self._auto_time:
+            value = (
+                time.time() * 1000.0
+                if time_ms is None
+                else float(time_ms)
+            )
+            if not math.isfinite(value):
+                raise ValueError("time_ms must be finite")
+            self._apply_auto_time(value)
         return self._time_ms
+
+    @property
+    def released(self) -> bool:
+        return self._released
 
     @property
     def surface(self) -> QQuickView | None:
@@ -253,7 +267,6 @@ class RenderEngine:
         """Return observable scene and geometry values for checks/adapters."""
         if self._released or self._stage is None:
             return {"released": True, "paused": self._paused}
-        self._sync_auto_time()
         stage = self._stage
         front = stage.property("front")
         front_item = None

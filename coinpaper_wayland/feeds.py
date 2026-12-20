@@ -20,6 +20,7 @@ from .core import load_core_quotes
 CACHE_DIR_NAME = "coinpaper-wayland"
 DEFAULT_REFRESH_SECONDS = 60.0
 DEFAULT_FETCH_TIMEOUT = 30.0
+DEFAULT_STOP_GRACE = 0.5
 QuoteCommandBuilder = Callable[[str, str, Path], list[str]]
 
 
@@ -100,6 +101,7 @@ class _QuoteChannel:
         self._thread.start()
 
     def stop(self) -> None:
+        """Request non-blocking stop; a reaper escalates if needed."""
         self._stop.set()
         with self._lock:
             process = self._process
@@ -108,18 +110,11 @@ class _QuoteChannel:
                 process.terminate()
             except OSError:
                 pass
-        if self._thread.is_alive() and self._thread is not threading.current_thread():
-            self._thread.join(timeout=1.0)
-        if self._thread.is_alive():
-            with self._lock:
-                process = self._process
-            if process is not None and process.poll() is None:
-                try:
-                    process.kill()
-                except OSError:
-                    pass
-            if self._thread is not threading.current_thread():
-                self._thread.join(timeout=2.0)
+        if (
+            self._thread is not threading.current_thread()
+            and (self._thread.is_alive() or process is not None)
+        ):
+            self.service._schedule_reap(self)
 
     def alive(self) -> bool:
         return self._thread.is_alive()
@@ -163,6 +158,7 @@ class QuoteService:
         refresh_interval: float = DEFAULT_REFRESH_SECONDS,
         command_builder: QuoteCommandBuilder | None = None,
         fetch_timeout: float = DEFAULT_FETCH_TIMEOUT,
+        stop_grace: float = DEFAULT_STOP_GRACE,
         python: str = sys.executable,
     ) -> None:
         self._core_dir = Path(core_dir)
@@ -173,8 +169,12 @@ class QuoteService:
         timeout = float(fetch_timeout)
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("fetch_timeout must be positive and finite")
+        grace = float(stop_grace)
+        if not math.isfinite(grace) or grace < 0:
+            raise ValueError("stop_grace must be a non-negative finite number")
         self.refresh_interval = interval
         self.fetch_timeout = timeout
+        self.stop_grace = grace
         self._python = python
         self._cache_dir = (
             Path(cache_dir) if cache_dir is not None else default_cache_dir()
@@ -182,6 +182,9 @@ class QuoteService:
         self._cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._command_builder = command_builder
         self._lock = threading.RLock()
+        self._retire_cond = threading.Condition()
+        self._retired: dict[_QuoteChannel, float] = {}
+        self._reaper_thread: threading.Thread | None = None
         self._events: queue.Queue[_QuoteEvent] = queue.Queue()
         self._channels: dict[QuoteKey, _QuoteChannel] = {}
         self._subscriptions: dict[str, _SubscriptionState] = {}
@@ -257,6 +260,58 @@ class QuoteService:
                 source=source,
             )
         )
+
+    def _schedule_reap(self, channel: _QuoteChannel) -> None:
+        """Schedule non-blocking kill/escalation for a stopping channel."""
+        with self._retire_cond:
+            self._retired[channel] = time.monotonic() + self.stop_grace
+            if (
+                self._reaper_thread is None
+                or not self._reaper_thread.is_alive()
+            ):
+                self._reaper_thread = threading.Thread(
+                    target=self._reap_loop,
+                    name="coinpaper-quote-reaper",
+                    daemon=True,
+                )
+                self._reaper_thread.start()
+            self._retire_cond.notify()
+
+    def _reap_loop(self) -> None:
+        while True:
+            due: list[_QuoteChannel] = []
+            with self._retire_cond:
+                while not self._retired:
+                    if self._closed:
+                        return
+                    self._retire_cond.wait()
+                now = time.monotonic()
+                earliest = min(self._retired.values())
+                if earliest > now:
+                    self._retire_cond.wait(earliest - now)
+                    continue
+                due = [
+                    channel
+                    for channel, deadline in self._retired.items()
+                    if deadline <= now
+                ]
+            for channel in due:
+                with channel._lock:
+                    process = channel._process
+                if process is not None and process.poll() is None:
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
+                alive = channel.alive() or (
+                    process is not None and process.poll() is None
+                )
+                with self._retire_cond:
+                    if channel in self._retired:
+                        if alive:
+                            self._retired[channel] = time.monotonic() + 0.2
+                        else:
+                            del self._retired[channel]
 
     def _fetch_channel(self, channel: _QuoteChannel) -> None:
         key = channel.key
@@ -491,6 +546,8 @@ class QuoteService:
             self._subscriptions.clear()
         for channel in channels:
             channel.stop()
+        with self._retire_cond:
+            self._retire_cond.notify_all()
         while True:
             try:
                 self._events.get_nowait()

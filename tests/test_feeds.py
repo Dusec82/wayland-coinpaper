@@ -271,6 +271,45 @@ class QuoteServiceTests(unittest.TestCase):
             service2.close()
         wait_pids_gone(self.sim_pids(control2))
 
+    def test_channel_stop_is_nonblocking_and_escalates(self) -> None:
+        workspace = self.root / "nonblocking"
+        workspace.mkdir(parents=True)
+        pidfile = workspace / "child.pid"
+        script = (
+            "import os, signal, time; "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            f"open({str(pidfile)!r}, 'w').write(str(os.getpid())); "
+            "time.sleep(30)"
+        )
+
+        def builder(symbol, period, cache_dir):
+            return [sys.executable, "-c", script]
+
+        service = QuoteService(
+            self.core_dir,
+            cache_dir=workspace / "cache",
+            refresh_interval=3600.0,
+            command_builder=builder,
+            fetch_timeout=30.0,
+            stop_grace=0.1,
+        )
+        pid = None
+        try:
+            service.subscribe("A", "BTC", "24H", lambda snap: None)
+            wait_until(pidfile.is_file)
+            pid = int(pidfile.read_text(encoding="utf-8"))
+            self.assertTrue(Path(f"/proc/{pid}").exists())
+            started = time.monotonic()
+            self.assertTrue(service.unsubscribe("A"))
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 0.2)
+            self.assertEqual(service.active_channels(), [])
+            wait_pids_gone({pid}, timeout=3.0)
+        finally:
+            service.close()
+            if pid is not None:
+                wait_pids_gone({pid}, timeout=3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

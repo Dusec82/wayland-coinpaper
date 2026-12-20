@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -127,7 +128,7 @@ class DisplaySession:
                 return
             if self._entries.get(name) is not entry:
                 return
-            if entry.engine.state().get("released"):
+            if entry.engine.released:
                 return
             if (
                 snapshot.get("symbol") != self.asset(name)
@@ -254,8 +255,8 @@ class DisplaySession:
         self._time_ms = value
         for entry in list(self._entries.values()):
             try:
-                if not entry.engine.state().get("released"):
-                    entry.engine.refresh_time()
+                if not entry.engine.released:
+                    entry.engine.refresh_time(value)
             except RuntimeError:
                 pass
 
@@ -267,10 +268,12 @@ class DisplaySession:
     def set_time(self, time_ms: float) -> None:
         """Update engine clocks for all active screens."""
         value = float(time_ms)
+        if not math.isfinite(value):
+            raise ValueError("time_ms must be finite")
         self._auto_time = False
         self._time_ms = value
         for entry in list(self._entries.values()):
-            if not entry.engine.state().get("released"):
+            if not entry.engine.released:
                 entry.engine.set_time(value)
 
     def select_scene(self, name: str, scene: str) -> str:

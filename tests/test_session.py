@@ -45,6 +45,8 @@ class FakeEngine:
         self._released = False
         self._data = None
         self.clears = 0
+        self.state_calls = 0
+        self.refresh_calls = 0
         self.set_scene_calls: list[str] = []
         self.scene_history = [scene]
         FakeEngine.created.append(self)
@@ -56,10 +58,19 @@ class FakeEngine:
         self._data = None
         self.clears += 1
 
-    def refresh_time(self) -> float:
+    def refresh_time(self, time_ms=None) -> float:
+        self.refresh_calls += 1
         if self.auto_time:
-            self.time_ms = time.time() * 1000.0
+            self.time_ms = (
+                time.time() * 1000.0
+                if time_ms is None
+                else float(time_ms)
+            )
         return self.time_ms
+
+    @property
+    def released(self) -> bool:
+        return self._released
 
     def set_time(self, time_ms: float) -> None:
         self.auto_time = False
@@ -71,6 +82,7 @@ class FakeEngine:
         self.scene_history.append(scene)
 
     def state(self):
+        self.state_calls += 1
         return {
             "released": self._released,
             "scene": self.scene,
@@ -359,8 +371,14 @@ class DisplaySessionTests(unittest.TestCase):
         with patch(
             "coinpaper_wayland.session.time.time", return_value=1060.0
         ):
+            refresh_before = entry.engine.refresh_calls
+            state_before = entry.engine.state_calls
             session.poll()
             self.assertEqual(entry.engine.time_ms, 1060.0 * 1000.0)
+            self.assertEqual(
+                entry.engine.refresh_calls, refresh_before + 1
+            )
+            self.assertEqual(entry.engine.state_calls, state_before)
         with patch(
             "coinpaper_wayland.session.time.time", return_value=2000.0
         ):
