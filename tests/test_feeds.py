@@ -473,12 +473,13 @@ finally:
             service.close()
             wait_pids_gone(self.sim_pids(control))
 
-    def test_refresh_accepts_cache_when_system_clock_steps_back(self) -> None:
+    def test_refresh_rejects_future_cache_like_core(self) -> None:
         future = int(time.time()) + 3600
         service, _sim, control = self.make_service(
             "clock-skew", refresh=3600.0
         )
         snapshots: list[dict] = []
+        statuses: list[str] = []
         try:
             control.write_text(
                 json.dumps(
@@ -494,18 +495,27 @@ finally:
                 ),
                 encoding="utf-8",
             )
-            service.subscribe("A", "BTC", "24H", snapshots.append)
+            service.subscribe(
+                "A",
+                "BTC",
+                "24H",
+                snapshots.append,
+                status_callback=statuses.append,
+            )
             wait_until(
                 lambda: service.channel_state("BTC", "24H")[
-                    "success_count"
+                    "failure_count"
                 ]
                 >= 1
             )
-            wait_until(lambda: (service.poll(), snapshots)[1])
+            service.poll()
             state = service.channel_state("BTC", "24H")
-            self.assertIsNone(state["last_error"])
-            self.assertEqual(state["end"], future)
-            self.assertEqual(snapshots[-1]["end"], future)
+            self.assertEqual(state["success_count"], 0)
+            self.assertIn("cache is missing or invalid", state["last_error"])
+            self.assertEqual(statuses, ["unavailable"])
+            self.assertEqual(snapshots, [])
+            self.assertIsNone(service.cached("BTC", "24H"))
+            self.assertTrue(state["thread_alive"])
         finally:
             service.close()
             wait_pids_gone(self.sim_pids(control))

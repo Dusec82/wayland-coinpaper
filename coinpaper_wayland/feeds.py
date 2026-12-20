@@ -246,15 +246,11 @@ class QuoteService:
         self.validate_period(period)
         return self._quotes.cache_path(self._cache_dir, symbol, period)
 
-    def _read_cache(
-        self, key: QuoteKey, *, now: float | None = None
-    ) -> dict[str, Any] | None:
+    def _read_cache(self, key: QuoteKey) -> dict[str, Any] | None:
         target = self._quotes.cache_path(
             self._cache_dir, key.symbol, key.period
         )
-        return self._quotes.read_cache(
-            target, key.symbol, key.period, now
-        )
+        return self._quotes.read_cache(target, key.symbol, key.period)
 
     def cached(self, symbol: str, period: str) -> dict[str, Any] | None:
         """Read a validated snapshot from the Wayland cache without network."""
@@ -429,9 +425,7 @@ class QuoteService:
                 or data.get("period") != key.period
             ):
                 raise ValueError("Core quote refresh returned another pair")
-            stored = self._read_cache(
-                key, now=max(time.time(), float(data["end"]))
-            )
+            stored = self._read_cache(key)
             if stored is None:
                 raise ValueError("Core cache is missing or invalid after refresh")
             snapshot = (
