@@ -520,6 +520,62 @@ finally:
             service.close()
             wait_pids_gone(self.sim_pids(control))
 
+    def test_refresh_uses_validated_cache_over_newer_stdout(self) -> None:
+        first, _sim, control = self.make_service("divergence", refresh=3600.0)
+        initial: list[dict] = []
+        try:
+            cache_dir = first.cache_path("BTC", "24H").parent
+            first.subscribe("A", "BTC", "24H", initial.append)
+            wait_until(
+                lambda: first.channel_state("BTC", "24H")[
+                    "success_count"
+                ]
+                >= 1
+            )
+            wait_until(lambda: (first.poll(), initial)[1])
+            base_snapshot = initial[-1]
+            self.assertEqual(base_snapshot["end"], BASE_TIME)
+        finally:
+            first.close()
+        wait_pids_gone(self.sim_pids(control))
+
+        future_snapshot = dict(base_snapshot)
+        future_snapshot["end"] = BASE_TIME + 3600
+        payload = json.dumps(future_snapshot, separators=(",", ":"))
+
+        def divergent_builder(symbol, period, cache_dir):
+            return [
+                sys.executable,
+                "-c",
+                f"print({payload!r})",
+            ]
+
+        second = QuoteService(
+            self.core_dir,
+            cache_dir=cache_dir,
+            refresh_interval=3600.0,
+            command_builder=divergent_builder,
+            fetch_timeout=10.0,
+        )
+        updates: list[dict] = []
+        try:
+            second.subscribe("A", "BTC", "24H", updates.append)
+            second.poll()
+            updates.clear()
+            wait_until(
+                lambda: second.channel_state("BTC", "24H")[
+                    "success_count"
+                ]
+                >= 1
+            )
+            wait_until(lambda: second.poll() >= 1)
+            state = second.channel_state("BTC", "24H")
+            self.assertIsNone(state["last_error"])
+            self.assertEqual(state["end"], BASE_TIME)
+            self.assertEqual(updates[-1]["end"], BASE_TIME)
+            self.assertEqual(second.snapshot("BTC", "24H")["end"], BASE_TIME)
+        finally:
+            second.close()
 
 if __name__ == "__main__":
     unittest.main()

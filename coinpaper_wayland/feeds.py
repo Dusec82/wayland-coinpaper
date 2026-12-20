@@ -428,11 +428,7 @@ class QuoteService:
             stored = self._read_cache(key)
             if stored is None:
                 raise ValueError("Core cache is missing or invalid after refresh")
-            snapshot = (
-                stored
-                if int(stored["end"]) >= int(data["end"])
-                else data
-            )
+            snapshot = stored
             with channel._lock:
                 channel.snapshot = snapshot
                 channel.success_count += 1
