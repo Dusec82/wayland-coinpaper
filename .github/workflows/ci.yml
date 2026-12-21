@@ -1,0 +1,141 @@
+name: CI
+
+"on":
+  push:
+    branches:
+      - develop
+      - main
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-provenance:
+    name: Core provenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}/wayland-coinpaper
+    steps:
+      - name: Checkout Coinpaper Wayland
+        uses: actions/checkout@v4
+        with:
+          path: wayland-coinpaper
+          persist-credentials: false
+      - name: Checkout pinned Coinpaper Core
+        uses: actions/checkout@v4
+        with:
+          repository: Dusec82/coinpaper-core
+          ref: v0.1.1
+          path: coinpaper-core
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check Core lock, provenance and W3 compatibility
+        run: |
+          set -euo pipefail
+          bash tools/check-core.sh --core-repo "$GITHUB_WORKSPACE/coinpaper-core"
+
+  verify:
+    name: Tests, release kit and isolated install flow
+    needs: core-provenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: archlinux:latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    steps:
+      - name: Install Python, Qt 6.12, PySide6, Layer Shell Qt and build tools
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm --needed \
+            git python pyside6 qt6-base qt6-declarative qt6-wayland \
+            layer-shell-qt gcc pkgconf binutils unzip sqlite grep
+      - name: Verify Qt 6.12, Qt_6.12 symbol and Layer Shell Qt
+        run: |
+          set -euo pipefail
+          pacman -Q python pyside6 qt6-base qt6-declarative qt6-wayland \
+            layer-shell-qt gcc pkgconf binutils git unzip sqlite grep
+          python3 -B - <<'PY'
+          import PySide6
+          from PySide6 import QtCore
+
+          print(f"PySide6 {PySide6.__version__}, Qt {QtCore.qVersion()}")
+          if not PySide6.__version__.startswith("6.12."):
+              raise SystemExit(
+                  f"PySide6 6.12.x is required in CI, got {PySide6.__version__}"
+              )
+          if not QtCore.qVersion().startswith("6.12."):
+              raise SystemExit(
+                  f"Qt 6.12.x runtime is required in CI, got {QtCore.qVersion()}"
+              )
+          PY
+          test -e /usr/lib/libQt6Core.so.6
+          readelf --version-info /usr/lib/libQt6Core.so.6 \
+            | grep -Fq 'Qt_6.12'
+          test -e /usr/lib/libLayerShellQtInterface.so.6
+          echo "Qt 6.12 ABI symbol Qt_6.12 and Layer Shell Qt verified"
+      - name: Checkout Coinpaper Wayland
+        uses: actions/checkout@v4
+        with:
+          path: wayland-coinpaper
+          persist-credentials: false
+      - name: Checkout pinned Coinpaper Core
+        uses: actions/checkout@v4
+        with:
+          repository: Dusec82/coinpaper-core
+          ref: v0.1.1
+          path: coinpaper-core
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare isolated Qt runtime directory
+        run: |
+          set -euo pipefail
+          runtime_dir=$(mktemp -d)
+          chmod 700 "$runtime_dir"
+          echo "XDG_RUNTIME_DIR=$runtime_dir" >> "$GITHUB_ENV"
+      - name: Check Python syntax
+        working-directory: ${{ github.workspace }}/wayland-coinpaper
+        run: |
+          set -euo pipefail
+          python3 -B -m compileall -q -f \
+            coinpaper_wayland tests tools install.py launch.py
+      - name: Run unit and regression tests
+        working-directory: ${{ github.workspace }}/wayland-coinpaper
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s tests -v
+      - name: Build release installation kit
+        working-directory: ${{ github.workspace }}/wayland-coinpaper
+        run: |
+          set -euo pipefail
+          python3 -B tools/build-install-kit.py \
+            --core-repo "$GITHUB_WORKSPACE/coinpaper-core"
+      - name: Verify archive composition, licenses, SHA-256 and reproducibility
+        working-directory: ${{ github.workspace }}/wayland-coinpaper
+        run: |
+          set -euo pipefail
+          archive=$(python3 -B -c 'from coinpaper_wayland.delivery import KIT_NAME, KIT_VERSION; print(f"{KIT_NAME}-install-{KIT_VERSION}.zip")')
+          (cd dist && sha256sum -c "${archive}.sha256")
+          python3 -B tools/check-release-kit.py \
+            --core-repo "$GITHUB_WORKSPACE/coinpaper-core"
+      - name: Isolated install, update and uninstall tests
+        working-directory: ${{ github.workspace }}/wayland-coinpaper
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest \
+            tests.test_install tests.test_update tests.test_uninstall -v
