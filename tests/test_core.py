@@ -22,6 +22,7 @@ from coinpaper_wayland.core import (
     CoreExportError,
     export_core,
     load_core_lock,
+    verify_selected_bundled_core,
     verify_exported_runtime,
 )
 
@@ -213,6 +214,26 @@ class CoreExportTests(unittest.TestCase):
         self.assertTrue(alias.is_symlink())
         self.assertFalse((workdir / "other" / "core").exists())
         verify_exported_runtime(lexical_core, self.lock)
+
+    def test_verify_selected_bundled_core_rejects_dotdot(self) -> None:
+        root = self.root / "selected-bundled-dotdot"
+        root.mkdir()
+        shutil.copytree(
+            self.export_dir, root / "core", symlinks=True
+        )
+        (root / "install.json").write_text("{}\n", encoding="utf-8")
+        shutil.copy2(CORE_LOCK_PATH, root / "core.lock")
+        other_sub = root / "other" / "sub"
+        other_sub.mkdir(parents=True)
+        alias = root / "alias"
+        os.symlink(other_sub, alias, target_is_directory=True)
+        with self.assertRaisesRegex(CoreExportError, r"\.\."):
+            verify_selected_bundled_core(alias / ".." / "core", root)
+        self.assertFalse((root / "other" / "core").exists())
+        self.assertEqual(
+            verify_selected_bundled_core(root / "core", root),
+            root / "core",
+        )
 
     def test_export_rejects_dotdot_without_side_effects(self) -> None:
         workdir = self.root / "export-dotdot"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import stat
@@ -482,6 +483,159 @@ class InstallKitTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_rollback_preserves_foreign_files_and_reports_incomplete(
+        self,
+    ) -> None:
+        base = self.root / "foreign-rollback"
+        base.mkdir()
+        kit = self.extract_kit(base)
+        env = self.base_env(base)
+        target_dir = Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+
+        def fail_symlink(source, target):
+            (target_dir / "foreign.txt").write_bytes(b"foreign data\n")
+            (target_dir / "install.json").write_bytes(b"modified\n")
+            raise OSError("launcher link failed")
+
+        with patch.object(
+            installer.os, "symlink", side_effect=fail_symlink
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.install_kit(
+                    kit,
+                    env=env,
+                    output=lambda message: None,
+                )
+        message = str(raised.exception)
+        self.assertIn("launcher link failed", message)
+        self.assertIn("incomplete rollback", message)
+        self.assertIn("foreign.txt", message)
+        self.assertIn("install.json", message)
+        self.assertTrue(target_dir.is_dir())
+        self.assertEqual(
+            (target_dir / "foreign.txt").read_bytes(), b"foreign data\n"
+        )
+        self.assertEqual(
+            (target_dir / "install.json").read_bytes(), b"modified\n"
+        )
+        self.assertEqual(
+            sorted(path.name for path in target_dir.iterdir()),
+            ["foreign.txt", "install.json"],
+        )
+        self.assertFalse(
+            (
+                Path(env["HOME"])
+                / ".local"
+                / "bin"
+                / "coinpaper-wayland"
+            ).exists()
+        )
+
+    def test_installer_rejects_dotdot_xdg_path_without_side_effects(
+        self,
+    ) -> None:
+        base = self.root / "dotdot-install"
+        base.mkdir()
+        kit = self.extract_kit(base)
+        env = self.base_env(base)
+        home = Path(env["HOME"])
+        other_sub = home / "other" / "sub"
+        other_sub.mkdir(parents=True)
+        alias = home / "alias"
+        os.symlink(other_sub, alias, target_is_directory=True)
+        sway = base / "config" / "sway" / "config"
+        sway.parent.mkdir(parents=True)
+        sway.write_bytes(b"# user sway\n")
+        env["XDG_DATA_HOME"] = str(alias / ".." / "data")
+        result = self.run_installer(kit, env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("..", result.stderr)
+        self.assertFalse((home / "data").exists())
+        self.assertFalse((home / "other" / "data").exists())
+        self.assertFalse((base / "data" / "coinpaper-wayland").exists())
+        self.assertFalse(
+            (home / ".local" / "bin" / "coinpaper-wayland").exists()
+        )
+        self.assertEqual(sway.read_bytes(), b"# user sway\n")
+
+    def test_build_replaces_symlinked_outputs_without_touching_targets(
+        self,
+    ) -> None:
+        output = self.root / "symlink-output"
+        output.mkdir()
+        victims = self.root / "victims"
+        victims.mkdir()
+        archive_victim = victims / "archive-target"
+        checksum_victim = victims / "checksum-target"
+        temp_victim = victims / "temp-target"
+        archive_victim.write_bytes(b"keep archive target\n")
+        checksum_victim.write_bytes(b"keep checksum target\n")
+        temp_victim.write_bytes(b"keep temp target\n")
+        archive_path = output / ARCHIVE_NAME
+        checksum_path = output / f"{ARCHIVE_NAME}.sha256"
+        predictable_temp = output / f".{ARCHIVE_NAME}.{os.getpid()}.tmp"
+        archive_path.symlink_to(archive_victim)
+        checksum_path.symlink_to(checksum_victim)
+        predictable_temp.symlink_to(temp_victim)
+        spec = importlib.util.spec_from_file_location(
+            "build_install_kit_test", BUILD_SCRIPT
+        )
+        self.assertIsNotNone(spec)
+        loader = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(loader)
+        loader.build_kit(CORE_REPO, output)
+        self.assertEqual(
+            archive_victim.read_bytes(), b"keep archive target\n"
+        )
+        self.assertEqual(
+            checksum_victim.read_bytes(), b"keep checksum target\n"
+        )
+        self.assertEqual(temp_victim.read_bytes(), b"keep temp target\n")
+        self.assertTrue(archive_path.is_file())
+        self.assertFalse(archive_path.is_symlink())
+        self.assertTrue(checksum_path.is_file())
+        self.assertFalse(checksum_path.is_symlink())
+        self.assertEqual(
+            checksum_path.read_text(encoding="utf-8"),
+            f"{sha256_file(archive_path)}  {ARCHIVE_NAME}\n",
+        )
+        self.assertEqual(
+            [
+                path.name
+                for path in output.iterdir()
+                if path.name.endswith(".tmp")
+            ],
+            [predictable_temp.name],
+        )
+
+    def test_installer_precheck_rejects_corrupted_delivery_before_import(
+        self,
+    ) -> None:
+        base = self.root / "corrupted-delivery"
+        base.mkdir()
+        kit = self.extract_kit(base)
+        env = self.base_env(base)
+        sway = base / "config" / "sway" / "config"
+        sway.parent.mkdir(parents=True)
+        sway.write_bytes(b"# user sway\n")
+        delivery = kit / "coinpaper_wayland" / "delivery.py"
+        delivery.write_text(
+            delivery.read_text(encoding="utf-8")
+            + "\nthis is not valid python :(\n",
+            encoding="utf-8",
+        )
+        result = self.run_installer(kit, env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("integrity", result.stderr.lower())
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("SyntaxError", result.stderr)
+        self.assertEqual(sway.read_bytes(), b"# user sway\n")
+        install_dir = Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+        launcher = Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
+        self.assertFalse(install_dir.exists())
+        self.assertFalse(launcher.exists())
 
 
 if __name__ == "__main__":

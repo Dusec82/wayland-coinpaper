@@ -6,13 +6,12 @@ import argparse
 import json
 import os
 import shlex
-import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .delivery import (
@@ -40,24 +39,39 @@ class InstallError(RuntimeError):
     """Raised when the standalone install cannot be completed safely."""
 
 
-def _absolute_path(value: str | os.PathLike[str]) -> Path:
-    path = Path(value).expanduser()
+def _absolute_path(
+    value: str | os.PathLike[str], label: str = "path"
+) -> Path:
+    path = _reject_dotdot(value, label)
     if not path.is_absolute():
         path = Path.cwd() / path
     return Path(os.path.abspath(str(path)))
 
 
+def _reject_dotdot(
+    value: str | os.PathLike[str], label: str
+) -> Path:
+    path = Path(value).expanduser()
+    if ".." in path.parts:
+        raise InstallError(
+            f"{label} must not contain '..': {value}"
+        )
+    return path
+
+
 def _home(env: Mapping[str, str]) -> Path:
     value = env.get("HOME", "").strip()
     if value:
-        return _absolute_path(value)
+        return _absolute_path(value, "HOME")
     return _absolute_path(Path.home())
 
 
 def _data_base(env: Mapping[str, str]) -> Path:
     value = env.get("XDG_DATA_HOME", "").strip()
-    if value and Path(value).is_absolute():
-        return Path(value)
+    if value:
+        data_home = _reject_dotdot(value, "XDG_DATA_HOME")
+        if data_home.is_absolute():
+            return data_home
     return _home(env) / ".local" / "share"
 
 
@@ -74,7 +88,9 @@ def launcher_path(env: Mapping[str, str]) -> Path:
 
 
 def _check_existing_components(path: Path, label: str) -> None:
-    absolute = Path(os.path.abspath(path))
+    absolute = Path(
+        os.path.abspath(str(_reject_dotdot(path, label)))
+    )
     anchor = Path(absolute.anchor) if absolute.anchor else Path(".")
     parts = absolute.parts[1:] if absolute.anchor else absolute.parts
     current = anchor
@@ -223,44 +239,170 @@ def _copy_verified_kit(
     os.chmod(target, 0o644)
 
 
+def _expected_directories(files: Mapping[str, str]) -> set[str]:
+    directories: set[str] = set()
+    for name in files:
+        parent = PurePosixPath(name).parent
+        while parent != PurePosixPath("."):
+            directories.add(parent.as_posix())
+            parent = parent.parent
+    return directories
+
+
+def _remove_owned_tree(
+    root: Path,
+    expected_files: Mapping[str, str],
+    expected_dirs: set[str],
+) -> list[str]:
+    """Remove only verified files from this installation and preserve others."""
+    errors: list[str] = []
+    root = Path(root)
+    if not _path_exists(root):
+        return errors
+    try:
+        root_info = os.lstat(root)
+    except OSError as error:
+        return [f"{root}: {error}"]
+    if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
+        return [f"{root}: unexpected path preserved"]
+    actual_files: dict[str, Path] = {}
+    actual_dirs: set[str] = set()
+
+    def walk(directory: Path, prefix: str) -> None:
+        try:
+            with os.scandir(directory) as iterator:
+                entries = sorted(iterator, key=lambda item: item.name)
+        except OSError as error:
+            errors.append(f"{directory}: {error}")
+            return
+        for entry in entries:
+            path = Path(entry.path)
+            relative = f"{prefix}/{entry.name}" if prefix else entry.name
+            try:
+                info = os.lstat(path)
+            except OSError as error:
+                errors.append(f"{path}: {error}")
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                errors.append(f"{path}: symbolic link preserved")
+            elif stat.S_ISDIR(info.st_mode):
+                if relative in expected_dirs:
+                    actual_dirs.add(relative)
+                    walk(path, relative)
+                else:
+                    errors.append(
+                        f"{path}: unexpected directory preserved"
+                    )
+            elif stat.S_ISREG(info.st_mode):
+                actual_files[relative] = path
+            else:
+                errors.append(f"{path}: special file preserved")
+
+    walk(root, "")
+    removable: list[Path] = []
+    for relative, path in sorted(actual_files.items()):
+        expected_hash = expected_files.get(relative)
+        if expected_hash is None:
+            errors.append(f"{path}: unexpected file preserved")
+            continue
+        try:
+            data = read_regular_file(path, f"installed file {relative}")
+        except DeliveryError as error:
+            errors.append(f"{path}: preserved ({error})")
+            continue
+        if sha256_bytes(data) != expected_hash:
+            errors.append(f"{path}: modified file preserved")
+            continue
+        removable.append(path)
+    for path in removable:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+    for relative in sorted(
+        actual_dirs,
+        key=lambda item: (len(PurePosixPath(item).parts), item),
+        reverse=True,
+    ):
+        path = root / relative
+        try:
+            os.rmdir(path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            errors.append(f"{path}: directory retained ({error})")
+    try:
+        os.rmdir(root)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        errors.append(f"{root}: directory retained ({error})")
+    return errors
+
+
+def _remove_launcher(
+    launcher: Path, expected_target: str
+) -> list[str]:
+    try:
+        info = os.lstat(launcher)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        return [f"{launcher}: {error}"]
+    if not stat.S_ISLNK(info.st_mode):
+        return [f"{launcher}: unexpected non-symlink preserved"]
+    try:
+        target = os.readlink(launcher)
+    except OSError as error:
+        return [f"{launcher}: {error}"]
+    if target != expected_target:
+        return [f"{launcher}: changed symbolic link preserved"]
+    try:
+        os.unlink(launcher)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        return [f"{launcher}: {error}"]
+    return []
+
+
 def _remove_install_artifacts(
     launcher: Path,
+    expected_launcher_target: str,
     launcher_created: bool,
     installed_dir: Path | None,
     staging: Path | None,
     created_dirs: list[Path],
+    expected_files: Mapping[str, str],
+    expected_dirs: set[str],
 ) -> list[str]:
     errors: list[str] = []
     if launcher_created:
-        try:
-            os.unlink(launcher)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            errors.append(f"{launcher}: {error}")
+        errors.extend(
+            _remove_launcher(launcher, expected_launcher_target)
+        )
     if installed_dir is not None and _path_exists(installed_dir):
-        if installed_dir.is_symlink() or not installed_dir.is_dir():
-            errors.append(
-                f"{installed_dir}: unexpected path during rollback"
+        errors.extend(
+            _remove_owned_tree(
+                installed_dir, expected_files, expected_dirs
             )
-        else:
-            try:
-                shutil.rmtree(installed_dir)
-            except OSError as error:
-                errors.append(f"{installed_dir}: {error}")
+        )
     if staging is not None and _path_exists(staging):
-        if staging.is_symlink() or not staging.is_dir():
-            errors.append(f"{staging}: unexpected staging path")
-        else:
-            try:
-                shutil.rmtree(staging)
-            except OSError as error:
-                errors.append(f"{staging}: {error}")
+        errors.extend(
+            _remove_owned_tree(staging, expected_files, expected_dirs)
+        )
     for directory in reversed(created_dirs):
         try:
             os.rmdir(directory)
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError as error:
+            if _path_exists(directory):
+                errors.append(
+                    f"{directory}: created directory retained ({error})"
+                )
     return errors
 
 
@@ -275,12 +417,49 @@ def install_kit(
     root = Path(kit_root)
     manifest = verify_kit(root)
     target_dir, launcher_dir, launcher = _check_targets(values)
-    selected_python = _absolute_path(python or sys.executable)
+    selected_python = _absolute_path(
+        python or sys.executable, "Python path"
+    )
     if not selected_python.is_file():
         raise InstallError(
             f"selected Python interpreter not found: {selected_python}"
         )
     versions = _probe_python(selected_python, values)
+    manifest_bytes = read_regular_file(
+        root / MANIFEST_NAME, "kit manifest"
+    )
+    wrapper_bytes = _wrapper_script(selected_python).encode("utf-8")
+    metadata = {
+        "schema": 1,
+        "kit": KIT_NAME,
+        "kit_version": manifest["kit_version"],
+        "python": str(selected_python),
+        "pyside6": versions["pyside6"],
+        "qt": versions["qt"],
+        "core": {
+            "tag": manifest["core"]["tag"],
+            "commit": manifest["core"]["commit"],
+        },
+        "manifest_sha256": sha256_bytes(manifest_bytes),
+    }
+    metadata_bytes = (
+        json.dumps(
+            metadata,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    ).encode("utf-8")
+    expected_files = {
+        entry["path"]: entry["sha256"]
+        for entry in manifest["files"]
+    }
+    expected_files[MANIFEST_NAME] = sha256_bytes(manifest_bytes)
+    expected_files[LAUNCHER_NAME] = sha256_bytes(wrapper_bytes)
+    expected_files[INSTALL_METADATA_NAME] = sha256_bytes(metadata_bytes)
+    expected_dirs = _expected_directories(expected_files)
+    expected_launcher_target = str(target_dir / LAUNCHER_NAME)
 
     created_dirs: list[Path] = []
     staging: Path | None = None
@@ -303,37 +482,10 @@ def install_kit(
             ) from error
         _copy_verified_kit(root, staging, manifest)
         wrapper = staging / LAUNCHER_NAME
-        wrapper.write_text(
-            _wrapper_script(selected_python),
-            encoding="utf-8",
-        )
+        wrapper.write_bytes(wrapper_bytes)
         os.chmod(wrapper, 0o755)
-        metadata = {
-            "schema": 1,
-            "kit": KIT_NAME,
-            "kit_version": manifest["kit_version"],
-            "python": str(selected_python),
-            "pyside6": versions["pyside6"],
-            "qt": versions["qt"],
-            "core": {
-                "tag": manifest["core"]["tag"],
-                "commit": manifest["core"]["commit"],
-            },
-            "manifest_sha256": sha256_bytes(
-                read_regular_file(root / MANIFEST_NAME, "kit manifest")
-            ),
-        }
         metadata_path = staging / INSTALL_METADATA_NAME
-        metadata_path.write_text(
-            json.dumps(
-                metadata,
-                ensure_ascii=False,
-                indent=2,
-                sort_keys=True,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        metadata_path.write_bytes(metadata_bytes)
         os.chmod(metadata_path, 0o644)
         from .core import verify_exported_runtime
 
@@ -351,7 +503,7 @@ def install_kit(
             )
         try:
             os.symlink(
-                str(target_dir / LAUNCHER_NAME), str(launcher)
+                expected_launcher_target, str(launcher)
             )
         except OSError as error:
             raise InstallError(
@@ -361,14 +513,17 @@ def install_kit(
     except BaseException as error:
         rollback_errors = _remove_install_artifacts(
             launcher,
+            expected_launcher_target,
             launcher_created,
             installed_dir,
             staging,
             created_dirs,
+            expected_files,
+            expected_dirs,
         )
         if rollback_errors:
             raise InstallError(
-                f"installation failed: {error}; rollback failed: "
+                f"installation failed: {error}; incomplete rollback: "
                 + "; ".join(rollback_errors)
             ) from error
         raise

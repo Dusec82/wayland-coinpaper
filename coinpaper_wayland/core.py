@@ -630,14 +630,23 @@ def verify_selected_bundled_core(
     core_dir: Path, project_root: Path | None = None
 ) -> Path:
     """Verify an explicitly selected bundled Core path in an installed tree."""
+    requested = Path(core_dir)
+    if ".." in requested.parts:
+        raise CoreExportError(
+            f"Core directory must not contain '..': {core_dir}"
+        )
     root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    if ".." in root.parts:
+        raise CoreExportError(
+            f"Core project root must not contain '..': {root}"
+        )
     marker = root / INSTALL_MARKER_NAME
     expected = root / BUNDLED_CORE_DIR_NAME
     if (
         marker.exists() or marker.is_symlink()
-    ) and os.path.abspath(core_dir) == os.path.abspath(expected):
+    ) and os.path.abspath(requested) == os.path.abspath(expected):
         verify_exported_runtime(expected, lock_path=root / "core.lock")
-    return Path(core_dir)
+    return requested
 
 
 def _export_runtime(

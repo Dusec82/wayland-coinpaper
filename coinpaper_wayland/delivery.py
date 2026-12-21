@@ -331,6 +331,10 @@ def verify_kit(
 ) -> dict[str, Any]:
     """Verify every kit file, required content and the bundled Core runtime."""
     root = Path(kit_root)
+    if ".." in root.parts:
+        raise DeliveryError(
+            f"kit directory must not contain '..': {root}"
+        )
     manifest_file = (
         Path(manifest_path)
         if manifest_path is not None

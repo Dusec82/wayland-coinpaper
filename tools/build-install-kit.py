@@ -10,6 +10,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import BinaryIO, Callable
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -91,6 +92,35 @@ def _copy_helper(staging: Path) -> None:
     _copy_file(helper, target, 0o644)
 
 
+def _atomic_write(
+    output_dir: Path,
+    filename: str,
+    writer: Callable[[BinaryIO], None],
+) -> Path:
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{filename}.",
+        suffix=".tmp",
+        dir=str(output_dir),
+    )
+    temporary: Path | None = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            writer(stream)
+            os.fchmod(stream.fileno(), 0o644)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, output_dir / filename)
+        temporary = None
+    except BaseException:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+    return output_dir / filename
+
+
 def build_kit(core_repo: Path, output_dir: Path) -> tuple[Path, Path]:
     lock = load_core_lock(PROJECT_ROOT / "core.lock")
     if (lock.tag, lock.commit) != (CORE_TAG, CORE_COMMIT):
@@ -123,15 +153,14 @@ def build_kit(core_repo: Path, output_dir: Path) -> tuple[Path, Path]:
         verify_kit(staging)
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        archive_path = output_dir / ARCHIVE_NAME
-        temporary = output_dir / f".{ARCHIVE_NAME}.{os.getpid()}.tmp"
         entries = sorted(
             (path for path in staging.rglob("*") if path.is_file()),
             key=lambda path: path.relative_to(staging).as_posix(),
         )
-        try:
+
+        def write_archive(stream: BinaryIO) -> None:
             with zipfile.ZipFile(
-                temporary,
+                stream,
                 "w",
                 compression=zipfile.ZIP_DEFLATED,
                 compresslevel=9,
@@ -151,14 +180,20 @@ def build_kit(core_repo: Path, output_dir: Path) -> tuple[Path, Path]:
                     info.external_attr = mode << 16
                     info.compress_type = zipfile.ZIP_DEFLATED
                     archive.writestr(info, path.read_bytes())
-            os.replace(temporary, archive_path)
-        finally:
-            if temporary.exists():
-                temporary.unlink()
+
+        archive_path = _atomic_write(
+            output_dir, ARCHIVE_NAME, write_archive
+        )
     digest = sha256_file(archive_path)
-    checksum_path = output_dir / f"{ARCHIVE_NAME}.sha256"
-    checksum_path.write_text(
-        f"{digest}  {ARCHIVE_NAME}\n", encoding="utf-8"
+    checksum_content = f"{digest}  {ARCHIVE_NAME}\n".encode("utf-8")
+
+    def write_checksum(stream: BinaryIO) -> None:
+        stream.write(checksum_content)
+
+    checksum_path = _atomic_write(
+        output_dir,
+        f"{ARCHIVE_NAME}.sha256",
+        write_checksum,
     )
     return archive_path, checksum_path
 
