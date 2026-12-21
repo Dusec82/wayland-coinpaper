@@ -24,6 +24,7 @@ _REQUIRED_FILES = frozenset(
     {
         "install.py",
         "install.sh",
+        "uninstall.sh",
         "launch.py",
         "core.lock",
         "coinpaper_wayland/__init__.py",

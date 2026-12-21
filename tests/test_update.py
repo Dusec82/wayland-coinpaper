@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from coinpaper_wayland import installer
+from coinpaper_wayland.autostart import AutostartManager
 from coinpaper_wayland.delivery import (
     KIT_VERSION,
     build_manifest,
@@ -706,6 +707,65 @@ class UpdateTests(unittest.TestCase):
             )
         finally:
             self.stop_installed(process, env_running, launcher)
+
+    def test_uninstall_after_update_from_w52(self) -> None:
+        base = self.root / "update-then-uninstall"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install_old(env)
+        launcher = (
+            Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
+        )
+        config = Path(env["XDG_CONFIG_HOME"]) / "sway" / "config"
+        config.parent.mkdir(parents=True)
+        original_config = b"# user sway\nset $mod Mod4\n"
+        config.write_bytes(original_config)
+        os.chmod(config, 0o640)
+        manager = AutostartManager(
+            env=env, launch_command=["coinpaper-wayland"]
+        )
+        manager.enable("sway")
+        settings = base / "config" / "coinpaper-wayland" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_bytes(b'{"version":1,"language":"en"}\n')
+        os.chmod(settings, 0o600)
+        cache = base / "cache" / "coinpaper-wayland" / "eth-1h.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(b'{"keep":true}\n')
+        snapshots = self.snapshot_paths([settings, cache])
+        updated = self.run_update(env)
+        self.assertEqual(
+            updated.returncode, 0,
+            updated.stderr + updated.stdout,
+        )
+        self.assertEqual(
+            json.loads(
+                (install_dir / "install.json").read_text(
+                    encoding="utf-8"
+                )
+            )["kit_version"],
+            KIT_VERSION,
+        )
+        removed = subprocess.run(
+            [str(self.new_kit / "uninstall.sh")],
+            cwd=env["HOME"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(
+            removed.returncode, 0,
+            removed.stderr + removed.stdout,
+        )
+        self.assertFalse(install_dir.exists())
+        self.assertFalse(launcher.exists())
+        self.assertEqual(config.read_bytes(), original_config)
+        self.assertEqual(
+            stat.S_IMODE(config.stat().st_mode), 0o640
+        )
+        self.assertFalse(manager.is_enabled("sway"))
+        self.assert_paths_preserved(snapshots)
 
 
 if __name__ == "__main__":

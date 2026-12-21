@@ -570,9 +570,9 @@ def _acquire_update_lock(env: Mapping[str, str]) -> int:
             )
         except BlockingIOError:
             raise InstallError(
-                "refusing to update while Coinpaper Wayland is running "
-                "or another update is in progress; quit the application "
-                "first"
+                "refusing to update or uninstall while Coinpaper Wayland "
+                "is running or another update/uninstall is in progress; "
+                "quit the application first"
             ) from None
         except OSError as error:
             raise InstallError(
@@ -1394,6 +1394,437 @@ def update_kit(
         _release_update_lock(lock_descriptor)
 
 
+def _unlink_path(path: Path) -> None:
+    os.unlink(path)
+
+
+def _validate_install_metadata(
+    metadata: dict[str, Any],
+    manifest: dict[str, Any],
+    manifest_raw: bytes,
+) -> str:
+    if set(metadata) != {
+        "schema",
+        "kit",
+        "kit_version",
+        "python",
+        "pyside6",
+        "qt",
+        "core",
+        "manifest_sha256",
+    }:
+        raise InstallError("existing installation metadata is invalid")
+    if (
+        type(metadata["schema"]) is not int
+        or metadata["schema"] != 1
+        or metadata["kit"] != KIT_NAME
+        or metadata["kit_version"] != manifest["kit_version"]
+    ):
+        raise InstallError(
+            "existing installation does not belong to Coinpaper Wayland"
+        )
+    python_value = metadata["python"]
+    if (
+        not isinstance(python_value, str)
+        or not python_value
+        or ".." in Path(python_value).parts
+        or not Path(python_value).is_absolute()
+    ):
+        raise InstallError(
+            "existing installation metadata has invalid Python path"
+        )
+    if not all(
+        isinstance(metadata[key], str) and metadata[key]
+        for key in ("pyside6", "qt")
+    ):
+        raise InstallError(
+            "existing installation metadata has invalid versions"
+        )
+    metadata_core = metadata["core"]
+    if (
+        not isinstance(metadata_core, dict)
+        or set(metadata_core) != {"tag", "commit"}
+        or metadata_core["tag"] != manifest["core"]["tag"]
+        or metadata_core["commit"] != manifest["core"]["commit"]
+        or not isinstance(metadata["manifest_sha256"], str)
+        or metadata["manifest_sha256"] != sha256_bytes(manifest_raw)
+    ):
+        raise InstallError(
+            "existing installation metadata does not match its manifest"
+        )
+    return python_value
+
+
+def _load_uninstall_installation(
+    target_dir: Path,
+) -> dict[str, Any]:
+    manifest_path = target_dir / MANIFEST_NAME
+    manifest_raw = _read_regular_or_install_error(
+        manifest_path, "installation manifest"
+    )
+    try:
+        manifest = validate_manifest(
+            _load_json_object(manifest_raw, "installation manifest")
+        )
+    except DeliveryError as error:
+        raise InstallError(
+            "refusing to uninstall: target is not a valid Coinpaper "
+            f"installation: {error}"
+        ) from error
+    metadata_path = target_dir / INSTALL_METADATA_NAME
+    metadata_raw: bytes | None = None
+    metadata: dict[str, Any] | None = None
+    if _path_exists(metadata_path):
+        metadata_raw = _read_regular_or_install_error(
+            metadata_path, "installation metadata"
+        )
+        metadata = _load_json_object(
+            metadata_raw, "installation metadata"
+        )
+        python_value = _validate_install_metadata(
+            metadata, manifest, manifest_raw
+        )
+    else:
+        python_value = ""
+    files, directories, others = _scan_existing_tree(target_dir)
+    expected_files: dict[str, tuple[str, int]] = {
+        entry["path"]: (
+            entry["sha256"],
+            0o755 if entry["mode"] == "100755" else 0o644,
+        )
+        for entry in manifest["files"]
+    }
+    expected_files[MANIFEST_NAME] = (
+        sha256_bytes(manifest_raw),
+        0o644,
+    )
+    if metadata_raw is not None:
+        expected_files[INSTALL_METADATA_NAME] = (
+            sha256_bytes(metadata_raw),
+            0o644,
+        )
+        wrapper_bytes = _wrapper_script(Path(python_value)).encode(
+            "utf-8"
+        )
+        expected_files[LAUNCHER_NAME] = (
+            sha256_bytes(wrapper_bytes),
+            0o755,
+        )
+    owned_dirs = _expected_directories(
+        {entry["path"]: entry["sha256"] for entry in manifest["files"]}
+    )
+    removable: list[str] = []
+    modified: set[str] = set()
+    for relative, (expected_hash, expected_mode) in expected_files.items():
+        if relative in files:
+            path = files[relative]
+            info = os.lstat(path)
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(
+                info.st_mode
+            ):
+                modified.add(relative)
+                continue
+            data = _read_regular_or_install_error(
+                path, f"installed file {relative}"
+            )
+            if (
+                stat.S_IMODE(info.st_mode) != expected_mode
+                or sha256_bytes(data) != expected_hash
+            ):
+                modified.add(relative)
+                continue
+            removable.append(relative)
+        elif relative in others or relative in directories:
+            modified.add(relative)
+    return {
+        "manifest": manifest,
+        "metadata": metadata,
+        "manifest_raw": manifest_raw,
+        "metadata_raw": metadata_raw,
+        "expected_files": expected_files,
+        "files": files,
+        "dirs": directories,
+        "others": others,
+        "removable": removable,
+        "modified": modified,
+        "owned_dirs": owned_dirs,
+        "identity": _directory_identity(target_dir),
+    }
+
+
+def _uninstall_locked(
+    target_dir: Path,
+    launcher: Path,
+    values: Mapping[str, str],
+    output: Callable[[str], None],
+) -> None:
+    from .autostart import AutostartError, AutostartManager
+
+    target_exists = _path_exists(target_dir)
+    installation = (
+        _load_uninstall_installation(target_dir)
+        if target_exists
+        else None
+    )
+    expected_launcher_target = str(target_dir / LAUNCHER_NAME)
+    launcher_owned = False
+    preserved: list[str] = []
+    if _path_exists(launcher):
+        try:
+            launcher_info = os.lstat(launcher)
+        except OSError as error:
+            raise InstallError(
+                f"cannot inspect launcher {launcher}: {error}"
+            ) from error
+        if (
+            stat.S_ISLNK(launcher_info.st_mode)
+            and os.readlink(launcher) == expected_launcher_target
+        ):
+            launcher_owned = True
+        else:
+            preserved.append(
+                f"{launcher}: foreign or modified launcher preserved"
+            )
+    try:
+        manager = AutostartManager(
+            env=dict(values),
+            launch_command=["coinpaper-wayland"],
+        )
+        autostart_change, autostart_preserved = (
+            manager.remove_all_entries_change()
+        )
+    except AutostartError as error:
+        raise InstallError(
+            f"cannot remove autostart entries: {error}"
+        ) from error
+    errors: list[str] = []
+    autostart_paths = list(autostart_change.paths)
+    for warning in autostart_preserved:
+        preserved.append(f"autostart config preserved: {warning}")
+
+    if not target_exists:
+        if launcher_owned:
+            try:
+                _unlink_path(launcher)
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                errors.append(f"{launcher}: {error}")
+        for item in preserved:
+            output(f"Preserved {item}")
+        if errors:
+            raise InstallError(
+                "incomplete uninstallation: " + "; ".join(errors)
+            )
+        if launcher_owned or autostart_paths:
+            output("Removed remaining Coinpaper Wayland files.")
+        else:
+            output("Coinpaper Wayland is not installed.")
+        return None
+
+    assert installation is not None
+    identity = installation["identity"]
+    if _directory_identity(target_dir) != identity:
+        raise InstallError(
+            f"installation directory changed: {target_dir}"
+        )
+    modified: set[str] = set(installation["modified"])
+    removable = sorted(installation["removable"])
+    for relative in removable:
+        if relative in (MANIFEST_NAME, INSTALL_METADATA_NAME):
+            continue
+        path = target_dir / relative
+        expected_hash, expected_mode = installation[
+            "expected_files"
+        ][relative]
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+            continue
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(
+            info.st_mode
+        ):
+            modified.add(relative)
+            continue
+        try:
+            data = _read_regular_or_install_error(
+                path, f"installed file {relative}"
+            )
+        except InstallError as error:
+            errors.append(f"{path}: {error}")
+            continue
+        if (
+            stat.S_IMODE(info.st_mode) != expected_mode
+            or sha256_bytes(data) != expected_hash
+        ):
+            modified.add(relative)
+            continue
+        try:
+            _unlink_path(path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+    if launcher_owned:
+        try:
+            _unlink_path(launcher)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            errors.append(f"{launcher}: {error}")
+    if not errors:
+        for relative in sorted(
+            installation["owned_dirs"],
+            key=lambda item: (
+                len(PurePosixPath(item).parts),
+                item,
+            ),
+            reverse=True,
+        ):
+            if relative not in installation["dirs"]:
+                continue
+            path = target_dir / relative
+            try:
+                info = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                errors.append(f"{path}: {error}")
+                continue
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(
+                info.st_mode
+            ):
+                continue
+            try:
+                os.rmdir(path)
+            except OSError as error:
+                if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                    errors.append(f"{path}: {error}")
+    for relative in (INSTALL_METADATA_NAME, MANIFEST_NAME):
+        if errors:
+            break
+        if relative not in installation["expected_files"]:
+            continue
+        path = target_dir / relative
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+            break
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(
+            info.st_mode
+        ):
+            modified.add(relative)
+            continue
+        expected_hash, expected_mode = installation[
+            "expected_files"
+        ][relative]
+        try:
+            data = _read_regular_or_install_error(
+                path, f"installation metadata {relative}"
+            )
+        except InstallError as error:
+            errors.append(f"{path}: {error}")
+            break
+        if (
+            stat.S_IMODE(info.st_mode) != expected_mode
+            or sha256_bytes(data) != expected_hash
+        ):
+            modified.add(relative)
+            continue
+        try:
+            _unlink_path(path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+            break
+    if not errors:
+        if _directory_identity(target_dir) != identity:
+            errors.append(
+                f"{target_dir}: installation directory was replaced"
+            )
+        else:
+            try:
+                os.rmdir(target_dir)
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                if error.errno not in (
+                    errno.ENOTEMPTY,
+                    errno.EEXIST,
+                ):
+                    errors.append(f"{target_dir}: {error}")
+    for relative in sorted(modified):
+        preserved.append(
+            f"{target_dir / relative}: modified file preserved"
+        )
+    if target_dir.exists():
+        files, directories, others = _scan_existing_tree(target_dir)
+        remaining = sorted(
+            set(files) | set(others)
+        )
+        if remaining:
+            preserved.append(
+                "remaining paths in installation: "
+                + ", ".join(
+                    str(target_dir / item) for item in remaining
+                )
+            )
+        elif directories:
+            preserved.append(
+                f"remaining directories in installation: {target_dir}"
+            )
+    for item in preserved:
+        output(f"Preserved {item}")
+    if errors:
+        raise InstallError(
+            "incomplete uninstallation: " + "; ".join(errors)
+        )
+    output(
+        f"Removed Coinpaper Wayland application files from {target_dir}"
+        if not target_dir.exists()
+        else f"Removed owned Coinpaper Wayland files from {target_dir}"
+    )
+    if launcher_owned:
+        output(f"Removed launcher {launcher}")
+    if autostart_paths:
+        output(
+            "Removed managed autostart entries from: "
+            + ", ".join(str(path) for path in autostart_paths)
+        )
+    output(
+        "User settings, quote cache and compositor configuration "
+        "were preserved."
+    )
+    return None
+
+
+def uninstall_kit(
+    *,
+    env: Mapping[str, str] | None = None,
+    output: Callable[[str], None] = print,
+) -> None:
+    values = dict(os.environ if env is None else env)
+    target_dir = install_dir(values)
+    launcher_dir = bin_dir(values)
+    launcher = launcher_path(values)
+    _check_existing_components(target_dir.parent, "installation directory")
+    _check_existing_components(launcher_dir, "launcher directory")
+    lock_descriptor = _acquire_update_lock(values)
+    try:
+        _uninstall_locked(
+            target_dir, launcher, values, output
+        )
+    finally:
+        _release_update_lock(lock_descriptor)
+
+
 def install_kit(
     kit_root: Path,
     *,
@@ -1549,10 +1980,16 @@ def main(
         action="store_true",
         help="print the kit version and exit",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--update",
         action="store_true",
         help="update an existing Coinpaper Wayland installation",
+    )
+    mode.add_argument(
+        "--uninstall",
+        action="store_true",
+        help="safely remove the Coinpaper Wayland installation",
     )
     parser.add_argument(
         "--python",
@@ -1564,7 +2001,9 @@ def main(
         print(f"{KIT_NAME} {KIT_VERSION}")
         return 0
     try:
-        if args.update:
+        if args.uninstall:
+            uninstall_kit()
+        elif args.update:
             update_kit(kit_root, python=args.python)
         else:
             install_kit(kit_root, python=args.python)

@@ -815,6 +815,38 @@ class AutostartManager:
     def disable_all(self) -> list[Path]:
         return list(self.disable_all_change().paths)
 
+    def remove_all_entries_change(
+        self,
+    ) -> tuple[AutostartChange, list[str]]:
+        """Remove every valid managed entry, preserving modified configs."""
+        plans: list[_Plan] = []
+        output_paths: list[Path] = []
+        preserved: list[str] = []
+        for name in COMPOSITORS:
+            for target in self._existing_targets(name):
+                try:
+                    resolved, content, existed, mode = self._read_config(
+                        target.path
+                    )
+                    if not existed:
+                        continue
+                    updated, changed = _update_content(
+                        content,
+                        target.format,
+                        [],
+                        target.path,
+                        enabled=False,
+                    )
+                except AutostartError as error:
+                    preserved.append(f"{target.path}: {error}")
+                    continue
+                if changed:
+                    plans.append(
+                        _Plan(target.path, resolved, updated, mode)
+                    )
+                    output_paths.append(resolved)
+        return self._apply_plans(plans, output_paths), preserved
+
     def disable(
         self,
         compositor: str | None = None,

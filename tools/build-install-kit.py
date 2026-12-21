@@ -40,6 +40,7 @@ ARCHIVE_NAME = f"{KIT_NAME}-install-{KIT_VERSION}.zip"
 TOP_LEVEL_FILES = (
     ("install.py", 0o755),
     ("install.sh", 0o755),
+    ("uninstall.sh", 0o755),
     ("launch.py", 0o644),
     ("README.md", 0o644),
     ("README.ru.md", 0o644),
