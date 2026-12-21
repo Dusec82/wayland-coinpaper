@@ -199,6 +199,40 @@ class CoreExportTests(unittest.TestCase):
             verify_exported_runtime(missing_core, self.lock)
         self.assertFalse(missing_parent.exists())
 
+    def test_verify_rejects_dotdot_before_path_normalization(self) -> None:
+        workdir = self.root / "verify-dotdot"
+        workdir.mkdir()
+        lexical_core = workdir / "core"
+        shutil.copytree(self.export_dir, lexical_core, symlinks=True)
+        other_sub = workdir / "other" / "sub"
+        other_sub.mkdir(parents=True)
+        alias = workdir / "alias"
+        os.symlink(other_sub, alias, target_is_directory=True)
+        with self.assertRaisesRegex(CoreExportError, r"\.\."):
+            verify_exported_runtime(alias / ".." / "core", self.lock)
+        self.assertTrue(alias.is_symlink())
+        self.assertFalse((workdir / "other" / "core").exists())
+        verify_exported_runtime(lexical_core, self.lock)
+
+    def test_export_rejects_dotdot_without_side_effects(self) -> None:
+        workdir = self.root / "export-dotdot"
+        other_sub = workdir / "other" / "sub"
+        other_sub.mkdir(parents=True)
+        alias = workdir / "alias"
+        os.symlink(other_sub, alias, target_is_directory=True)
+        with self.assertRaisesRegex(CoreExportError, r"\.\."):
+            export_core(CORE_REPO, alias / ".." / "core")
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(list(other_sub.iterdir()), [])
+        self.assertFalse((workdir / "other" / "core").exists())
+        self.assertFalse((workdir / "core").exists())
+
+        missing = workdir / "missing"
+        with self.assertRaisesRegex(CoreExportError, r"\.\."):
+            export_core(CORE_REPO, missing / ".." / "core")
+        self.assertFalse(missing.exists())
+        self.assertFalse((workdir / "core").exists())
+
     def test_export_rejects_unsafe_destinations(self) -> None:
         real = self.root / "real-target"
         real.mkdir()

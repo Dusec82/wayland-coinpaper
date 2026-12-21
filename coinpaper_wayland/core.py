@@ -402,6 +402,11 @@ def _verify_legacy_objects(
 
 
 def _walk_real_directory(path: Path, label: str, *, create: bool) -> Path:
+    path = Path(path)
+    if ".." in path.parts:
+        raise CoreExportError(
+            f"{label} must not contain '..': {path}"
+        )
     absolute = Path(os.path.abspath(path))
     anchor = Path(absolute.anchor) if absolute.anchor else Path(".")
     parts = absolute.parts[1:] if absolute.anchor else absolute.parts
