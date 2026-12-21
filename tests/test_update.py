@@ -757,6 +757,57 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(os.readlink(launcher), launcher_target)
         self.assert_paths_preserved(user_snapshot)
 
+    def test_update_rejects_helper_path_mismatch_preserving_installation(
+        self,
+    ) -> None:
+        base = self.root / "update-helper-name-mismatch"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install_old(env)
+        launcher = (
+            Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
+        )
+        launcher_target = os.readlink(launcher)
+        settings = base / "config" / "coinpaper-wayland" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_bytes(b'{"version":1,"language":"en"}\n')
+        user_snapshot = self.snapshot_paths([settings])
+        old_snapshot = _file_snapshot(install_dir)
+        broken = base / "broken-kit"
+        shutil.copytree(self.new_kit, broken, symlinks=True)
+        helper = next(
+            broken.glob(
+                ".local/coinpaper-wayland/"
+                "liblayershell_helper_*.so"
+            )
+        )
+        expected_name = helper.name
+        renamed = helper.with_name(
+            "liblayershell_helper_0000000000000000.so"
+        )
+        helper.rename(renamed)
+        manifest = build_manifest(broken)
+        write_manifest(broken, manifest)
+        verify_kit(broken)
+        result = subprocess.run(
+            [str(broken / "install.sh"), "--update"],
+            cwd=env["HOME"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Layer Shell helper", result.stderr)
+        self.assertIn("does not match its source digest", result.stderr)
+        self.assertIn(expected_name, result.stderr)
+        self.assertIn(renamed.name, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(_file_snapshot(install_dir), old_snapshot)
+        self.assertTrue(launcher.is_symlink())
+        self.assertEqual(os.readlink(launcher), launcher_target)
+        self.assert_paths_preserved(user_snapshot)
+
     def test_uninstall_after_update_from_w52(self) -> None:
         base = self.root / "update-then-uninstall"
         base.mkdir()

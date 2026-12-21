@@ -71,6 +71,7 @@ _AT_FDCWD = -100
 _RENAME_NOREPLACE = 1
 _KIT_HELPER_DIRECTORY = ".local/coinpaper-wayland"
 _KIT_HELPER_PREFIX = "liblayershell_helper_"
+_KIT_HELPER_SOURCE = "coinpaper_wayland/native/layershell_helper.cpp"
 
 
 class InstallError(RuntimeError):
@@ -226,6 +227,21 @@ def _check_targets(env: Mapping[str, str]) -> tuple[Path, Path, Path]:
 def _kit_helper_path(
     kit_root: Path, manifest: Mapping[str, Any]
 ) -> Path:
+    root = Path(kit_root)
+    try:
+        source = read_regular_file(
+            root / _KIT_HELPER_SOURCE,
+            "Layer Shell helper source",
+        )
+    except DeliveryError as error:
+        raise InstallError(
+            "verified kit is missing the Layer Shell helper source: "
+            f"{_KIT_HELPER_SOURCE}: {error}"
+        ) from error
+    expected = (
+        f"{_KIT_HELPER_DIRECTORY}/{_KIT_HELPER_PREFIX}"
+        f"{sha256_bytes(source)[:16]}.so"
+    )
     matches: list[str] = []
     for entry in manifest["files"]:
         candidate = entry["path"]
@@ -237,12 +253,24 @@ def _kit_helper_path(
             and candidate_path.name.endswith(".so")
         ):
             matches.append(candidate)
+    if expected not in matches:
+        if not matches:
+            detail = "found 0 helper libraries"
+        else:
+            detail = "found " + ", ".join(
+                sorted(matches)
+            )
+        raise InstallError(
+            "verified kit Layer Shell helper does not match its "
+            f"source digest: expected {expected} ({detail})"
+        )
     if len(matches) != 1:
         raise InstallError(
             "verified kit must contain exactly one Layer Shell helper "
-            f"library in {_KIT_HELPER_DIRECTORY}; found {len(matches)}"
+            f"library in {_KIT_HELPER_DIRECTORY}; expected {expected}, "
+            f"found {', '.join(sorted(matches))}"
         )
-    return Path(kit_root) / matches[0]
+    return root / matches[0]
 
 
 def _probe_python(

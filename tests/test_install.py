@@ -476,6 +476,46 @@ class InstallKitTests(unittest.TestCase):
             [],
         )
 
+    def test_installer_rejects_helper_path_mismatch_before_install(
+        self,
+    ) -> None:
+        base = self.root / "helper-name-mismatch"
+        base.mkdir()
+        kit = self.extract_kit(base)
+        helper = next(
+            kit.glob(
+                ".local/coinpaper-wayland/"
+                "liblayershell_helper_*.so"
+            )
+        )
+        expected_name = helper.name
+        renamed = helper.with_name(
+            "liblayershell_helper_0000000000000000.so"
+        )
+        helper.rename(renamed)
+        manifest = build_manifest(kit)
+        write_manifest(kit, manifest)
+        verify_kit(kit)
+        env = self.base_env(base)
+        result = self.run_installer(kit, env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Layer Shell helper", result.stderr)
+        self.assertIn("does not match its source digest", result.stderr)
+        self.assertIn(expected_name, result.stderr)
+        self.assertIn(renamed.name, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        install_dir = (
+            Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+        )
+        launcher = (
+            Path(env["HOME"])
+            / ".local"
+            / "bin"
+            / "coinpaper-wayland"
+        )
+        self.assertFalse(install_dir.exists())
+        self.assertFalse(launcher.exists())
+
     def test_installer_refuses_existing_targets_and_bad_python(self) -> None:
         base = self.root / "existing-target"
         base.mkdir()
