@@ -478,7 +478,7 @@ class ApplicationProcessTests(unittest.TestCase):
                 self.assertNotEqual(autostart_run.returncode, 0)
                 self.assertIn("already running", autostart_run.stderr)
                 self.assertEqual(status()["pid"], process.pid)
-                autostart.disable()
+                autostart.disable("sway")
                 self.assertEqual(
                     sway_config.read_text(encoding="utf-8"), sway_user
                 )

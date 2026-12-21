@@ -17,6 +17,7 @@ from typing import Any
 from .settings import default_config_dir
 
 COMPOSITORS = ("hyprland", "sway", "niri")
+ALL_COMPOSITORS = "all"
 
 CONF_BEGIN = "# >>> coinpaper-wayland autostart >>>"
 CONF_END = "# <<< coinpaper-wayland autostart <<<"
@@ -758,13 +759,28 @@ class AutostartManager:
         return change.paths[0]
 
     def disable_change(
-        self, compositor: str | None = None
+        self,
+        compositor: str | None = None,
+        *,
+        all_compositors: bool = False,
     ) -> AutostartChange:
-        if compositor is not None and compositor not in COMPOSITORS:
-            raise AutostartError(
-                f"unsupported compositor: {compositor}"
-            )
-        names = (compositor,) if compositor else COMPOSITORS
+        if all_compositors:
+            if compositor not in (None, ALL_COMPOSITORS):
+                raise AutostartError(
+                    "all_compositors conflicts with an explicit compositor"
+                )
+            names: tuple[str, ...] = COMPOSITORS
+        elif compositor == ALL_COMPOSITORS:
+            names = COMPOSITORS
+        elif compositor is not None:
+            if compositor not in COMPOSITORS:
+                raise AutostartError(
+                    f"unsupported compositor: {compositor}"
+                )
+            names = (compositor,)
+        else:
+            detected = detect_compositor(self.env)
+            names = (detected,) if detected is not None else ()
         plans: list[_Plan] = []
         output_paths: list[Path] = []
         for name in names:
@@ -788,10 +804,23 @@ class AutostartManager:
                     output_paths.append(resolved)
         return self._apply_plans(plans, output_paths)
 
+    def disable_all_change(self) -> AutostartChange:
+        return self.disable_change(all_compositors=True)
+
+    def disable_all(self) -> list[Path]:
+        return list(self.disable_all_change().paths)
+
     def disable(
-        self, compositor: str | None = None
+        self,
+        compositor: str | None = None,
+        *,
+        all_compositors: bool = False,
     ) -> list[Path]:
-        return list(self.disable_change(compositor).paths)
+        return list(
+            self.disable_change(
+                compositor, all_compositors=all_compositors
+            ).paths
+        )
 
     def is_enabled(self, compositor: str | None = None) -> bool:
         if compositor is not None and compositor not in COMPOSITORS:
@@ -800,7 +829,7 @@ class AutostartManager:
             )
         if compositor is None:
             detected = detect_compositor(self.env)
-            names = (detected,) if detected else COMPOSITORS
+            names = (detected,) if detected is not None else ()
         else:
             names = (compositor,)
         for name in names:
@@ -822,16 +851,32 @@ class AutostartManager:
         return False
 
     def set_enabled_change(
-        self, enabled: bool, compositor: str | None = None
+        self,
+        enabled: bool,
+        compositor: str | None = None,
+        *,
+        all_compositors: bool = False,
     ) -> AutostartChange:
         if enabled:
+            if all_compositors or compositor == ALL_COMPOSITORS:
+                raise AutostartError(
+                    "cannot enable all compositors at once"
+                )
             return self.enable_change(compositor)
-        return self.disable_change(compositor)
+        return self.disable_change(
+            compositor, all_compositors=all_compositors
+        )
 
     def set_enabled(
-        self, enabled: bool, compositor: str | None = None
+        self,
+        enabled: bool,
+        compositor: str | None = None,
+        *,
+        all_compositors: bool = False,
     ) -> Path | list[Path]:
-        change = self.set_enabled_change(enabled, compositor)
+        change = self.set_enabled_change(
+            enabled, compositor, all_compositors=all_compositors
+        )
         if enabled:
             return change.paths[0]
         return list(change.paths)

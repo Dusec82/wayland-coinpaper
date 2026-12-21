@@ -31,12 +31,14 @@ def __getattr__(name: str):
 
         return SystemTray
     if name in (
+        "ALL_COMPOSITORS",
         "AutostartError",
         "AutostartManager",
         "AutostartRollbackError",
         "detect_compositor",
     ):
         from .autostart import (
+            ALL_COMPOSITORS,
             AutostartError,
             AutostartManager,
             AutostartRollbackError,
@@ -44,6 +46,7 @@ def __getattr__(name: str):
         )
 
         return {
+            "ALL_COMPOSITORS": ALL_COMPOSITORS,
             "AutostartError": AutostartError,
             "AutostartManager": AutostartManager,
             "AutostartRollbackError": AutostartRollbackError,
@@ -63,6 +66,7 @@ __all__ = [
     "InstanceError",
     "SingleInstance",
     "SystemTray",
+    "ALL_COMPOSITORS",
     "AutostartError",
     "AutostartManager",
     "AutostartRollbackError",

@@ -178,7 +178,7 @@ class SettingsWindow(QWidget):
         self.autostart_check = QCheckBox()
         self.autostart_check.setObjectName("autostartCheck")
         self._add_form_row(form, "autostart", self.autostart_check)
-        self.autostart_check.setChecked(bool(self._working.autostart))
+        self._sync_autostart_checkbox()
 
         buttons = QHBoxLayout()
         self.save_button = QPushButton()
@@ -234,6 +234,28 @@ class SettingsWindow(QWidget):
             self.language_combo.currentData() or "auto", os.environ
         )
         return TEXT[language][key]
+
+    def _autostart_manager(self) -> AutostartManager:
+        manager = self._autostart
+        if manager is None:
+            manager = AutostartManager(env=self._store.env)
+            self._autostart = manager
+        return manager
+
+    def _sync_autostart_checkbox(
+        self, fallback: bool | None = None
+    ) -> None:
+        try:
+            enabled = bool(self._autostart_manager().is_enabled())
+        except (AutostartError, OSError, ValueError):
+            enabled = (
+                bool(self._settings.autostart)
+                if fallback is None
+                else fallback
+            )
+        self.autostart_check.blockSignals(True)
+        self.autostart_check.setChecked(enabled)
+        self.autostart_check.blockSignals(False)
 
     def _refresh_language_texts(self) -> None:
         self.setWindowTitle(self._t("title"))
@@ -420,30 +442,25 @@ class SettingsWindow(QWidget):
         self._commit_fields()
         self._working.language = self.language_combo.currentData() or "auto"
         new_autostart = bool(self.autostart_check.isChecked())
-        previous_autostart = bool(self._settings.autostart)
         self._working.autostart = new_autostart
         try:
             self._store.normalize(self._working)
         except SettingsError as error:
             self.status_label.setText(self._t("error") + str(error))
             return False
-        autostart_changed = new_autostart != previous_autostart
-        manager = None
         autostart_change = None
-        if autostart_changed:
-            try:
-                manager = self._autostart
-                if manager is None:
-                    manager = AutostartManager(env=self._store.env)
-                    self._autostart = manager
+        try:
+            manager = self._autostart_manager()
+            if new_autostart != manager.is_enabled():
                 autostart_change = manager.set_enabled_change(
                     new_autostart
                 )
-            except (AutostartError, OSError, ValueError) as error:
-                self.status_label.setText(
-                    self._t("error") + str(error)
-                )
-                return False
+        except (AutostartError, OSError, ValueError) as error:
+            self.status_label.setText(
+                self._t("error") + str(error)
+            )
+            self._sync_autostart_checkbox()
+            return False
         try:
             if self._controller is not None:
                 normalized = self._controller.save(self._working)
@@ -463,13 +480,14 @@ class SettingsWindow(QWidget):
                     + str(rollback_error)
                 )
             self.status_label.setText(self._t("error") + message)
+            self._sync_autostart_checkbox()
             return False
         selected = self._current_monitor
         self._settings = normalized
         self._working = copy.deepcopy(normalized)
-        self.autostart_check.blockSignals(True)
-        self.autostart_check.setChecked(bool(normalized.autostart))
-        self.autostart_check.blockSignals(False)
+        self._sync_autostart_checkbox(
+            fallback=bool(normalized.autostart)
+        )
         self._refresh_monitors(
             selected if isinstance(selected, str) else None
         )

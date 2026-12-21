@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from coinpaper_wayland.autostart import (
+    ALL_COMPOSITORS,
     CONF_BEGIN,
     CONF_END,
     LUA_BEGIN,
@@ -160,10 +161,115 @@ class AutostartTests(unittest.TestCase):
             self.assertTrue(niri_text.startswith(niri_original))
 
             manager = self.manager(root, {})
-            manager.disable()
+            manager.disable(ALL_COMPOSITORS)
             self.assertEqual(hypr.read_text(encoding="utf-8"), hypr_original)
             self.assertEqual(sway.read_text(encoding="utf-8"), sway_original)
             self.assertEqual(niri.read_text(encoding="utf-8"), niri_original)
+
+    def test_ordinary_disable_only_current_compositor_preserves_others(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
+            root = Path(tmp)
+            paths = {
+                "hyprland": (
+                    root / "config" / "hypr" / "hyprland.conf",
+                    "# user hypr\n",
+                    0o644,
+                ),
+                "sway": (
+                    root / "config" / "sway" / "config",
+                    "# user sway\nset $mod Mod4\n",
+                    0o640,
+                ),
+                "niri": (
+                    root / "config" / "niri" / "config.kdl",
+                    "// user niri\n",
+                    0o600,
+                ),
+            }
+            for path, text, mode in paths.values():
+                path.parent.mkdir(parents=True)
+                path.write_text(text, encoding="utf-8")
+                os.chmod(path, mode)
+            markers = {
+                "hyprland": {
+                    "HYPRLAND_INSTANCE_SIGNATURE": "isolated"
+                },
+                "sway": {"SWAYSOCK": "/tmp/isolated-sway.sock"},
+                "niri": {"NIRI_SOCKET": "/tmp/isolated-niri.sock"},
+            }
+            for env in markers.values():
+                self.manager(root, env).enable()
+            enabled_bytes = {
+                name: path.read_bytes()
+                for name, (path, _, _) in paths.items()
+            }
+            enabled_mtimes = {
+                name: path.stat().st_mtime_ns
+                for name, (path, _, _) in paths.items()
+            }
+
+            sway_manager = self.manager(root, markers["sway"])
+            self.assertTrue(sway_manager.is_enabled())
+            self.assertEqual(
+                sway_manager.disable(),
+                [paths["sway"][0].resolve()],
+            )
+            self.assertFalse(sway_manager.is_enabled())
+            self.assertFalse(sway_manager.is_enabled("sway"))
+            self.assertTrue(sway_manager.is_enabled("niri"))
+            self.assertTrue(sway_manager.is_enabled("hyprland"))
+            self.assertEqual(
+                paths["sway"][0].read_text(encoding="utf-8"),
+                paths["sway"][1],
+            )
+            self.assertEqual(
+                stat.S_IMODE(paths["sway"][0].stat().st_mode), 0o640
+            )
+            for name in ("niri", "hyprland"):
+                path, _, mode = paths[name]
+                self.assertEqual(path.read_bytes(), enabled_bytes[name])
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
+                self.assertEqual(
+                    path.stat().st_mtime_ns, enabled_mtimes[name]
+                )
+
+            no_session = self.manager(root, {})
+            self.assertFalse(no_session.is_enabled())
+            self.assertEqual(no_session.disable(), [])
+            self.assertEqual(no_session.disable_change().paths, [])
+            for name in ("niri", "hyprland"):
+                path, _, _ = paths[name]
+                self.assertEqual(path.read_bytes(), enabled_bytes[name])
+
+            status = self.manager(root, markers["niri"]).status()
+            self.assertEqual(status["compositor"], "niri")
+            self.assertTrue(status["enabled"])
+            self.assertEqual(status["config"], str(paths["niri"][0]))
+            status_sway = sway_manager.status()
+            self.assertEqual(status_sway["compositor"], "sway")
+            self.assertFalse(status_sway["enabled"])
+
+            with self.assertRaises(AutostartError):
+                no_session.set_enabled_change(
+                    True, ALL_COMPOSITORS
+                )
+            with self.assertRaises(AutostartError):
+                no_session.disable_change(
+                    "sway", all_compositors=True
+                )
+            self.assertEqual(
+                set(no_session.disable_all()),
+                {
+                    paths["niri"][0].resolve(),
+                    paths["hyprland"][0].resolve(),
+                },
+            )
+            for name in ("niri", "hyprland"):
+                path, text, mode = paths[name]
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode)
 
     def test_preserves_missing_trailing_newline_and_non_utf8(self) -> None:
         with tempfile.TemporaryDirectory(prefix="coinpaper-auto-") as tmp:
@@ -425,7 +531,7 @@ class AutostartTests(unittest.TestCase):
                 manager, "_write_config", side_effect=flaky
             ):
                 with self.assertRaises(OSError):
-                    manager.disable()
+                    manager.disable(all_compositors=True)
             self.assertEqual(sway.read_bytes(), sway_before)
             self.assertEqual(niri.read_bytes(), niri_before)
             self.assertEqual(
@@ -476,7 +582,7 @@ class AutostartTests(unittest.TestCase):
                 with self.assertRaises(
                     AutostartRollbackError
                 ) as raised:
-                    manager.disable()
+                    manager.disable(all_compositors=True)
             message = str(raised.exception)
             self.assertIn("niri write failed", message)
             self.assertIn("incomplete autostart rollback", message)

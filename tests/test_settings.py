@@ -840,6 +840,7 @@ class SettingsTests(unittest.TestCase):
                     list(directory.glob(".coinpaper-autostart-*.tmp")),
                     [],
                 )
+            self.assertTrue(window.autostart_check.isChecked())
 
             real_write = manager._write_config
             counts: dict[Path, int] = {}
@@ -850,6 +851,7 @@ class SettingsTests(unittest.TestCase):
                     raise OSError("snapshot restore failed")
                 return real_write(target, content, mode)
 
+            window.autostart_check.setChecked(False)
             with patch.object(
                 runtime.settings_controller,
                 "save",
@@ -865,6 +867,151 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("incomplete autostart rollback", status)
             self.assertIn("snapshot restore failed", status)
             self.assertEqual(store.path.read_bytes(), settings_before)
+        finally:
+            runtime.close()
+            self.app.processEvents()
+
+    def test_settings_window_checkbox_and_disable_scope_across_compositors(
+        self,
+    ) -> None:
+        root = self.root / "autostart-multi"
+        base_env = {
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "HOME": str(root / "home"),
+            "PATH": os.environ.get("PATH", ""),
+        }
+        sway_env = {**base_env, "SWAYSOCK": "isolated-sway"}
+        niri_env = {**base_env, "NIRI_SOCKET": "isolated-niri"}
+        (root / "home").mkdir(parents=True)
+        sway = root / "config" / "sway" / "config"
+        niri = root / "config" / "niri" / "config.kdl"
+        for path, text, mode in (
+            (sway, "# user sway\nset $mod Mod4\n", 0o640),
+            (
+                niri,
+                "// user niri\ninput {\n    focus-follows-mouse\n}\n",
+                0o600,
+            ),
+        ):
+            path.parent.mkdir(parents=True)
+            path.write_text(text, encoding="utf-8")
+            os.chmod(path, mode)
+        sway_original = sway.read_bytes()
+        niri_original = niri.read_bytes()
+        store = SettingsStore(
+            self.core_dir, path=root / "settings.json", env=sway_env
+        )
+        store.save(Settings(autostart=True))
+        launch = [
+            "/usr/bin/python3",
+            "-m",
+            "coinpaper_wayland.application",
+            "run",
+        ]
+        manager = AutostartManager(env=sway_env, launch_command=launch)
+        manager.enable("sway")
+        manager.enable("niri")
+        sway_enabled = sway.read_bytes()
+        niri_enabled = niri.read_bytes()
+        niri_mtime = niri.stat().st_mtime_ns
+        runtime = WallpaperRuntime(
+            self.core_dir,
+            adapter_factory=lambda engine, screen, name: OffscreenAdapter(
+                engine
+            ),
+            settings_path=store.path,
+            cache_dir=root / "cache",
+            offline=True,
+            app=self.app,
+            enable_tray=False,
+            env=sway_env,
+            autostart=manager,
+        )
+        try:
+            window = runtime.open_settings()
+            self.app.processEvents()
+            self.assertTrue(window.autostart_check.isChecked())
+            window.autostart_check.setChecked(False)
+            settings_before = store.path.read_bytes()
+            with patch.object(
+                runtime.settings_controller,
+                "save",
+                side_effect=OSError("disk full"),
+            ):
+                self.assertFalse(window.save_settings())
+            self.assertIn("disk full", window.status_label.text())
+            self.assertEqual(sway.read_bytes(), sway_enabled)
+            self.assertEqual(sway.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(niri.read_bytes(), niri_enabled)
+            self.assertEqual(niri.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(niri.stat().st_mtime_ns, niri_mtime)
+            self.assertEqual(store.path.read_bytes(), settings_before)
+            self.assertTrue(window.autostart_check.isChecked())
+
+            window.autostart_check.setChecked(False)
+            self.assertTrue(window.save_settings())
+            self.app.processEvents()
+            self.assertFalse(window.autostart_check.isChecked())
+            self.assertFalse(store.load().autostart)
+            self.assertEqual(sway.read_bytes(), sway_original)
+            self.assertEqual(sway.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(niri.read_bytes(), niri_enabled)
+            self.assertEqual(niri.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(niri.stat().st_mtime_ns, niri_mtime)
+            self.assertFalse(manager.is_enabled("sway"))
+            self.assertTrue(manager.is_enabled("niri"))
+            for directory in (sway.parent, niri.parent):
+                self.assertEqual(
+                    list(directory.glob(".coinpaper-autostart-*.tmp")),
+                    [],
+                )
+
+            runtime.autostart = AutostartManager(
+                env=niri_env, launch_command=launch
+            )
+            window.close()
+            self.app.processEvents()
+            window = runtime.open_settings()
+            self.app.processEvents()
+            self.assertTrue(window.autostart_check.isChecked())
+            self.assertFalse(store.load().autostart)
+            window.autostart_check.setChecked(False)
+            self.assertTrue(window.save_settings())
+            self.app.processEvents()
+            self.assertFalse(window.autostart_check.isChecked())
+            self.assertFalse(store.load().autostart)
+            self.assertEqual(niri.read_bytes(), niri_original)
+            self.assertEqual(niri.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(sway.read_bytes(), sway_original)
+            self.assertEqual(sway.stat().st_mode & 0o777, 0o640)
+            self.assertFalse(manager.is_enabled("niri"))
+            niri_restored_mtime = niri.stat().st_mtime_ns
+
+            runtime.autostart = manager
+            window.close()
+            self.app.processEvents()
+            window = runtime.open_settings()
+            self.app.processEvents()
+            self.assertFalse(window.autostart_check.isChecked())
+            window.autostart_check.setChecked(True)
+            self.assertTrue(window.save_settings())
+            self.app.processEvents()
+            self.assertTrue(window.autostart_check.isChecked())
+            self.assertTrue(store.load().autostart)
+            self.assertIn(CONF_BEGIN, sway.read_text(encoding="utf-8"))
+            self.assertEqual(niri.read_bytes(), niri_original)
+            self.assertEqual(niri.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(niri.stat().st_mtime_ns, niri_restored_mtime)
+
+            runtime.autostart = AutostartManager(
+                env=niri_env, launch_command=launch
+            )
+            window.close()
+            self.app.processEvents()
+            window = runtime.open_settings()
+            self.app.processEvents()
+            self.assertTrue(store.load().autostart)
+            self.assertFalse(window.autostart_check.isChecked())
         finally:
             runtime.close()
             self.app.processEvents()
