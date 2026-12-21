@@ -283,16 +283,23 @@ Limitations: this verifies runtime export from the local Core Git repository and
 
 `tools/build-install-kit.py` builds a reproducible self-contained archive `dist/coinpaper-wayland-install-0.1.0-alpha.1.zip` and `dist/coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256`. It verifies and exports Core `v0.1.1` from Git objects according to `core.lock` (27 runtime files plus licenses and attribution), includes the Wayland package, the native Layer Shell helper prebuilt for the current Qt 6 ABI, `core.lock`, `install.py`, `install.sh`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, both READMEs, release notes, changelog, quick-start and compatibility documents and a deterministic schema 1 `manifest.json` with per-file mode, size and SHA-256. Archive entries are sorted and use fixed timestamps; repeated builds from the same tree are byte-identical.
 
-Clean user installation requires no root, no network and no system package changes:
+The prebuilt binary kit targets Linux `x86_64`; its native helper requires the
+system `libQt6Core.so.6` to provide the versioned symbol `Qt_6.12` (Qt 6.12
+ABI) and requires the system Layer Shell Qt library
+(`libLayerShellQtInterface.so.6`). The W5.5 preflight rejects an incompatible
+system before changing files. Clean user installation requires no root, no
+network and no system package changes:
 
 ```sh
+set -eu
 python3 -B tools/build-install-kit.py
 (cd dist && sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256)
-unzip dist/coinpaper-wayland-install-0.1.0-alpha.1.zip -d /tmp/coinpaper-kit
-/tmp/coinpaper-kit/coinpaper-wayland-0.1.0-alpha.1/install.sh
+kit=$(mktemp -d)
+unzip dist/coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh"
 ```
 
-The archive SHA-256 is verified against the separate `.sha256` file before extraction; the build helper uses exclusive temporary files and atomic replacement so existing symlinked archive/checksum paths are replaced without touching their targets. The installer can also be called as `python3 -B .../install.py [--python PATH]`; `--version` prints the kit version and `--python` selects an interpreter that already has PySide6/Qt 6. The default installation is `$XDG_DATA_HOME/coinpaper-wayland` (`~/.local/share/coinpaper-wayland` if unset) with a launcher symlink at `~/.local/bin/coinpaper-wayland`. The installed tree contains the package, bundled `core/` runtime, `core.lock`, `manifest.json`, `install.json`, a generated shell wrapper and the prebuilt native helper. Existing installation directories, launchers or path collisions are refused for clean install; use `--update` from W5.3 below to update an owned Coinpaper installation. Paths containing `..` are rejected before normalization for environment paths and for an explicit bundled `--core-dir`. The installer never modifies compositor configuration files, autostart entries, settings or cache, and autostart stays opt-in in the settings window.
+The archive SHA-256 is verified against the separate `.sha256` file before extraction; `set -eu` stops the sequence on a checksum or extraction error, and `mktemp -d` creates a unique temporary directory for the extracted kit. The build helper uses exclusive temporary files and atomic replacement so existing symlinked archive/checksum paths are replaced without touching their targets. The installer can also be called as `python3 -B .../install.py [--python PATH]`; `--version` prints the kit version and `--python` selects an interpreter that already has PySide6/Qt 6. The default installation is `$XDG_DATA_HOME/coinpaper-wayland` (`~/.local/share/coinpaper-wayland` if unset) with a launcher symlink at `~/.local/bin/coinpaper-wayland`. The installed tree contains the package, bundled `core/` runtime, `core.lock`, `manifest.json`, `install.json`, a generated shell wrapper and the prebuilt native helper. Existing installation directories, launchers or path collisions are refused for clean install; use `--update` from W5.3 below to update an owned Coinpaper installation. Paths containing `..` are rejected before normalization for environment paths and for an explicit bundled `--core-dir`. The installer never modifies compositor configuration files, autostart entries, settings or cache, and autostart stays opt-in in the settings window.
 
 The installed application detects bundled `core/` with `install.json`, verifies it against the installed `core.lock` before use and does not need the neighbouring `../coinpaper-core` repository. The application and settings entry points default to the bundled Core in an installed tree, and generated autostart commands use `--core-dir <install>/core`. In a source checkout without a bundled `core/` directory the previous sibling-repository export remains the default.
 
@@ -305,10 +312,12 @@ Verification: `tests/test_install.py` covers deterministic repeated build and ar
 The verified kit updates an existing owned Coinpaper Wayland installation in place:
 
 ```sh
+set -eu
 python3 -B tools/build-install-kit.py
 (cd dist && sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256)
-unzip dist/coinpaper-wayland-install-0.1.0-alpha.1.zip -d /tmp/coinpaper-kit
-/tmp/coinpaper-kit/coinpaper-wayland-0.1.0-alpha.1/install.sh --update
+kit=$(mktemp -d)
+unzip dist/coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --update
 ```
 
 `install.py --update` (or `install.sh --update`) first verifies the downloaded kit with its standard-library pre-check and full delivery/Core verification. Before changing anything it checks that the target directory is a real owned Coinpaper installation: `install.json` matches `manifest.json` (kit name, version, Core pin and manifest SHA-256), every file listed by the existing manifest matches its mode, size and SHA-256, the bundled Core matches `core.lock` and `verify_exported_runtime()`, the launcher wrapper matches the recorded Python interpreter, and `~/.local/bin/coinpaper-wayland` is the expected symlink. A foreign directory, missing or changed owned file, invalid metadata or foreign launcher is refused without changes. Existing foreign files inside the installation directory are allowed and preserved; a new managed path that collides with a foreign path is refused before writes.
@@ -324,11 +333,13 @@ Verification: `tests/test_update.py` covers updating a W5.2-labeled installation
 The verified kit removes an owned installation, its launcher and its managed autostart entries without root:
 
 ```sh
+set -eu
 python3 -B tools/build-install-kit.py
 (cd dist && sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256)
-unzip dist/coinpaper-wayland-install-0.1.0-alpha.1.zip -d /tmp/coinpaper-kit
-/tmp/coinpaper-kit/coinpaper-wayland-0.1.0-alpha.1/uninstall.sh
-# or: /tmp/coinpaper-kit/coinpaper-wayland-0.1.0-alpha.1/install.sh --uninstall
+kit=$(mktemp -d)
+unzip dist/coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.1/uninstall.sh"
+# or: "$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --uninstall
 ```
 
 `uninstall.sh` and `install.py --uninstall` verify the kit with the standard-library pre-check and full delivery/Core verification, then acquire the same exclusive single-instance lock as the application for the whole uninstall, including ownership checks, autostart cleanup and file removal. While held, neither the application nor an update/uninstall can start; if the application is running or an update/uninstall holds the lock, uninstallation refuses before changes. The lock is released on success, refusal and every failure.
@@ -367,6 +378,8 @@ Verification: `tests/test_install.py` checks that the archive contains `LICENSE`
 ## W5.7 local release candidate 0.1.0-alpha.1
 
 The release candidate version is `0.1.0-alpha.1` in both `delivery.KIT_VERSION` (manifest, `install.json`, installer `--version`, archive name and root directory) and `coinpaper_wayland.__version__`. The archive is `dist/coinpaper-wayland-install-0.1.0-alpha.1.zip` with `dist/coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256`; the archive root is `coinpaper-wayland-0.1.0-alpha.1/`. The bundled Core remains pinned to `v0.1.1` (`ae8b8e7effbec711a03c431a464a0f8deeaec0cd`); accepted W3 live kits remain on `v0.1.0`. Application functionality was not changed, and no tag, remote repository, GitHub Actions workflow or publication was created.
+
+The ready binary kit targets Linux `x86_64`; the system `libQt6Core.so.6` must provide the versioned symbol `Qt_6.12` (Qt 6.12 ABI), and `libLayerShellQtInterface.so.6` must be present. Installation/update instructions use a unique `mktemp -d` directory and `set -eu`, so a failed checksum or extraction stops before installation.
 
 Release materials were added in both languages and included in the kit and its manifest: `CHANGELOG.md`/`CHANGELOG.ru.md`, `RELEASE_NOTES.md`/`RELEASE_NOTES.ru.md`, `QUICKSTART.md`/`QUICKSTART.ru.md` and `COMPATIBILITY.md`/`COMPATIBILITY.ru.md`. The compatibility matrix records only performed checks: Hyprland W3.1 hardware results, isolated Sway headless/pixman checks, and Niri explicitly marked unverified; physical GPU/desktop performance, clean-machine/other-distribution installation, live feeds, real tray panels and login autostart remain limitations. The quick-start documents cover verification, install, run/control, update and safe uninstall; release notes describe the alpha and reference the checksum file without embedding a self-referential archive hash.
 

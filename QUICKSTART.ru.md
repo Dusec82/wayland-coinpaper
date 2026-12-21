@@ -7,9 +7,15 @@
 
 - Linux с композитором Wayland (Hyprland, Sway или Niri; что именно
   проверялось — в матрице совместимости).
-- Python 3 с PySide6/Qt 6 (проверено с Python 3.14.10 и PySide6/Qt 6.12.1) и
-  системная библиотека Layer Shell Qt (`libLayerShellQtInterface.so.6`;
-  проверено с 6.8.3).
+- **Архитектура бинарного комплекта:** Linux `x86_64` (на эту архитектуру
+  рассчитаны архив и заранее собранный нативный помощник Layer Shell).
+- **Символ ABI Qt:** системная библиотека `libQt6Core.so.6` должна содержать
+  версионированный символ `Qt_6.12` (ABI Qt 6.12); также должна присутствовать
+  системная библиотека Layer Shell Qt (`libLayerShellQtInterface.so.6`).
+  Предварительная проверка установщика отклоняет несовместимую систему до
+  изменения файлов.
+- Python 3 с PySide6/Qt 6 (проверено с Python 3.14.10 и PySide6/Qt 6.12.1);
+  Layer Shell Qt проверялся с 6.8.3.
 - Рабочий стек OpenGL/Wayland (Mesa или драйвер производителя GPU).
 - Для установки, обновления и удаления не нужны root, изменение системных
   пакетов или сеть.
@@ -17,18 +23,25 @@
 ## Проверка и установка
 
 ```sh
+set -eu
+kit=$(mktemp -d)
 sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d /tmp/coinpaper-kit
-/tmp/coinpaper-kit/coinpaper-wayland-0.1.0-alpha.1/install.sh
+unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh"
 ```
+
+При `set -eu` ошибка `sha256sum -c` или `unzip` немедленно останавливает
+команды до запуска установщика. `mktemp -d` создаёт уникальный временный
+каталог для этой распаковки.
 
 По умолчанию приложение ставится в `$XDG_DATA_HOME/coinpaper-wayland`
 (`~/.local/share/coinpaper-wayland`) и создаёт ссылку запуска
 `~/.local/bin/coinpaper-wayland`. Другой интерпретатор Python выбирается через
-`./install.sh --python /path/to/python`; версия выводится командой
-`./install.sh --version`. До изменений установщик проверяет комплект,
-выбранный Python/PySide6/Qt и загружает нативный помощник Layer Shell из
-комплекта.
+`"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --python
+/path/to/python`; версия выводится командой
+`"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --version`. До изменений
+установщик проверяет комплект, выбранный Python/PySide6/Qt и загружает
+нативный помощник Layer Shell из комплекта.
 
 ## Запуск и управление
 
@@ -57,9 +70,17 @@ coinpaper-wayland quit
 выполните:
 
 ```sh
-coinpaper-wayland quit
-/tmp/coinpaper-kit/coinpaper-wayland-0.1.0-alpha.1/install.sh --update
+set -eu
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
+kit=$(mktemp -d)
+unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
+coinpaper-wayland quit || true
+"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --update
 ```
+
+Проверка контрольной суммы и распаковка должны завершиться успешно до
+закрытия приложения и начала обновления; при `set -eu` любая ошибка
+останавливает сценарий.
 
 Обновление проверяет принадлежность установки и совместимость runtime до
 изменения файлов, сохраняет настройки, кеш, конфигурации композиторов и
@@ -71,8 +92,12 @@ coinpaper-wayland quit
 Из распакованного комплекта:
 
 ```sh
-/tmp/coinpaper-kit/coinpaper-wayland-0.1.0-alpha.1/uninstall.sh
-# или: .../install.sh --uninstall
+set -eu
+kit=$(mktemp -d)
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.1/uninstall.sh"
+# или: "$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --uninstall
 ```
 
 Удаляются только принадлежащие manifest Coinpaper файлы с совпадающими

@@ -25,16 +25,27 @@ helper, `install.sh`, `install.py`, `uninstall.sh`, `launch.py`, `LICENSE`,
 `THIRD_PARTY_NOTICES.md`, README files and release/quick-start/compatibility
 documents.
 
+**Binary kit requirements:** Linux `x86_64`; the system `libQt6Core.so.6`
+must provide the versioned symbol `Qt_6.12` (Qt 6.12 ABI), and the system
+Layer Shell Qt library (`libLayerShellQtInterface.so.6`) must be installed.
+The installer preflight rejects an incompatible system before changing files.
+
 ## Quick start
 
 See [QUICKSTART.md](QUICKSTART.md) (English) or
 [QUICKSTART.ru.md](QUICKSTART.ru.md) (Russian). The short version is:
 
 ```sh
-unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d /tmp/coinpaper-kit
-/tmp/coinpaper-kit/coinpaper-wayland-0.1.0-alpha.1/install.sh
+set -eu
+kit=$(mktemp -d)
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh"
 coinpaper-wayland run
 ```
+
+`set -eu` stops the sequence on a checksum or extraction error before the
+installer runs; `mktemp -d` creates a unique temporary directory.
 
 The installer requires Python 3 with PySide6/Qt 6 and the system Layer Shell
 Qt library; it performs a runtime compatibility check before changing any

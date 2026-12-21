@@ -25,16 +25,29 @@ Shell, `install.sh`, `install.py`, `uninstall.sh`, `launch.py`, `LICENSE`,
 `THIRD_PARTY_NOTICES.md`, версии README и документы выпуска, быстрого старта
 и совместимости.
 
+**Требования бинарного комплекта:** Linux `x86_64`; системная библиотека
+`libQt6Core.so.6` должна содержать версионированный символ `Qt_6.12` (ABI
+Qt 6.12), а системная библиотека Layer Shell Qt
+(`libLayerShellQtInterface.so.6`) должна быть установлена. Предварительная
+проверка установщика отклоняет несовместимую систему до изменения файлов.
+
 ## Быстрый старт
 
 См. [QUICKSTART.ru.md](QUICKSTART.ru.md) (русский) или
 [QUICKSTART.md](QUICKSTART.md) (английский). Кратко:
 
 ```sh
-unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d /tmp/coinpaper-kit
-/tmp/coinpaper-kit/coinpaper-wayland-0.1.0-alpha.1/install.sh
+set -eu
+kit=$(mktemp -d)
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh"
 coinpaper-wayland run
 ```
+
+`set -eu` останавливает последовательность при ошибке контрольной суммы или
+распаковки до запуска установщика; `mktemp -d` создаёт уникальный временный
+каталог.
 
 Установщику нужны Python 3 с PySide6/Qt 6 и системная библиотека Layer Shell
 Qt; до изменения файлов он проверяет совместимость runtime. Настройки, кеш и

@@ -14,6 +14,15 @@ temporary XDG profiles and never touch the active desktop.
 | Compositor in isolation | Sway 1.12 headless/pixman, Qt QPA `wayland` |
 | Core | `v0.1.1` (`ae8b8e7effbec711a03c431a464a0f8deeaec0cd`) |
 
+## Binary kit requirements
+
+The prebuilt binary kit targets Linux `x86_64`. Its native Layer Shell helper
+requires the system `libQt6Core.so.6` to export the versioned symbol
+`Qt_6.12` (Qt 6.12 ABI) and requires the system Layer Shell Qt library
+`libLayerShellQtInterface.so.6`; W5.5 preflight rejects an incompatible system
+before installation or update. These requirements do not replace the matrix
+below, which records compositor checks.
+
 ## Hyprland, Sway and Niri
 
 | Compositor | Hardware / real desktop checks | Isolated checks | Not performed / limitations |
