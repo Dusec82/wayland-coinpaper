@@ -1558,6 +1558,51 @@ def _same_directory_identity(
     )
 
 
+def _restore_file_no_replace(
+    target: Path, data: bytes, mode: int
+) -> None:
+    parent = target.parent
+    try:
+        parent_info = os.lstat(parent)
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect directory {parent}: {error}"
+        ) from error
+    if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(
+        parent_info.st_mode
+    ):
+        raise InstallError(f"not a real directory: {parent}")
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.restore-",
+        suffix=".tmp",
+        dir=str(parent),
+    )
+    temporary: Path | None = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            os.fchmod(stream.fileno(), mode)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            _rename_no_replace(temporary, target)
+        except OSError as error:
+            if error.errno == errno.EEXIST:
+                raise InstallError(
+                    "cannot restore metadata; existing file preserved: "
+                    f"{target}"
+                ) from error
+            raise
+        temporary = None
+    except BaseException:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+
+
 def _validate_install_metadata(
     metadata: dict[str, Any],
     manifest: dict[str, Any],
@@ -2070,18 +2115,18 @@ def _uninstall_locked(
     def restore_install_metadata() -> None:
         if INSTALL_METADATA_NAME not in metadata_removed:
             return
+        path = target_dir / INSTALL_METADATA_NAME
         try:
-            if _same_directory_identity(target_dir, identity):
-                _write_file_atomic(
-                    target_dir / INSTALL_METADATA_NAME,
-                    installation["metadata_raw"],
-                    0o644,
+            if not _same_directory_identity(target_dir, identity):
+                raise InstallError(
+                    f"{target_dir}: installation directory changed; "
+                    f"cannot restore {path.name}"
                 )
-        except Exception as error:
-            errors.append(
-                f"{target_dir / INSTALL_METADATA_NAME}: "
-                f"cannot restore metadata: {error}"
+            _restore_file_no_replace(
+                path, installation["metadata_raw"], 0o644
             )
+        except Exception as error:
+            errors.append(f"{path}: {error}")
 
     if not errors and not aborted:
         for relative in (INSTALL_METADATA_NAME, MANIFEST_NAME):

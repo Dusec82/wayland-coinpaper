@@ -498,6 +498,98 @@ class UninstallTests(unittest.TestCase):
         self.assertEqual(launcher.read_bytes(), new_content)
         self.assertTrue((launcher_dir / "manifest.json").is_file())
 
+    def test_uninstall_preserves_conflicting_install_json_on_restore(
+        self,
+    ) -> None:
+        base = self.root / "restore-conflict"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install(env)
+        manifest_path = install_dir / "manifest.json"
+        metadata_path = install_dir / "install.json"
+        old_manifest = manifest_path.read_bytes()
+        new_metadata = b'{"new":"concurrent metadata"}\n'
+        real_unlink = installer._unlink_path
+        injected = {"done": False}
+
+        def failing_manifest_unlink(path):
+            if Path(path) == manifest_path and not injected["done"]:
+                injected["done"] = True
+                metadata_path.write_bytes(new_metadata)
+                os.chmod(metadata_path, 0o644)
+                raise OSError("simulated manifest unlink failure")
+            return real_unlink(path)
+
+        with patch.object(
+            installer,
+            "_unlink_path",
+            side_effect=failing_manifest_unlink,
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.uninstall_kit(
+                    env=env, output=lambda message: None
+                )
+        message = str(raised.exception)
+        self.assertIn("incomplete uninstallation", message)
+        self.assertIn("simulated manifest unlink failure", message)
+        self.assertIn(str(metadata_path), message)
+        self.assertIn("existing file preserved", message)
+        self.assertEqual(metadata_path.read_bytes(), new_metadata)
+        self.assertEqual(manifest_path.read_bytes(), old_manifest)
+        self.assertEqual(
+            list(install_dir.glob(".install.json.restore-*.tmp")), []
+        )
+
+    def test_uninstall_restores_removed_install_json_atomically(
+        self,
+    ) -> None:
+        base = self.root / "restore-clean"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install(env)
+        manifest_path = install_dir / "manifest.json"
+        metadata_path = install_dir / "install.json"
+        old_metadata = metadata_path.read_bytes()
+        old_manifest = manifest_path.read_bytes()
+        settings = base / "config" / "coinpaper-wayland" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_bytes(b'{"version":1}\n')
+        settings_snapshot = self.snapshot_paths([settings])
+        real_unlink = installer._unlink_path
+        injected = {"done": False}
+
+        def failing_manifest_unlink(path):
+            if Path(path) == manifest_path and not injected["done"]:
+                injected["done"] = True
+                raise OSError("simulated manifest unlink failure")
+            return real_unlink(path)
+
+        with patch.object(
+            installer,
+            "_unlink_path",
+            side_effect=failing_manifest_unlink,
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.uninstall_kit(
+                    env=env, output=lambda message: None
+                )
+        message = str(raised.exception)
+        self.assertIn("incomplete uninstallation", message)
+        self.assertIn("simulated manifest unlink failure", message)
+        self.assertTrue(metadata_path.is_file())
+        self.assertEqual(metadata_path.read_bytes(), old_metadata)
+        self.assertEqual(
+            stat.S_IMODE(metadata_path.stat().st_mode), 0o644
+        )
+        self.assertEqual(manifest_path.read_bytes(), old_manifest)
+        self.assert_paths_preserved(settings_snapshot)
+        resumed = self.run_uninstall(env)
+        self.assertEqual(
+            resumed.returncode, 0, resumed.stderr + resumed.stdout
+        )
+        self.assertFalse(install_dir.exists())
+        self.assert_paths_preserved(settings_snapshot)
+
     def test_uninstall_refuses_foreign_install_and_running_instance(
         self,
     ) -> None:
