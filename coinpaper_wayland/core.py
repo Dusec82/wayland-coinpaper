@@ -25,6 +25,8 @@ W3_CORE_TAG = "v0.1.0"
 W3_CORE_COMMIT = "923214f2616c45e850d37b888d596a8f38abae88"
 
 CORE_LOCK_SCHEMA = 1
+BUNDLED_CORE_DIR_NAME = "core"
+INSTALL_MARKER_NAME = "install.json"
 LICENSE_AND_ATTRIBUTION_PATHS = (
     "LICENSE",
     "ORIGIN.md",
@@ -606,6 +608,36 @@ def verify_exported_runtime(
         lock = load_core_lock(lock_path)
     _verify_runtime_directory(Path(core_dir), lock.files)
     return lock
+
+
+def bundled_core_dir(project_root: Path | None = None) -> Path | None:
+    """Return the verified bundled Core of an installed tree, if present."""
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    core_dir = root / BUNDLED_CORE_DIR_NAME
+    marker = root / INSTALL_MARKER_NAME
+    if not (
+        core_dir.exists()
+        or core_dir.is_symlink()
+        or marker.exists()
+        or marker.is_symlink()
+    ):
+        return None
+    verify_exported_runtime(core_dir, lock_path=root / "core.lock")
+    return core_dir
+
+
+def verify_selected_bundled_core(
+    core_dir: Path, project_root: Path | None = None
+) -> Path:
+    """Verify an explicitly selected bundled Core path in an installed tree."""
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    marker = root / INSTALL_MARKER_NAME
+    expected = root / BUNDLED_CORE_DIR_NAME
+    if (
+        marker.exists() or marker.is_symlink()
+    ) and os.path.abspath(core_dir) == os.path.abspath(expected):
+        verify_exported_runtime(expected, lock_path=root / "core.lock")
+    return Path(core_dir)
 
 
 def _export_runtime(

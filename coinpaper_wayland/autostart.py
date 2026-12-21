@@ -130,6 +130,11 @@ def default_launch_command(
         command += ["--core-dir", str(Path(core_dir).resolve())]
     elif core_repo is not None:
         command += ["--core-repo", str(Path(core_repo).resolve())]
+    elif (
+        (root / "core").is_dir()
+        and not (root / "core").is_symlink()
+    ):
+        command += ["--core-dir", str((root / "core").resolve())]
     else:
         command += [
             "--core-repo",

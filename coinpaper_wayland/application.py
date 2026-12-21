@@ -17,7 +17,12 @@ from .autostart import (
     AutostartManager,
     default_launch_command,
 )
-from .core import CoreExportError, export_core
+from .core import (
+    CoreExportError,
+    bundled_core_dir,
+    export_core,
+    verify_selected_bundled_core,
+)
 from .feeds import QuoteService
 from .instance import (
     InstanceError,
@@ -448,15 +453,34 @@ def _run_primary(args, guard: SingleInstance) -> int:
     temporary: tempfile.TemporaryDirectory[str] | None = None
     runtime: WallpaperRuntime | None = None
     try:
+        core_dir_arg: Path | None = None
+        core_repo_arg: Path | None = None
         if args.core_dir is not None:
-            core_dir = Path(args.core_dir)
-        else:
+            core_dir = verify_selected_bundled_core(
+                Path(args.core_dir), PROJECT_ROOT
+            )
+            core_dir_arg = core_dir
+        elif args.core_repo is not None:
+            core_repo_arg = Path(args.core_repo)
             temporary = tempfile.TemporaryDirectory(
                 prefix="coinpaper-wayland-core-"
             )
             core_dir = export_core(
-                Path(args.core_repo), Path(temporary.name) / "core"
+                core_repo_arg, Path(temporary.name) / "core"
             )
+        else:
+            bundled = bundled_core_dir(PROJECT_ROOT)
+            if bundled is not None:
+                core_dir = bundled
+                core_dir_arg = bundled
+            else:
+                core_repo_arg = PROJECT_ROOT.parent / "coinpaper-core"
+                temporary = tempfile.TemporaryDirectory(
+                    prefix="coinpaper-wayland-core-"
+                )
+                core_dir = export_core(
+                    core_repo_arg, Path(temporary.name) / "core"
+                )
         runtime = WallpaperRuntime(
             core_dir,
             adapter_factory=adapter_factory,
@@ -467,12 +491,8 @@ def _run_primary(args, guard: SingleInstance) -> int:
             launch_command=default_launch_command(
                 env=os.environ,
                 project_root=PROJECT_ROOT,
-                core_dir=Path(args.core_dir) if args.core_dir else None,
-                core_repo=(
-                    None
-                    if args.core_dir
-                    else Path(args.core_repo)
-                ),
+                core_dir=core_dir_arg,
+                core_repo=core_repo_arg,
                 settings_path=(
                     Path(args.settings) if args.settings else None
                 ),
@@ -525,7 +545,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--core-repo",
         type=Path,
-        default=PROJECT_ROOT.parent / "coinpaper-core",
+        default=None,
+        help=(
+            "Core Git repository used when --core-dir is omitted "
+            "(default: bundled Core in an installed tree or "
+            "../coinpaper-core)"
+        ),
     )
     parser.add_argument("--settings", type=Path, default=None)
     parser.add_argument("--socket", type=Path, default=None)

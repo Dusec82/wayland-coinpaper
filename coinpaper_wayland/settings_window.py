@@ -30,7 +30,12 @@ from .autostart import (
     AutostartManager,
     default_launch_command,
 )
-from .core import CoreExportError, export_core
+from .core import (
+    CoreExportError,
+    bundled_core_dir,
+    export_core,
+    verify_selected_bundled_core,
+)
 from .engine import SCENES
 from .settings import (
     LANGUAGES,
@@ -522,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--core-repo",
         type=Path,
-        default=PROJECT_ROOT.parent / "coinpaper-core",
+        default=None,
         help="Core Git repository used when --core-dir is omitted",
     )
     parser.add_argument(
@@ -533,21 +538,37 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
+        core_dir_arg: Path | None = None
+        core_repo_arg: Path | None = None
+        if args.core_dir is not None:
+            core_dir_arg = verify_selected_bundled_core(
+                Path(args.core_dir), PROJECT_ROOT
+            )
+        elif args.core_repo is not None:
+            core_repo_arg = Path(args.core_repo)
+        else:
+            bundled = bundled_core_dir(PROJECT_ROOT)
+            if bundled is not None:
+                core_dir_arg = bundled
+            else:
+                core_repo_arg = PROJECT_ROOT.parent / "coinpaper-core"
         launch = default_launch_command(
             env=os.environ,
-            core_dir=args.core_dir,
-            core_repo=None if args.core_dir else args.core_repo,
+            project_root=PROJECT_ROOT,
+            core_dir=core_dir_arg,
+            core_repo=core_repo_arg,
             settings_path=args.settings,
         )
         autostart = AutostartManager(
             env=os.environ, launch_command=launch
         )
-        if args.core_dir is not None:
+        if core_dir_arg is not None:
             return _run_window(
-                args.core_dir, args.settings, autostart=autostart
+                core_dir_arg, args.settings, autostart=autostart
             )
+        assert core_repo_arg is not None
         with tempfile.TemporaryDirectory(prefix="coinpaper-settings-core-") as tmp:
-            core_dir = export_core(args.core_repo, Path(tmp) / "core")
+            core_dir = export_core(core_repo_arg, Path(tmp) / "core")
             return _run_window(
                 core_dir, args.settings, autostart=autostart
             )
