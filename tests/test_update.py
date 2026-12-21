@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import fcntl
 import os
 import stat
 import subprocess
@@ -21,6 +22,7 @@ from coinpaper_wayland.delivery import (
     verify_kit,
     write_manifest,
 )
+from coinpaper_wayland.instance import SingleInstance
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CORE_REPO = PROJECT_ROOT.parent / "coinpaper-core"
@@ -265,6 +267,33 @@ class UpdateTests(unittest.TestCase):
             if process.stderr is not None:
                 process.stderr.close()
 
+    def lock_is_available(self, env: dict[str, str]) -> bool:
+        lock_path = (
+            Path(env["XDG_RUNTIME_DIR"])
+            / "coinpaper-wayland.sock.lock"
+        )
+        try:
+            descriptor = os.open(
+                lock_path,
+                os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+            )
+        except FileNotFoundError:
+            return True
+        try:
+            try:
+                fcntl.flock(
+                    descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB
+                )
+            except BlockingIOError:
+                return False
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            return True
+        finally:
+            os.close(descriptor)
+
     def test_update_preserves_user_data_and_foreign_files(self) -> None:
         base = self.root / "update-success"
         base.mkdir()
@@ -456,6 +485,159 @@ class UpdateTests(unittest.TestCase):
         self.assert_paths_preserved(user_snapshot)
         self.assertTrue((install_dir / "manifest.json").is_file())
 
+    def test_update_holds_lock_during_update_and_rollback(self) -> None:
+        base = self.root / "update-lock"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install_old(env)
+        old_snapshot = _file_snapshot(install_dir)
+        real_write = installer._write_file_atomic
+        calls = {"count": 0}
+        lock_checks: list[bool] = []
+        second_update: list[subprocess.CompletedProcess[str]] = []
+
+        def locked_write(target, data, mode):
+            calls["count"] += 1
+            lock_checks.append(self.lock_is_available(env))
+            if calls["count"] == 1:
+                second_update.append(self.run_update(env))
+            if calls["count"] == 3:
+                raise OSError("simulated update failure")
+            return real_write(target, data, mode)
+
+        with patch.object(
+            installer,
+            "_write_file_atomic",
+            side_effect=locked_write,
+        ):
+            with self.assertRaises(OSError):
+                installer.update_kit(
+                    self.new_kit,
+                    env=env,
+                    output=lambda message: None,
+                )
+        self.assertEqual(_file_snapshot(install_dir), old_snapshot)
+        self.assertGreaterEqual(calls["count"], 4)
+        self.assertFalse(any(lock_checks))
+        self.assertEqual(len(second_update), 1)
+        self.assertNotEqual(second_update[0].returncode, 0)
+        self.assertIn("running", second_update[0].stderr.lower())
+        instance = SingleInstance(env=env)
+        try:
+            self.assertTrue(instance.acquire())
+        finally:
+            instance.release()
+
+    def test_rollback_preserves_concurrent_change_to_untouched_file(
+        self,
+    ) -> None:
+        base = self.root / "update-concurrent-untouched"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install_old(env)
+        launch = install_dir / "launch.py"
+        old_launch = launch.read_bytes()
+        real_write = installer._write_file_atomic
+        calls = {"count": 0}
+        concurrent = b"# concurrent launch edit\n"
+
+        def concurrent_write(target, data, mode):
+            calls["count"] += 1
+            if calls["count"] == 2:
+                launch.write_bytes(concurrent)
+                raise OSError("simulated failure on second write")
+            return real_write(target, data, mode)
+
+        with patch.object(
+            installer,
+            "_write_file_atomic",
+            side_effect=concurrent_write,
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.update_kit(
+                    self.new_kit,
+                    env=env,
+                    output=lambda message: None,
+                )
+        message = str(raised.exception)
+        self.assertIn("simulated failure on second write", message)
+        self.assertIn("incomplete rollback", message)
+        self.assertIn(str(launch), message)
+        self.assertIn("foreign change preserved", message)
+        self.assertEqual(launch.read_bytes(), concurrent)
+        self.assertNotEqual(launch.read_bytes(), old_launch)
+        self.assertFalse(
+            (
+                install_dir
+                / "coinpaper_wayland"
+                / "check_core.py"
+            ).exists()
+        )
+        self.assertEqual(
+            json.loads(
+                (install_dir / "install.json").read_text(
+                    encoding="utf-8"
+                )
+            )["kit_version"],
+            "w5.2",
+        )
+
+    def test_rollback_preserves_concurrent_change_to_updated_file(
+        self,
+    ) -> None:
+        base = self.root / "update-concurrent-updated"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install_old(env)
+        launch = install_dir / "launch.py"
+        real_write = installer._write_file_atomic
+        calls = {"count": 0}
+        written: list[Path] = []
+        concurrent = b"# concurrent edit after update\n"
+
+        def concurrent_write(target, data, mode):
+            calls["count"] += 1
+            if calls["count"] < 4:
+                real_write(target, data, mode)
+                written.append(Path(target))
+                return
+            if calls["count"] == 4:
+                self.assertIn(launch, written)
+                launch.write_bytes(concurrent)
+                raise OSError("simulated failure after update write")
+            return real_write(target, data, mode)
+
+        with patch.object(
+            installer,
+            "_write_file_atomic",
+            side_effect=concurrent_write,
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.update_kit(
+                    self.new_kit,
+                    env=env,
+                    output=lambda message: None,
+                )
+        message = str(raised.exception)
+        self.assertIn(
+            "simulated failure after update write", message
+        )
+        self.assertIn("incomplete rollback", message)
+        self.assertIn(str(launch), message)
+        self.assertIn("foreign change preserved", message)
+        self.assertEqual(launch.read_bytes(), concurrent)
+        self.assertEqual(
+            json.loads(
+                (install_dir / "install.json").read_text(
+                    encoding="utf-8"
+                )
+            )["kit_version"],
+            "w5.2",
+        )
+        self.assertTrue(
+            (install_dir / "legacy-marker.txt").is_file()
+        )
+
     def test_update_refuses_foreign_install_and_running_instance(
         self,
     ) -> None:
@@ -484,6 +666,11 @@ class UpdateTests(unittest.TestCase):
                 / "coinpaper-wayland"
             ).exists()
         )
+        instance = SingleInstance(env=env_foreign)
+        try:
+            self.assertTrue(instance.acquire())
+        finally:
+            instance.release()
 
         base_running = self.root / "running-update"
         base_running.mkdir()

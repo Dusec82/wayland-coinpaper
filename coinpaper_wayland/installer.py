@@ -520,51 +520,79 @@ def _load_json_object(raw: bytes, label: str) -> dict[str, Any]:
     return document
 
 
-def _check_no_running_instance(env: Mapping[str, str]) -> None:
+def _acquire_update_lock(env: Mapping[str, str]) -> int:
     from .instance import default_socket_path
 
     socket_path = default_socket_path(dict(env))
     lock_path = socket_path.with_name(socket_path.name + ".lock")
+    directory = socket_path.parent
     try:
-        info = os.lstat(lock_path)
-    except FileNotFoundError:
-        return
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory_info = os.lstat(directory)
     except OSError as error:
         raise InstallError(
-            f"cannot inspect instance lock {lock_path}: {error}"
+            f"cannot prepare instance lock directory {directory}: {error}"
         ) from error
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+    if (
+        stat.S_ISLNK(directory_info.st_mode)
+        or not stat.S_ISDIR(directory_info.st_mode)
+        or directory_info.st_uid != os.getuid()
+        or stat.S_IMODE(directory_info.st_mode) != 0o700
+    ):
         raise InstallError(
-            f"unexpected instance lock path: {lock_path}"
+            f"instance lock directory is not a private user directory: "
+            f"{directory}"
         )
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDWR
+        | os.O_CREAT
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
     try:
-        descriptor = os.open(lock_path, flags)
+        descriptor = os.open(lock_path, flags, 0o600)
     except OSError as error:
         raise InstallError(
             f"cannot open instance lock {lock_path}: {error}"
         ) from error
     try:
+        opened = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or opened.st_uid != os.getuid()
+        ):
+            raise InstallError(
+                f"unexpected instance lock path: {lock_path}"
+            )
         try:
             fcntl.flock(
                 descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB
             )
         except BlockingIOError:
             raise InstallError(
-                "refusing to update while Coinpaper Wayland is running; "
-                "quit the application first"
+                "refusing to update while Coinpaper Wayland is running "
+                "or another update is in progress; quit the application "
+                "first"
             ) from None
         except OSError as error:
             raise InstallError(
                 f"cannot inspect instance lock {lock_path}: {error}"
             ) from error
-        else:
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_UN)
-            except OSError:
-                pass
-    finally:
+    except BaseException:
         os.close(descriptor)
+        raise
+    return descriptor
+
+
+def _release_update_lock(descriptor: int) -> None:
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        os.close(descriptor)
+    except OSError:
+        pass
 
 
 def _scan_existing_tree(
@@ -948,6 +976,7 @@ def _rollback_update(
     target_dir: Path,
     old_files: Mapping[str, tuple[bytes, int]],
     new_files: Mapping[str, tuple[bytes, int]],
+    changed_files: Mapping[str, tuple[bytes, int] | None],
     created_dirs: list[str],
     old_dirs: set[str],
     identity: tuple[int, int],
@@ -969,15 +998,43 @@ def _rollback_update(
         _ensure_directories(target_dir, old_dirs, None)
     except InstallError as error:
         errors.append(str(error))
-    for relative in sorted(old_files):
-        data, mode = old_files[relative]
+    for relative in sorted(changed_files):
+        old = old_files.get(relative)
+        after = changed_files[relative]
         path = target_dir / relative
         try:
             try:
                 current_info = os.lstat(path)
             except FileNotFoundError:
                 current_info = None
-            if current_info is not None:
+            if after is None:
+                if current_info is None:
+                    if old is not None:
+                        _write_file_atomic(path, old[0], old[1])
+                    continue
+                if stat.S_ISLNK(current_info.st_mode) or not stat.S_ISREG(
+                    current_info.st_mode
+                ):
+                    errors.append(
+                        f"{path}: unexpected path preserved during rollback"
+                    )
+                    continue
+                if old is not None:
+                    current = _read_regular_or_install_error(
+                        path, f"rollback file {relative}"
+                    )
+                    if (
+                        current == old[0]
+                        and stat.S_IMODE(current_info.st_mode) == old[1]
+                    ):
+                        continue
+                errors.append(
+                    f"{path}: foreign change preserved during rollback"
+                )
+                continue
+            if old is None:
+                if current_info is None:
+                    continue
                 if stat.S_ISLNK(current_info.st_mode) or not stat.S_ISREG(
                     current_info.st_mode
                 ):
@@ -989,19 +1046,55 @@ def _rollback_update(
                     path, f"rollback file {relative}"
                 )
                 if (
-                    current == data
-                    and stat.S_IMODE(current_info.st_mode) == mode
+                    current == after[0]
+                    and stat.S_IMODE(current_info.st_mode) == after[1]
                 ):
-                    continue
-            _write_file_atomic(path, data, mode)
+                    try:
+                        os.unlink(path)
+                    except FileNotFoundError:
+                        pass
+                    except OSError as error:
+                        errors.append(f"{path}: {error}")
+                else:
+                    errors.append(
+                        f"{path}: foreign change preserved during rollback"
+                    )
+                continue
+            if current_info is None:
+                errors.append(
+                    f"{path}: foreign change preserved during rollback"
+                )
+                continue
+            if stat.S_ISLNK(current_info.st_mode) or not stat.S_ISREG(
+                current_info.st_mode
+            ):
+                errors.append(
+                    f"{path}: unexpected path preserved during rollback"
+                )
+                continue
+            current = _read_regular_or_install_error(
+                path, f"rollback file {relative}"
+            )
+            current_mode = stat.S_IMODE(current_info.st_mode)
+            if current == old[0] and current_mode == old[1]:
+                continue
+            if current == after[0] and current_mode == after[1]:
+                _write_file_atomic(path, old[0], old[1])
+                continue
+            errors.append(
+                f"{path}: foreign change preserved during rollback"
+            )
         except Exception as error:
             errors.append(f"{path}: {error}")
-    for relative in sorted(set(new_files) - set(old_files)):
-        data, mode = new_files[relative]
+    for relative in sorted(set(old_files) - set(changed_files)):
+        data, mode = old_files[relative]
         path = target_dir / relative
         try:
             info = os.lstat(path)
         except FileNotFoundError:
+            errors.append(
+                f"{path}: foreign change preserved during rollback"
+            )
             continue
         except OSError as error:
             errors.append(f"{path}: {error}")
@@ -1018,17 +1111,21 @@ def _rollback_update(
         except InstallError as error:
             errors.append(f"{path}: {error}")
             continue
-        if current != data or stat.S_IMODE(info.st_mode) != mode:
+        if (
+            current != data
+            or stat.S_IMODE(info.st_mode) != mode
+        ):
             errors.append(
-                f"{path}: modified file preserved during rollback"
+                f"{path}: foreign change preserved during rollback"
             )
-            continue
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            errors.append(f"{path}: {error}")
+    for relative in sorted(
+        set(new_files) - set(old_files) - set(changed_files)
+    ):
+        path = target_dir / relative
+        if _path_exists(path):
+            errors.append(
+                f"{path}: unexpected path preserved during rollback"
+            )
     for relative in sorted(
         (
             item
@@ -1051,26 +1148,16 @@ def _rollback_update(
     return errors
 
 
-def update_kit(
-    kit_root: Path,
-    *,
-    env: Mapping[str, str] | None = None,
-    python: str | None = None,
-    output: Callable[[str], None] = print,
+def _update_kit_locked(
+    root: Path,
+    manifest: dict[str, Any],
+    target_dir: Path,
+    launcher_dir: Path,
+    launcher: Path,
+    values: Mapping[str, str],
+    python: str | None,
+    output: Callable[[str], None],
 ) -> Path:
-    values = dict(os.environ if env is None else env)
-    root = Path(kit_root)
-    manifest = verify_kit(root)
-    target_dir = install_dir(values)
-    launcher_dir = bin_dir(values)
-    launcher = launcher_path(values)
-    _check_existing_components(target_dir.parent, "installation directory")
-    if not _path_exists(target_dir):
-        raise InstallError(
-            f"no existing installation at {target_dir}"
-        )
-    _check_existing_components(launcher_dir, "launcher directory")
-    _check_no_running_instance(values)
     expected_launcher_target = str(target_dir / LAUNCHER_NAME)
     existing = _load_existing_installation(
         target_dir, launcher, expected_launcher_target
@@ -1144,12 +1231,12 @@ def update_kit(
     obsolete = sorted(set(old_files) - set(new_files))
     old_identity = existing["identity"]
     created_dirs: list[str] = []
+    changed_files: dict[str, tuple[bytes, int] | None] = {}
     try:
         if _directory_identity(target_dir) != old_identity:
             raise InstallError(
                 f"installation directory changed: {target_dir}"
             )
-        _check_no_running_instance(values)
         _ensure_directories(target_dir, new_dirs, created_dirs)
         for relative in sorted(new_files):
             data, mode = new_files[relative]
@@ -1186,6 +1273,7 @@ def update_kit(
                     f"refusing to replace foreign path: {path}"
                 )
             _write_file_atomic(path, data, mode)
+            changed_files[relative] = new_files[relative]
         for relative in obsolete:
             path = target_dir / relative
             old_data, old_mode = old_files[relative]
@@ -1213,6 +1301,7 @@ def update_kit(
                     f"existing file changed during update: {path}"
                 )
             os.unlink(path)
+            changed_files[relative] = None
         for relative in sorted(
             old_dirs - new_dirs,
             key=lambda item: (
@@ -1239,6 +1328,7 @@ def update_kit(
             target_dir,
             old_files,
             new_files,
+            changed_files,
             created_dirs,
             old_dirs,
             old_identity,
@@ -1269,6 +1359,39 @@ def update_kit(
         "foreign files were preserved."
     )
     return target_dir
+
+
+def update_kit(
+    kit_root: Path,
+    *,
+    env: Mapping[str, str] | None = None,
+    python: str | None = None,
+    output: Callable[[str], None] = print,
+) -> Path:
+    values = dict(os.environ if env is None else env)
+    root = Path(kit_root)
+    manifest = verify_kit(root)
+    target_dir = install_dir(values)
+    launcher_dir = bin_dir(values)
+    launcher = launcher_path(values)
+    _check_existing_components(target_dir.parent, "installation directory")
+    if not _path_exists(target_dir):
+        raise InstallError(f"no existing installation at {target_dir}")
+    _check_existing_components(launcher_dir, "launcher directory")
+    lock_descriptor = _acquire_update_lock(values)
+    try:
+        return _update_kit_locked(
+            root,
+            manifest,
+            target_dir,
+            launcher_dir,
+            launcher,
+            values,
+            python,
+            output,
+        )
+    finally:
+        _release_update_lock(lock_descriptor)
 
 
 def install_kit(
