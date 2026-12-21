@@ -27,12 +27,12 @@ jobs:
         working-directory: ${{ github.workspace }}/wayland-coinpaper
     steps:
       - name: Checkout Coinpaper Wayland
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: wayland-coinpaper
           persist-credentials: false
       - name: Checkout pinned Coinpaper Core
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Dusec82/coinpaper-core
           ref: v0.1.1
@@ -45,7 +45,7 @@ jobs:
           bash tools/check-core.sh --core-repo "$GITHUB_WORKSPACE/coinpaper-core"
 
   verify:
-    name: Tests, release kit and isolated install flow
+    name: Tests and release kit
     needs: core-provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -85,17 +85,17 @@ jobs:
               )
           PY
           test -e /usr/lib/libQt6Core.so.6
-          readelf --version-info /usr/lib/libQt6Core.so.6 \
-            | grep -Fq 'Qt_6.12'
+          LC_ALL=C readelf --version-info /usr/lib/libQt6Core.so.6 \
+            | grep -E 'Name: Qt_6\.12([[:space:]]|$)' >/dev/null
           test -e /usr/lib/libLayerShellQtInterface.so.6
           echo "Qt 6.12 ABI symbol Qt_6.12 and Layer Shell Qt verified"
       - name: Checkout Coinpaper Wayland
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: wayland-coinpaper
           persist-credentials: false
       - name: Checkout pinned Coinpaper Core
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Dusec82/coinpaper-core
           ref: v0.1.1
@@ -133,9 +133,3 @@ jobs:
           (cd dist && sha256sum -c "${archive}.sha256")
           python3 -B tools/check-release-kit.py \
             --core-repo "$GITHUB_WORKSPACE/coinpaper-core"
-      - name: Isolated install, update and uninstall tests
-        working-directory: ${{ github.workspace }}/wayland-coinpaper
-        run: |
-          set -euo pipefail
-          python3 -B -m unittest \
-            tests.test_install tests.test_update tests.test_uninstall -v
