@@ -28,6 +28,8 @@ _REQUIRED_KIT_FILES = frozenset(
         "install.py",
         "install.sh",
         "launch.py",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
         CORE_LOCK_NAME,
         "coinpaper_wayland/__init__.py",
         "coinpaper_wayland/application.py",

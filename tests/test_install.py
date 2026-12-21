@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from coinpaper_wayland import installer
 from coinpaper_wayland.delivery import (
+    DeliveryError,
     KIT_VERSION,
     build_manifest,
     sha256_file,
@@ -171,11 +172,18 @@ class InstallKitTests(unittest.TestCase):
             }
         for required in (
             "core/Stage.qml",
+            "core/LICENSE",
+            "core/ORIGIN.md",
+            "core/data/NOTICE.md",
+            "core/data/SunCalc-LICENSE.txt",
             "core.lock",
             "manifest.json",
             "install.py",
             "install.sh",
+            "uninstall.sh",
             "launch.py",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
             "coinpaper_wayland/application.py",
         ):
             self.assertIn(required, relative)
@@ -189,6 +197,27 @@ class InstallKitTests(unittest.TestCase):
         manifest = verify_kit(kit)
         self.assertEqual(manifest["core"]["tag"], "v0.1.1")
         self.assertEqual(manifest["core"]["files"], 27)
+        self.assertEqual(
+            (kit / "LICENSE").read_bytes(),
+            (PROJECT_ROOT / "LICENSE").read_bytes(),
+        )
+        self.assertEqual(
+            (kit / "THIRD_PARTY_NOTICES.md").read_bytes(),
+            (PROJECT_ROOT / "THIRD_PARTY_NOTICES.md").read_bytes(),
+        )
+        lock = json.loads(
+            (kit / "core.lock").read_text(encoding="utf-8")
+        )
+        core_hashes = {
+            entry["path"]: entry["sha256"]
+            for entry in lock["files"]
+        }
+        for license_path in lock["licenses"]:
+            self.assertEqual(
+                sha256_file(kit / "core" / license_path),
+                core_hashes[license_path],
+                license_path,
+            )
 
     def test_clean_install_preserves_user_files_and_launches_standalone(
         self,
@@ -259,6 +288,10 @@ class InstallKitTests(unittest.TestCase):
         )
         self.assertTrue((install_dir / "core" / "Stage.qml").is_file())
         self.assertTrue((install_dir / "core.lock").is_file())
+        self.assertTrue((install_dir / "LICENSE").is_file())
+        self.assertTrue(
+            (install_dir / "THIRD_PARTY_NOTICES.md").is_file()
+        )
         self.assertTrue(
             list(
                 (install_dir / ".local" / "coinpaper-wayland").glob(
@@ -504,6 +537,38 @@ class InstallKitTests(unittest.TestCase):
         self.assertIn(expected_name, result.stderr)
         self.assertIn(renamed.name, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+        install_dir = (
+            Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+        )
+        launcher = (
+            Path(env["HOME"])
+            / ".local"
+            / "bin"
+            / "coinpaper-wayland"
+        )
+        self.assertFalse(install_dir.exists())
+        self.assertFalse(launcher.exists())
+
+    def test_installer_requires_license_notices_in_verified_kit(
+        self,
+    ) -> None:
+        base = self.root / "missing-license-notices"
+        base.mkdir()
+        kit = self.extract_kit(base)
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            (kit / name).unlink()
+        manifest = build_manifest(kit)
+        write_manifest(kit, manifest)
+        with self.assertRaises(DeliveryError) as raised:
+            verify_kit(kit)
+        message = str(raised.exception)
+        self.assertIn("required files", message)
+        self.assertIn("LICENSE", message)
+        self.assertIn("THIRD_PARTY_NOTICES.md", message)
+        env = self.base_env(base)
+        result = self.run_installer(kit, env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("required files", result.stderr)
         install_dir = (
             Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
         )

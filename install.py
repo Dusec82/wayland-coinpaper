@@ -27,6 +27,8 @@ _REQUIRED_FILES = frozenset(
         "uninstall.sh",
         "launch.py",
         "core.lock",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
         "coinpaper_wayland/__init__.py",
         "coinpaper_wayland/application.py",
         "coinpaper_wayland/delivery.py",

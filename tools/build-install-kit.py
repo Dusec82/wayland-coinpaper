@@ -42,6 +42,8 @@ TOP_LEVEL_FILES = (
     ("install.sh", 0o755),
     ("uninstall.sh", 0o755),
     ("launch.py", 0o644),
+    ("LICENSE", 0o644),
+    ("THIRD_PARTY_NOTICES.md", 0o644),
     ("README.md", 0o644),
     ("README.ru.md", 0o644),
 )
