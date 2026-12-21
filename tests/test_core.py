@@ -180,6 +180,25 @@ class CoreExportTests(unittest.TestCase):
         with self.assertRaisesRegex(CoreExportError, "symbolic link"):
             verify_exported_runtime(copy, self.lock)
 
+    def test_verify_rejects_symlinked_parent_and_does_not_create_dirs(
+        self,
+    ) -> None:
+        real_parent = self.root / "verify-real-parent"
+        real_parent.mkdir()
+        real_core = real_parent / "core"
+        shutil.copytree(self.export_dir, real_core, symlinks=True)
+        alias = self.root / "verify-alias"
+        os.symlink(real_parent, alias, target_is_directory=True)
+        with self.assertRaisesRegex(CoreExportError, "symbolic link"):
+            verify_exported_runtime(alias / "core", self.lock)
+        verify_exported_runtime(real_core, self.lock)
+
+        missing_parent = self.root / "verify-missing-parent"
+        missing_core = missing_parent / "core"
+        with self.assertRaisesRegex(CoreExportError, "not found"):
+            verify_exported_runtime(missing_core, self.lock)
+        self.assertFalse(missing_parent.exists())
+
     def test_export_rejects_unsafe_destinations(self) -> None:
         real = self.root / "real-target"
         real.mkdir()
@@ -341,6 +360,26 @@ class CoreExportTests(unittest.TestCase):
             [
                 sys.executable,
                 "-B",
+                "-m",
+                "coinpaper_wayland.check_core",
+                "--core-repo",
+                str(CORE_REPO),
+            ],
+            cwd=PROJECT_ROOT,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("CORE CHECK PASSED", result.stdout)
+
+    def test_check_core_cli_runs_without_site_packages_or_qt(self) -> None:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-S",
                 "-m",
                 "coinpaper_wayland.check_core",
                 "--core-repo",

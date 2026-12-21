@@ -401,7 +401,7 @@ def _verify_legacy_objects(
     return tuple(specs), contents
 
 
-def _ensure_real_directory(path: Path, label: str) -> Path:
+def _walk_real_directory(path: Path, label: str, *, create: bool) -> Path:
     absolute = Path(os.path.abspath(path))
     anchor = Path(absolute.anchor) if absolute.anchor else Path(".")
     parts = absolute.parts[1:] if absolute.anchor else absolute.parts
@@ -411,6 +411,10 @@ def _ensure_real_directory(path: Path, label: str) -> Path:
         try:
             info = os.lstat(current)
         except FileNotFoundError:
+            if not create:
+                raise CoreExportError(
+                    f"{label} not found: {current}"
+                ) from None
             try:
                 os.mkdir(current, 0o755)
             except OSError as error:
@@ -427,10 +431,16 @@ def _ensure_real_directory(path: Path, label: str) -> Path:
                 f"{label} must not traverse a symbolic link: {current}"
             )
         if not stat.S_ISDIR(info.st_mode):
-            raise CoreExportError(
-                f"{label} path is not a directory: {current}"
-            )
+            raise CoreExportError(f"{label} path is not a directory: {current}")
     return absolute
+
+
+def _ensure_real_directory(path: Path, label: str) -> Path:
+    return _walk_real_directory(path, label, create=True)
+
+
+def _require_real_directory(path: Path, label: str) -> Path:
+    return _walk_real_directory(path, label, create=False)
 
 
 def _prepare_destination(destination: Path) -> Path:
@@ -507,18 +517,7 @@ def _verify_runtime_directory(
     directory: Path,
     files: Sequence[LockedRuntimeFile],
 ) -> None:
-    try:
-        root = os.lstat(directory)
-    except OSError as error:
-        raise CoreExportError(
-            f"cannot inspect Core export directory {directory}: {error}"
-        ) from error
-    if stat.S_ISLNK(root.st_mode):
-        raise CoreExportError(
-            f"Core export directory must not be a symbolic link: {directory}"
-        )
-    if not stat.S_ISDIR(root.st_mode):
-        raise CoreExportError(f"Core export directory not found: {directory}")
+    root = _require_real_directory(directory, "Core export directory")
     expected = {spec.path: spec for spec in files}
     expected_dirs: set[str] = set()
     for name in expected:
@@ -583,7 +582,7 @@ def _verify_runtime_directory(
                     f"special file not allowed in Core export: {relative}"
                 )
 
-    walk(directory, "")
+    walk(root, "")
     missing = sorted(set(expected) - seen_files)
     if missing:
         raise CoreExportError(
