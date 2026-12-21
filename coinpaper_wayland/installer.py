@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
 import json
 import os
 import shlex
@@ -33,6 +35,8 @@ _PROBE_CODE = (
     "from PySide6 import QtCore, QtGui, QtQml, QtQuick, QtWidgets\n"
     "print(PySide6.__version__, QtCore.qVersion())\n"
 )
+_AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
 
 
 class InstallError(RuntimeError):
@@ -120,6 +124,51 @@ def _path_exists(path: Path) -> bool:
         return False
     except OSError as error:
         raise InstallError(f"cannot inspect {path}: {error}") from error
+
+
+def _directory_identity(path: Path) -> tuple[int, int]:
+    try:
+        info = os.lstat(path)
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect directory {path}: {error}"
+        ) from error
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise InstallError(f"not a real directory: {path}")
+    return info.st_dev, info.st_ino
+
+
+def _rename_no_replace(source: Path, destination: Path) -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    renameat2 = getattr(libc, "renameat2", None)
+    if renameat2 is None:
+        raise RuntimeError(
+            "atomic rename without replacement requires renameat2"
+        )
+    renameat2.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    renameat2.restype = ctypes.c_int
+    result = renameat2(
+        _AT_FDCWD,
+        os.fsencode(source),
+        _AT_FDCWD,
+        os.fsencode(destination),
+        _RENAME_NOREPLACE,
+    )
+    if result != 0:
+        error_number = ctypes.get_errno()
+        raise OSError(
+            error_number,
+            os.strerror(error_number),
+            str(source),
+            None,
+            str(destination),
+        )
 
 
 def _check_targets(env: Mapping[str, str]) -> tuple[Path, Path, Path]:
@@ -253,6 +302,7 @@ def _remove_owned_tree(
     root: Path,
     expected_files: Mapping[str, str],
     expected_dirs: set[str],
+    identity: tuple[int, int] | None,
 ) -> list[str]:
     """Remove only verified files from this installation and preserve others."""
     errors: list[str] = []
@@ -265,6 +315,11 @@ def _remove_owned_tree(
         return [f"{root}: {error}"]
     if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
         return [f"{root}: unexpected path preserved"]
+    if (
+        identity is not None
+        and (root_info.st_dev, root_info.st_ino) != identity
+    ):
+        return [f"{root}: directory was replaced; preserved"]
     actual_files: dict[str, Path] = {}
     actual_dirs: set[str] = set()
 
@@ -373,7 +428,9 @@ def _remove_install_artifacts(
     expected_launcher_target: str,
     launcher_created: bool,
     installed_dir: Path | None,
+    installed_identity: tuple[int, int] | None,
     staging: Path | None,
+    staging_identity: tuple[int, int] | None,
     created_dirs: list[Path],
     expected_files: Mapping[str, str],
     expected_dirs: set[str],
@@ -386,12 +443,20 @@ def _remove_install_artifacts(
     if installed_dir is not None and _path_exists(installed_dir):
         errors.extend(
             _remove_owned_tree(
-                installed_dir, expected_files, expected_dirs
+                installed_dir,
+                expected_files,
+                expected_dirs,
+                installed_identity,
             )
         )
     if staging is not None and _path_exists(staging):
         errors.extend(
-            _remove_owned_tree(staging, expected_files, expected_dirs)
+            _remove_owned_tree(
+                staging,
+                expected_files,
+                expected_dirs,
+                staging_identity,
+            )
         )
     for directory in reversed(created_dirs):
         try:
@@ -463,7 +528,9 @@ def install_kit(
 
     created_dirs: list[Path] = []
     staging: Path | None = None
+    staging_identity: tuple[int, int] | None = None
     installed_dir: Path | None = None
+    installed_identity: tuple[int, int] | None = None
     launcher_created = False
     try:
         _mkdir_tracked(
@@ -480,6 +547,7 @@ def install_kit(
             raise InstallError(
                 f"cannot create staging directory: {error}"
             ) from error
+        staging_identity = _directory_identity(staging)
         _copy_verified_kit(root, staging, manifest)
         wrapper = staging / LAUNCHER_NAME
         wrapper.write_bytes(wrapper_bytes)
@@ -493,9 +561,17 @@ def install_kit(
             staging / CORE_DIR_NAME,
             lock_path=staging / CORE_LOCK_NAME,
         )
-        os.rename(staging, target_dir)
+        try:
+            _rename_no_replace(staging, target_dir)
+        except OSError as error:
+            if error.errno == errno.EEXIST:
+                raise InstallError(
+                    f"refusing to replace existing {target_dir}"
+                ) from error
+            raise
         staging = None
         installed_dir = target_dir
+        installed_identity = staging_identity
         _mkdir_tracked(launcher_dir, created_dirs, "launcher")
         if _path_exists(launcher):
             raise InstallError(
@@ -516,7 +592,9 @@ def install_kit(
             expected_launcher_target,
             launcher_created,
             installed_dir,
+            installed_identity,
             staging,
+            staging_identity,
             created_dirs,
             expected_files,
             expected_dirs,

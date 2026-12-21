@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -522,6 +523,106 @@ class InstallKitTests(unittest.TestCase):
         self.assertEqual(
             sorted(path.name for path in target_dir.iterdir()),
             ["foreign.txt", "install.json"],
+        )
+        self.assertFalse(
+            (
+                Path(env["HOME"])
+                / ".local"
+                / "bin"
+                / "coinpaper-wayland"
+            ).exists()
+        )
+
+    def test_install_refuses_target_created_before_atomic_rename(
+        self,
+    ) -> None:
+        base = self.root / "race-target"
+        base.mkdir()
+        kit = self.extract_kit(base)
+        env = self.base_env(base)
+        target_dir = Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+        real_rename = installer._rename_no_replace
+
+        def racing_rename(source: Path, destination: Path) -> None:
+            destination.mkdir()
+            real_rename(source, destination)
+
+        with patch.object(
+            installer,
+            "_rename_no_replace",
+            side_effect=racing_rename,
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.install_kit(
+                    kit,
+                    env=env,
+                    output=lambda message: None,
+                )
+        message = str(raised.exception)
+        self.assertIn("refusing to replace existing", message)
+        self.assertTrue(target_dir.is_dir())
+        self.assertEqual(list(target_dir.iterdir()), [])
+        self.assertEqual(
+            list(
+                Path(env["XDG_DATA_HOME"]).glob(
+                    ".coinpaper-wayland.install-*"
+                )
+            ),
+            [],
+        )
+        self.assertFalse(
+            (
+                Path(env["HOME"])
+                / ".local"
+                / "bin"
+                / "coinpaper-wayland"
+            ).exists()
+        )
+
+    def test_rollback_preserves_replaced_install_dir_and_reports_incomplete(
+        self,
+    ) -> None:
+        base = self.root / "replaced-install"
+        base.mkdir()
+        kit = self.extract_kit(base)
+        env = self.base_env(base)
+        target_dir = Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+        saved = base / "original-install"
+        substitute = base / "substitute-install"
+
+        def fail_symlink(source, target):
+            shutil.copytree(target_dir, substitute, symlinks=True)
+            os.rename(target_dir, saved)
+            os.rename(substitute, target_dir)
+            raise OSError("launcher link failed")
+
+        with patch.object(
+            installer.os, "symlink", side_effect=fail_symlink
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.install_kit(
+                    kit,
+                    env=env,
+                    output=lambda message: None,
+                )
+        message = str(raised.exception)
+        self.assertIn("launcher link failed", message)
+        self.assertIn("incomplete rollback", message)
+        self.assertIn("replaced; preserved", message)
+        self.assertTrue(target_dir.is_dir())
+        self.assertTrue(
+            (target_dir / "core" / "Stage.qml").is_file()
+        )
+        self.assertTrue(
+            (
+                target_dir
+                / "coinpaper_wayland"
+                / "application.py"
+            ).is_file()
+        )
+        self.assertTrue((target_dir / "install.json").is_file())
+        self.assertTrue(
+            (saved / "core" / "Stage.qml").is_file()
         )
         self.assertFalse(
             (
