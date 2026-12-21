@@ -1394,8 +1394,168 @@ def update_kit(
         _release_update_lock(lock_descriptor)
 
 
+_UNLINK_GUARD: tuple[
+    int, str, int, int, int, int, str | None
+] | None = None
+
+
 def _unlink_path(path: Path) -> None:
-    os.unlink(path)
+    guard = _UNLINK_GUARD
+    if guard is None:
+        os.unlink(path)
+        return
+    (
+        parent_descriptor,
+        name,
+        expected_device,
+        expected_inode,
+        expected_type,
+        expected_mode,
+        expected_link_target,
+    ) = guard
+    try:
+        info = os.lstat(path)
+    except OSError as error:
+        raise OSError(
+            errno.ESTALE,
+            f"object changed before removal: {path}: {error}",
+            str(path),
+        ) from error
+    changed = (
+        info.st_dev != expected_device
+        or info.st_ino != expected_inode
+        or stat.S_IFMT(info.st_mode) != expected_type
+    )
+    if (
+        not changed
+        and stat.S_ISREG(info.st_mode)
+        and stat.S_IMODE(info.st_mode) != expected_mode
+    ):
+        changed = True
+    if not changed and stat.S_ISLNK(info.st_mode):
+        try:
+            changed = os.readlink(path) != expected_link_target
+        except OSError:
+            changed = True
+    if changed:
+        raise OSError(
+            errno.ESTALE,
+            f"object changed before removal: {path}",
+            str(path),
+        )
+    os.unlink(name, dir_fd=parent_descriptor)
+
+
+def _unlink_guarded(
+    path: Path,
+    parent_descriptor: int,
+    name: str,
+    identity: tuple[int, int, int, int],
+    link_target: str | None = None,
+) -> None:
+    global _UNLINK_GUARD
+    previous = _UNLINK_GUARD
+    device, inode, expected_type, expected_mode = identity
+    _UNLINK_GUARD = (
+        parent_descriptor,
+        name,
+        device,
+        inode,
+        expected_type,
+        expected_mode,
+        link_target,
+    )
+    try:
+        _unlink_path(path)
+    finally:
+        _UNLINK_GUARD = previous
+
+
+def _open_owned_parent(
+    target_dir: Path,
+    relative: str,
+    dir_identities: Mapping[str, tuple[int, int]],
+) -> tuple[int, str]:
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    current_descriptor: int | None = None
+    try:
+        current_descriptor = os.open(target_dir, flags)
+        root_info = os.fstat(current_descriptor)
+        root_identity = dir_identities.get("")
+        if (
+            root_identity is None
+            or (root_info.st_dev, root_info.st_ino) != root_identity
+        ):
+            raise OSError(
+                errno.ESTALE,
+                f"installation directory changed: {target_dir}",
+            )
+        parts = PurePosixPath(relative).parts
+        prefix = ""
+        for part in parts[:-1]:
+            prefix = f"{prefix}/{part}" if prefix else part
+            child_descriptor = os.open(
+                part, flags, dir_fd=current_descriptor
+            )
+            os.close(current_descriptor)
+            current_descriptor = child_descriptor
+            child_info = os.fstat(current_descriptor)
+            expected = dir_identities.get(prefix)
+            if (
+                expected is None
+                or (child_info.st_dev, child_info.st_ino) != expected
+            ):
+                raise OSError(
+                    errno.ESTALE,
+                    "directory changed before removal: "
+                    f"{target_dir / prefix}",
+                )
+        return current_descriptor, parts[-1]
+    except BaseException:
+        if current_descriptor is not None:
+            try:
+                os.close(current_descriptor)
+            except OSError:
+                pass
+        raise
+
+
+def _safe_unlink_owned(
+    target_dir: Path,
+    relative: str,
+    dir_identities: Mapping[str, tuple[int, int]],
+    identity: tuple[int, int, int, int],
+) -> None:
+    parent_descriptor, name = _open_owned_parent(
+        target_dir, relative, dir_identities
+    )
+    try:
+        _unlink_guarded(
+            target_dir / relative,
+            parent_descriptor,
+            name,
+            identity,
+        )
+    finally:
+        os.close(parent_descriptor)
+
+
+def _same_directory_identity(
+    path: Path, expected: tuple[int, int]
+) -> bool:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and not stat.S_ISLNK(info.st_mode)
+        and (info.st_dev, info.st_ino) == expected
+    )
 
 
 def _validate_install_metadata(
@@ -1472,20 +1632,20 @@ def _load_uninstall_installation(
             f"installation: {error}"
         ) from error
     metadata_path = target_dir / INSTALL_METADATA_NAME
-    metadata_raw: bytes | None = None
-    metadata: dict[str, Any] | None = None
-    if _path_exists(metadata_path):
-        metadata_raw = _read_regular_or_install_error(
-            metadata_path, "installation metadata"
+    if not _path_exists(metadata_path):
+        raise InstallError(
+            "refusing to uninstall: missing install.json; cannot "
+            "confirm a Coinpaper installation"
         )
-        metadata = _load_json_object(
-            metadata_raw, "installation metadata"
-        )
-        python_value = _validate_install_metadata(
-            metadata, manifest, manifest_raw
-        )
-    else:
-        python_value = ""
+    metadata_raw = _read_regular_or_install_error(
+        metadata_path, "installation metadata"
+    )
+    metadata = _load_json_object(
+        metadata_raw, "installation metadata"
+    )
+    python_value = _validate_install_metadata(
+        metadata, manifest, manifest_raw
+    )
     files, directories, others = _scan_existing_tree(target_dir)
     expected_files: dict[str, tuple[str, int]] = {
         entry["path"]: (
@@ -1498,18 +1658,17 @@ def _load_uninstall_installation(
         sha256_bytes(manifest_raw),
         0o644,
     )
-    if metadata_raw is not None:
-        expected_files[INSTALL_METADATA_NAME] = (
-            sha256_bytes(metadata_raw),
-            0o644,
-        )
-        wrapper_bytes = _wrapper_script(Path(python_value)).encode(
-            "utf-8"
-        )
-        expected_files[LAUNCHER_NAME] = (
-            sha256_bytes(wrapper_bytes),
-            0o755,
-        )
+    expected_files[INSTALL_METADATA_NAME] = (
+        sha256_bytes(metadata_raw),
+        0o644,
+    )
+    wrapper_bytes = _wrapper_script(Path(python_value)).encode(
+        "utf-8"
+    )
+    expected_files[LAUNCHER_NAME] = (
+        sha256_bytes(wrapper_bytes),
+        0o755,
+    )
     owned_dirs = _expected_directories(
         {entry["path"]: entry["sha256"] for entry in manifest["files"]}
     )
@@ -1536,6 +1695,26 @@ def _load_uninstall_installation(
             removable.append(relative)
         elif relative in others or relative in directories:
             modified.add(relative)
+    identity = _directory_identity(target_dir)
+    dir_identities: dict[str, tuple[int, int]] = {"": identity}
+    for relative in sorted(directories):
+        info = os.lstat(target_dir / relative)
+        if stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(
+            info.st_mode
+        ):
+            dir_identities[relative] = (info.st_dev, info.st_ino)
+    file_identities: dict[str, tuple[int, int, int, int]] = {}
+    for relative, path in files.items():
+        info = os.lstat(path)
+        if stat.S_ISREG(info.st_mode) and not stat.S_ISLNK(
+            info.st_mode
+        ):
+            file_identities[relative] = (
+                info.st_dev,
+                info.st_ino,
+                stat.S_IFMT(info.st_mode),
+                stat.S_IMODE(info.st_mode),
+            )
     return {
         "manifest": manifest,
         "metadata": metadata,
@@ -1548,8 +1727,67 @@ def _load_uninstall_installation(
         "removable": removable,
         "modified": modified,
         "owned_dirs": owned_dirs,
-        "identity": _directory_identity(target_dir),
+        "identity": identity,
+        "dir_identities": dir_identities,
+        "file_identities": file_identities,
     }
+
+
+def _remove_checked_launcher(
+    launcher: Path,
+    expected_target: str,
+    initial_identity: tuple[int, int, int, int] | None,
+) -> list[str]:
+    try:
+        info = os.lstat(launcher)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        return [f"{launcher}: {error}"]
+    if not stat.S_ISLNK(info.st_mode):
+        return [f"{launcher}: launcher changed before removal; preserved"]
+    try:
+        target = os.readlink(launcher)
+    except OSError as error:
+        return [f"{launcher}: {error}"]
+    if target != expected_target:
+        return [f"{launcher}: launcher changed before removal; preserved"]
+    current_identity = (
+        info.st_dev,
+        info.st_ino,
+        stat.S_IFMT(info.st_mode),
+        stat.S_IMODE(info.st_mode),
+    )
+    if (
+        initial_identity is None
+        or current_identity != initial_identity
+    ):
+        return [f"{launcher}: launcher identity changed; preserved"]
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        parent_descriptor = os.open(launcher.parent, flags)
+    except OSError as error:
+        return [f"{launcher}: {error}"]
+    try:
+        try:
+            _unlink_guarded(
+                launcher,
+                parent_descriptor,
+                launcher.name,
+                initial_identity,
+                expected_target,
+            )
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            return [f"{launcher}: {error}; preserved"]
+    finally:
+        os.close(parent_descriptor)
+    return []
 
 
 def _uninstall_locked(
@@ -1561,13 +1799,39 @@ def _uninstall_locked(
     from .autostart import AutostartError, AutostartManager
 
     target_exists = _path_exists(target_dir)
+    manifest_path = target_dir / MANIFEST_NAME
+    metadata_path = target_dir / INSTALL_METADATA_NAME
+    has_manifest = target_exists and _path_exists(manifest_path)
+    has_metadata = target_exists and _path_exists(metadata_path)
+    if target_exists and not has_manifest and not has_metadata:
+        output(
+            "Coinpaper Wayland is not installed; existing files in "
+            f"{target_dir} were preserved."
+        )
+        return None
+    if target_exists and has_manifest != has_metadata:
+        missing = (
+            INSTALL_METADATA_NAME if has_manifest else MANIFEST_NAME
+        )
+        raise InstallError(
+            f"refusing to uninstall: missing {missing}; cannot confirm "
+            "a Coinpaper installation"
+        )
     installation = (
         _load_uninstall_installation(target_dir)
         if target_exists
         else None
     )
+    if installation is not None and not _same_directory_identity(
+        target_dir, installation["identity"]
+    ):
+        raise InstallError(
+            "refusing to uninstall: installation directory changed: "
+            f"{target_dir}"
+        )
     expected_launcher_target = str(target_dir / LAUNCHER_NAME)
     launcher_owned = False
+    launcher_identity: tuple[int, int, int, int] | None = None
     preserved: list[str] = []
     if _path_exists(launcher):
         try:
@@ -1581,6 +1845,12 @@ def _uninstall_locked(
             and os.readlink(launcher) == expected_launcher_target
         ):
             launcher_owned = True
+            launcher_identity = (
+                launcher_info.st_dev,
+                launcher_info.st_ino,
+                stat.S_IFMT(launcher_info.st_mode),
+                stat.S_IMODE(launcher_info.st_mode),
+            )
         else:
             preserved.append(
                 f"{launcher}: foreign or modified launcher preserved"
@@ -1604,12 +1874,13 @@ def _uninstall_locked(
 
     if not target_exists:
         if launcher_owned:
-            try:
-                _unlink_path(launcher)
-            except FileNotFoundError:
-                pass
-            except OSError as error:
-                errors.append(f"{launcher}: {error}")
+            errors.extend(
+                _remove_checked_launcher(
+                    launcher,
+                    expected_launcher_target,
+                    launcher_identity,
+                )
+            )
         for item in preserved:
             output(f"Preserved {item}")
         if errors:
@@ -1624,19 +1895,26 @@ def _uninstall_locked(
 
     assert installation is not None
     identity = installation["identity"]
-    if _directory_identity(target_dir) != identity:
-        raise InstallError(
-            f"installation directory changed: {target_dir}"
-        )
+    dir_identities = installation["dir_identities"]
+    file_identities = installation["file_identities"]
     modified: set[str] = set(installation["modified"])
     removable = sorted(installation["removable"])
+    aborted = False
     for relative in removable:
         if relative in (MANIFEST_NAME, INSTALL_METADATA_NAME):
             continue
         path = target_dir / relative
+        if not _same_directory_identity(target_dir, identity):
+            errors.append(
+                f"{target_dir}: installation directory was replaced; "
+                "preserved"
+            )
+            aborted = True
+            break
         expected_hash, expected_mode = installation[
             "expected_files"
         ][relative]
+        expected_identity = file_identities.get(relative)
         try:
             info = os.lstat(path)
         except FileNotFoundError:
@@ -1648,6 +1926,18 @@ def _uninstall_locked(
             info.st_mode
         ):
             modified.add(relative)
+            continue
+        current_identity = (
+            info.st_dev,
+            info.st_ino,
+            stat.S_IFMT(info.st_mode),
+            stat.S_IMODE(info.st_mode),
+        )
+        if (
+            expected_identity is None
+            or current_identity != expected_identity
+        ):
+            errors.append(f"{path}: file identity changed; preserved")
             continue
         try:
             data = _read_regular_or_install_error(
@@ -1663,19 +1953,40 @@ def _uninstall_locked(
             modified.add(relative)
             continue
         try:
-            _unlink_path(path)
+            _safe_unlink_owned(
+                target_dir,
+                relative,
+                dir_identities,
+                expected_identity,
+            )
         except FileNotFoundError:
             pass
         except OSError as error:
-            errors.append(f"{path}: {error}")
-    if launcher_owned:
-        try:
-            _unlink_path(launcher)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            errors.append(f"{launcher}: {error}")
-    if not errors:
+            if error.errno == errno.ESTALE:
+                errors.append(
+                    f"{path}: {error.strerror}; preserved"
+                )
+                if not _same_directory_identity(target_dir, identity):
+                    aborted = True
+                    break
+            else:
+                errors.append(f"{path}: {error}")
+        if not _same_directory_identity(target_dir, identity):
+            errors.append(
+                f"{target_dir}: installation directory was replaced; "
+                "preserved"
+            )
+            aborted = True
+            break
+    if launcher_owned and not errors and not aborted:
+        errors.extend(
+            _remove_checked_launcher(
+                launcher,
+                expected_launcher_target,
+                launcher_identity,
+            )
+        )
+    if not errors and not aborted:
         for relative in sorted(
             installation["owned_dirs"],
             key=lambda item: (
@@ -1686,7 +1997,15 @@ def _uninstall_locked(
         ):
             if relative not in installation["dirs"]:
                 continue
+            if not _same_directory_identity(target_dir, identity):
+                errors.append(
+                    f"{target_dir}: installation directory was "
+                    "replaced; preserved"
+                )
+                aborted = True
+                break
             path = target_dir / relative
+            expected_dir_identity = dir_identities.get(relative)
             try:
                 info = os.lstat(path)
             except FileNotFoundError:
@@ -1698,88 +2017,243 @@ def _uninstall_locked(
                 info.st_mode
             ):
                 continue
+            if (
+                expected_dir_identity is None
+                or (info.st_dev, info.st_ino)
+                != expected_dir_identity
+            ):
+                errors.append(
+                    f"{path}: directory identity changed; preserved"
+                )
+                continue
             try:
-                os.rmdir(path)
+                parent_descriptor, name = _open_owned_parent(
+                    target_dir, relative, dir_identities
+                )
             except OSError as error:
-                if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                errors.append(f"{path}: {error}; preserved")
+                continue
+            try:
+                try:
+                    current = os.stat(
+                        name,
+                        dir_fd=parent_descriptor,
+                        follow_symlinks=False,
+                    )
+                except OSError as error:
                     errors.append(f"{path}: {error}")
-    for relative in (INSTALL_METADATA_NAME, MANIFEST_NAME):
-        if errors:
-            break
-        if relative not in installation["expected_files"]:
-            continue
-        path = target_dir / relative
+                    continue
+                if (
+                    not stat.S_ISDIR(current.st_mode)
+                    or (current.st_dev, current.st_ino)
+                    != expected_dir_identity
+                ):
+                    errors.append(
+                        f"{path}: directory changed before removal; "
+                        "preserved"
+                    )
+                    continue
+                try:
+                    os.rmdir(name, dir_fd=parent_descriptor)
+                except FileNotFoundError:
+                    pass
+                except OSError as error:
+                    if error.errno not in (
+                        errno.ENOTEMPTY,
+                        errno.EEXIST,
+                    ):
+                        errors.append(f"{path}: {error}")
+            finally:
+                os.close(parent_descriptor)
+    metadata_removed: set[str] = set()
+
+    def restore_install_metadata() -> None:
+        if INSTALL_METADATA_NAME not in metadata_removed:
+            return
         try:
-            info = os.lstat(path)
-        except FileNotFoundError:
-            continue
-        except OSError as error:
-            errors.append(f"{path}: {error}")
-            break
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(
-            info.st_mode
-        ):
-            modified.add(relative)
-            continue
-        expected_hash, expected_mode = installation[
-            "expected_files"
-        ][relative]
-        try:
-            data = _read_regular_or_install_error(
-                path, f"installation metadata {relative}"
-            )
-        except InstallError as error:
-            errors.append(f"{path}: {error}")
-            break
-        if (
-            stat.S_IMODE(info.st_mode) != expected_mode
-            or sha256_bytes(data) != expected_hash
-        ):
-            modified.add(relative)
-            continue
-        try:
-            _unlink_path(path)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            errors.append(f"{path}: {error}")
-            break
-    if not errors:
-        if _directory_identity(target_dir) != identity:
+            if _same_directory_identity(target_dir, identity):
+                _write_file_atomic(
+                    target_dir / INSTALL_METADATA_NAME,
+                    installation["metadata_raw"],
+                    0o644,
+                )
+        except Exception as error:
             errors.append(
-                f"{target_dir}: installation directory was replaced"
+                f"{target_dir / INSTALL_METADATA_NAME}: "
+                f"cannot restore metadata: {error}"
+            )
+
+    if not errors and not aborted:
+        for relative in (INSTALL_METADATA_NAME, MANIFEST_NAME):
+            if not _same_directory_identity(target_dir, identity):
+                errors.append(
+                    f"{target_dir}: installation directory was "
+                    "replaced; preserved"
+                )
+                aborted = True
+                restore_install_metadata()
+                break
+            path = target_dir / relative
+            expected_hash, expected_mode = installation[
+                "expected_files"
+            ][relative]
+            expected_identity = file_identities.get(relative)
+            try:
+                info = os.lstat(path)
+            except FileNotFoundError:
+                errors.append(
+                    f"{path}: metadata missing before removal; "
+                    "preserved"
+                )
+                restore_install_metadata()
+                break
+            except OSError as error:
+                errors.append(f"{path}: {error}")
+                restore_install_metadata()
+                break
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(
+                info.st_mode
+            ):
+                errors.append(
+                    f"{path}: metadata identity changed; preserved"
+                )
+                restore_install_metadata()
+                break
+            current_identity = (
+                info.st_dev,
+                info.st_ino,
+                stat.S_IFMT(info.st_mode),
+                stat.S_IMODE(info.st_mode),
+            )
+            if (
+                expected_identity is None
+                or current_identity != expected_identity
+            ):
+                errors.append(
+                    f"{path}: metadata identity changed; preserved"
+                )
+                restore_install_metadata()
+                break
+            try:
+                data = _read_regular_or_install_error(
+                    path, f"installation metadata {relative}"
+                )
+            except InstallError as error:
+                errors.append(f"{path}: {error}")
+                restore_install_metadata()
+                break
+            if (
+                stat.S_IMODE(info.st_mode) != expected_mode
+                or sha256_bytes(data) != expected_hash
+            ):
+                errors.append(
+                    f"{path}: metadata modified; preserved"
+                )
+                restore_install_metadata()
+                break
+            try:
+                _safe_unlink_owned(
+                    target_dir,
+                    relative,
+                    dir_identities,
+                    expected_identity,
+                )
+            except Exception as error:
+                errors.append(f"{path}: {error}")
+                restore_install_metadata()
+                break
+            metadata_removed.add(relative)
+    if not errors and not aborted:
+        if not _same_directory_identity(target_dir, identity):
+            errors.append(
+                f"{target_dir}: installation directory was replaced; "
+                "preserved"
             )
         else:
+            flags = (
+                os.O_RDONLY
+                | getattr(os, "O_DIRECTORY", 0)
+                | getattr(os, "O_NOFOLLOW", 0)
+            )
+            parent_descriptor: int | None = None
             try:
-                os.rmdir(target_dir)
-            except FileNotFoundError:
-                pass
+                parent_descriptor = os.open(
+                    target_dir.parent, flags
+                )
+                try:
+                    info = os.stat(
+                        target_dir.name,
+                        dir_fd=parent_descriptor,
+                        follow_symlinks=False,
+                    )
+                except OSError as error:
+                    errors.append(
+                        f"{target_dir}: {error}; preserved"
+                    )
+                else:
+                    if (
+                        not stat.S_ISDIR(info.st_mode)
+                        or (info.st_dev, info.st_ino) != identity
+                    ):
+                        errors.append(
+                            f"{target_dir}: installation directory "
+                            "was replaced; preserved"
+                        )
+                    else:
+                        try:
+                            os.rmdir(
+                                target_dir.name,
+                                dir_fd=parent_descriptor,
+                            )
+                        except FileNotFoundError:
+                            pass
+                        except OSError as error:
+                            if error.errno not in (
+                                errno.ENOTEMPTY,
+                                errno.EEXIST,
+                            ):
+                                errors.append(
+                                    f"{target_dir}: {error}"
+                                )
             except OSError as error:
-                if error.errno not in (
-                    errno.ENOTEMPTY,
-                    errno.EEXIST,
-                ):
-                    errors.append(f"{target_dir}: {error}")
+                errors.append(f"{target_dir}: {error}")
+            finally:
+                if parent_descriptor is not None:
+                    os.close(parent_descriptor)
     for relative in sorted(modified):
         preserved.append(
             f"{target_dir / relative}: modified file preserved"
         )
-    if target_dir.exists():
-        files, directories, others = _scan_existing_tree(target_dir)
-        remaining = sorted(
-            set(files) | set(others)
-        )
-        if remaining:
+    if _path_exists(target_dir):
+        if not _same_directory_identity(target_dir, identity):
             preserved.append(
-                "remaining paths in installation: "
-                + ", ".join(
-                    str(target_dir / item) for item in remaining
+                f"{target_dir}: replacement directory preserved"
+            )
+        else:
+            try:
+                files, directories, others = _scan_existing_tree(
+                    target_dir
                 )
-            )
-        elif directories:
-            preserved.append(
-                f"remaining directories in installation: {target_dir}"
-            )
+            except InstallError:
+                preserved.append(
+                    f"{target_dir}: installation directory changed; "
+                    "preserved"
+                )
+            else:
+                remaining = sorted(set(files) | set(others))
+                if remaining:
+                    preserved.append(
+                        "remaining paths in installation: "
+                        + ", ".join(
+                            str(target_dir / item)
+                            for item in remaining
+                        )
+                    )
+                elif directories:
+                    preserved.append(
+                        "remaining directories in installation: "
+                        f"{target_dir}"
+                    )
     for item in preserved:
         output(f"Preserved {item}")
     if errors:
@@ -1803,7 +2277,6 @@ def _uninstall_locked(
         "were preserved."
     )
     return None
-
 
 def uninstall_kit(
     *,

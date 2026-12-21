@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -379,6 +380,123 @@ class UninstallTests(unittest.TestCase):
             (install_dir / "coinpaper-wayland").exists()
         )
         self.assertFalse(launcher.exists())
+        second = self.run_uninstall(env)
+        self.assertEqual(
+            second.returncode, 0, second.stderr + second.stdout
+        )
+        self.assertIn("not installed", second.stdout.lower())
+        self.assertIn("preserved", second.stdout.lower())
+        self.assert_paths_preserved(snapshots)
+        self.assertTrue(install_dir.is_dir())
+
+    def test_uninstall_refuses_copied_manifest_without_install_json(
+        self,
+    ) -> None:
+        base = self.root / "copied-manifest-uninstall"
+        base.mkdir()
+        env = self.base_env(base)
+        target = Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+        target.mkdir(parents=True)
+        shutil.copy2(self.kit / "manifest.json", target / "manifest.json")
+        shutil.copy2(self.kit / "README.md", target / "README.md")
+        before = _file_snapshot(target)
+        config = Path(env["XDG_CONFIG_HOME"]) / "sway" / "config"
+        config.parent.mkdir(parents=True)
+        config.write_bytes(b"# user sway\n")
+        os.chmod(config, 0o640)
+        manager = AutostartManager(
+            env=env, launch_command=["coinpaper-wayland"]
+        )
+        manager.enable("sway")
+        config_before = self.snapshot_paths([config])
+        result = self.run_uninstall(env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing install.json", result.stderr)
+        self.assertEqual(_file_snapshot(target), before)
+        self.assert_paths_preserved(config_before)
+        self.assertTrue(manager.is_enabled("sway"))
+
+    def test_uninstall_preserves_directory_and_launcher_replaced_mid_run(
+        self,
+    ) -> None:
+        base = self.root / "replaced-during-uninstall"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install(env)
+        launcher = (
+            Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
+        )
+        saved = base / "saved-install"
+        replacement = base / "replacement-install"
+        shutil.copytree(install_dir, replacement, symlinks=True)
+        old_snapshot = _file_snapshot(install_dir)
+        replacement_snapshot = _file_snapshot(replacement)
+        real_unlink = installer._unlink_path
+        swapped = {"done": False}
+
+        def replacing_directory_unlink(path):
+            if not swapped["done"]:
+                swapped["done"] = True
+                os.rename(install_dir, saved)
+                os.rename(replacement, install_dir)
+            return real_unlink(path)
+
+        with patch.object(
+            installer,
+            "_unlink_path",
+            side_effect=replacing_directory_unlink,
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.uninstall_kit(
+                    env=env, output=lambda message: None
+                )
+        message = str(raised.exception)
+        self.assertIn("incomplete uninstallation", message)
+        self.assertIn(str(install_dir), message)
+        self.assertIn("replaced", message)
+        self.assertTrue(swapped["done"])
+        self.assertEqual(_file_snapshot(install_dir), replacement_snapshot)
+        self.assertEqual(_file_snapshot(saved), old_snapshot)
+
+        base_launcher = self.root / "replaced-launcher-uninstall"
+        base_launcher.mkdir()
+        env_launcher = self.base_env(base_launcher)
+        launcher_dir = self.install(env_launcher)
+        launcher = (
+            Path(env_launcher["HOME"])
+            / ".local"
+            / "bin"
+            / "coinpaper-wayland"
+        )
+        real_unlink = installer._unlink_path
+        replaced = {"done": False}
+        new_content = b"#!/bin/sh\n# foreign replacement\n"
+
+        def replacing_launcher_unlink(path):
+            if not replaced["done"] and Path(path) == launcher:
+                replaced["done"] = True
+                launcher.unlink()
+                launcher.write_bytes(new_content)
+                os.chmod(launcher, 0o755)
+            return real_unlink(path)
+
+        with patch.object(
+            installer,
+            "_unlink_path",
+            side_effect=replacing_launcher_unlink,
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.uninstall_kit(
+                    env=env_launcher,
+                    output=lambda message: None,
+                )
+        message = str(raised.exception)
+        self.assertIn("incomplete uninstallation", message)
+        self.assertIn(str(launcher), message)
+        self.assertIn("preserved", message)
+        self.assertTrue(replaced["done"])
+        self.assertEqual(launcher.read_bytes(), new_content)
+        self.assertTrue((launcher_dir / "manifest.json").is_file())
 
     def test_uninstall_refuses_foreign_install_and_running_instance(
         self,
@@ -396,7 +514,8 @@ class UninstallTests(unittest.TestCase):
         before = _file_snapshot(target)
         result = self.run_uninstall(env_foreign)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("not a valid", result.stderr.lower())
+        self.assertIn("refusing to uninstall", result.stderr.lower())
+        self.assertIn("coinpaper", result.stderr.lower())
         self.assertEqual(_file_snapshot(target), before)
 
         base_launcher = self.root / "foreign-launcher-uninstall"
