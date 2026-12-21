@@ -269,7 +269,7 @@ class SettingsTests(unittest.TestCase):
                 self.paused = {"HDMI-A-1"}
 
             def is_paused(self, name: str) -> bool:
-                return name in self.paused
+                return self.default_paused or name in self.paused
 
             def add_state_listener(self, callback) -> None:
                 pass
@@ -350,6 +350,9 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("возобновления", window.status_label.text())
             self.assertEqual(window.save_button.text(), "Сохранить")
             self.assertTrue(window.save_settings())
+            self.assertEqual(
+                window.status_label.text(), TEXT["ru"]["saved"]
+            )
 
             runtime.paused.clear()
             window.select_monitor("eDP-1")
@@ -360,12 +363,108 @@ class SettingsTests(unittest.TestCase):
             )
 
             runtime.default_paused = True
-            window.select_monitor(None)
-            window.scene_combo.setCurrentText("Aurora")
+            window.select_monitor("eDP-1")
+            window.scene_combo.setCurrentText("Terminal")
             self.assertTrue(window.save_settings())
             self.assertEqual(
                 window.status_label.text(),
                 TEXT["ru"]["saved_paused"],
+            )
+        finally:
+            window.close()
+            self.app.processEvents()
+
+    def test_settings_window_paused_notice_only_for_changed_monitors(
+        self,
+    ) -> None:
+        class PausedRuntime:
+            default_paused = False
+
+            def __init__(self) -> None:
+                self.paused = {"HDMI-A-1"}
+
+            def is_paused(self, name: str) -> bool:
+                return self.default_paused or name in self.paused
+
+            def add_state_listener(self, callback) -> None:
+                pass
+
+            def remove_state_listener(self, callback) -> None:
+                pass
+
+        store = self.store("window-paused-regression")
+        store.save(
+            Settings(
+                defaults=MonitorSettings(),
+                monitors={
+                    "eDP-1": MonitorSettings(
+                        "Aurora", "BTC", "24H", "Moscow"
+                    ),
+                    "HDMI-A-1": MonitorSettings(
+                        "Zen", "SOL", "1H", "London"
+                    ),
+                },
+                language="en",
+            )
+        )
+        session = RecordingSession(["eDP-1", "HDMI-A-1"])
+        controller = SettingsController(store, session)
+        runtime = PausedRuntime()
+        window = SettingsWindow(
+            store, controller=controller, runtime=runtime
+        )
+        try:
+            window.select_monitor("eDP-1")
+            window.scene_combo.setCurrentText("Zen")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(
+                window.status_label.text(), TEXT["en"]["saved"]
+            )
+            saved = store.load()
+            self.assertEqual(saved.monitors["eDP-1"].scene, "Zen")
+            self.assertEqual(saved.monitors["HDMI-A-1"].scene, "Zen")
+
+            window.select_monitor("HDMI-A-1")
+            window.scene_combo.setCurrentText("Landscape")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(
+                window.status_label.text(),
+                TEXT["en"]["saved_paused"],
+            )
+
+            window.select_monitor("eDP-1")
+            window.scene_combo.setCurrentText("Terminal")
+            window.select_monitor("HDMI-A-1")
+            window.scene_combo.setCurrentText("Blueprint")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(
+                window.status_label.text(),
+                TEXT["en"]["saved_paused"],
+            )
+            saved = store.load()
+            self.assertEqual(saved.monitors["eDP-1"].scene, "Terminal")
+            self.assertEqual(
+                saved.monitors["HDMI-A-1"].scene, "Blueprint"
+            )
+
+            window.select_monitor("eDP-1")
+            window.scene_combo.setCurrentText("Aurora")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(
+                window.status_label.text(), TEXT["en"]["saved"]
+            )
+            saved = store.load()
+            self.assertEqual(saved.monitors["eDP-1"].scene, "Aurora")
+            self.assertEqual(
+                saved.monitors["HDMI-A-1"].scene, "Blueprint"
+            )
+
+            window.language_combo.setCurrentIndex(
+                window.language_combo.findData("ru")
+            )
+            self.assertTrue(window.save_settings())
+            self.assertEqual(
+                window.status_label.text(), TEXT["ru"]["saved"]
             )
         finally:
             window.close()

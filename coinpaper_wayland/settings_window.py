@@ -325,25 +325,57 @@ class SettingsWindow(QWidget):
         if layout is not None:
             layout.activate()
 
-    def _has_paused_monitor(self) -> bool:
-        runtime = self._runtime
-        if runtime is None:
-            return False
-        try:
-            if bool(getattr(runtime, "default_paused", False)):
-                return True
-        except Exception:
-            pass
-        names: set[str] = set(self._working.monitors)
-        if isinstance(self._current_monitor, str):
-            names.add(self._current_monitor)
-        session = getattr(runtime, "session", None)
+    def _affected_monitors(
+        self, previous: Settings, current: Settings
+    ) -> set[str]:
+        names = set(previous.monitors) | set(current.monitors)
+        if self._controller is not None:
+            active = getattr(
+                self._controller, "active_monitors", None
+            )
+            if callable(active):
+                try:
+                    names.update(str(name) for name in active())
+                except Exception:
+                    pass
+        session = getattr(self._controller, "session", None)
+        if session is None:
+            session = getattr(self._runtime, "session", None)
         active_names = getattr(session, "active_names", None)
         if callable(active_names):
             try:
-                names.update(str(name) for name in active_names())
+                names.update(
+                    str(name) for name in active_names()
+                )
             except Exception:
                 pass
+        if self._monitor_provider is not None:
+            try:
+                names.update(
+                    str(name)
+                    for name in self._monitor_provider()
+                )
+            except Exception:
+                pass
+        if isinstance(self._current_monitor, str):
+            names.add(self._current_monitor)
+        return {
+            name
+            for name in names
+            if previous.for_monitor(name)
+            != current.for_monitor(name)
+        }
+
+    def _has_paused_monitor(
+        self, names: set[str] | None = None
+    ) -> bool:
+        runtime = self._runtime
+        if runtime is None:
+            return False
+        if names is None:
+            names = self._affected_monitors(
+                self._settings, self._working
+            )
         is_paused = getattr(runtime, "is_paused", None)
         if callable(is_paused):
             for name in names:
@@ -562,6 +594,12 @@ class SettingsWindow(QWidget):
             self._set_status("error", message)
             self._sync_autostart_checkbox()
             return False
+        affected_monitors = self._affected_monitors(
+            self._settings, normalized
+        )
+        paused_affected = self._has_paused_monitor(
+            affected_monitors
+        )
         selected = self._current_monitor
         self._settings = normalized
         self._working = copy.deepcopy(normalized)
@@ -573,7 +611,7 @@ class SettingsWindow(QWidget):
         )
         self._set_status(
             "saved_paused"
-            if self._has_paused_monitor()
+            if paused_affected
             else "saved"
         )
         self.saved.emit(normalized)
