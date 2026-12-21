@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "tag": "v0.1.1",
+  "commit": "ae8b8e7effbec711a03c431a464a0f8deeaec0cd",
+  "licenses": [
+    "LICENSE",
+    "ORIGIN.md",
+    "data/NOTICE.md",
+    "data/SunCalc-LICENSE.txt"
+  ],
+  "files": [
+    {
+      "path": "Aurora.qml",
+      "mode": "100644",
+      "size": 17253,
+      "sha256": "153a48a947424218823a766dc7c6e162183665c95504b834a9780939ee59f679"
+    },
+    {
+      "path": "Chart.qml",
+      "mode": "100644",
+      "size": 7523,
+      "sha256": "53b45a559e575c142c258be969d59a99ffeca55fa7e343951373ea8aeec65828"
+    },
+    {
+      "path": "Colors.js",
+      "mode": "100644",
+      "size": 785,
+      "sha256": "2108b70aaf75386381dc0e29a123d747adc414148ee1971298f8528051bb6998"
+    },
+    {
+      "path": "Draft.js",
+      "mode": "100644",
+      "size": 7298,
+      "sha256": "eca99c90e429465e70e2a7c562b59af093d0f148a39afa9b4618b4054c2490ee"
+    },
+    {
+      "path": "FeedState.qml",
+      "mode": "100644",
+      "size": 1618,
+      "sha256": "e7053b321c243450a014f3608cb4e36823cb29788009e50235f3c56619c7ebfd"
+    },
+    {
+      "path": "LICENSE",
+      "mode": "100644",
+      "size": 1062,
+      "sha256": "ed74e4b2b52901feb748b9da4240bc3b61b33d50e1a37901c71120a1fd036ef4"
+    },
+    {
+      "path": "Landscape.js",
+      "mode": "100644",
+      "size": 11192,
+      "sha256": "0ec02553b0877855ce05ce73972e3dd256c70bb0032bd84e6ee31eb49716af34"
+    },
+    {
+      "path": "LandscapeLayers.qml",
+      "mode": "100644",
+      "size": 3694,
+      "sha256": "e2558a04671d4fce907c35348999724794b7f258e01843653798de26a122de1e"
+    },
+    {
+      "path": "Market.js",
+      "mode": "100644",
+      "size": 6567,
+      "sha256": "a7dde8194520c066c563e7f5c72a9fb9da70e5935df99d2b8156672f82631eed"
+    },
+    {
+      "path": "ORIGIN.md",
+      "mode": "100644",
+      "size": 410,
+      "sha256": "1095c596e599c859a9240b38945460777cdfd99bc80349c8a0ce65f3fd6dbddf"
+    },
+    {
+      "path": "SceneSelection.qml",
+      "mode": "100644",
+      "size": 600,
+      "sha256": "789974a05d50987586cc81cfda0e876873ae0d668b03a07d262353224c838881"
+    },
+    {
+      "path": "Seasons.js",
+      "mode": "100644",
+      "size": 2319,
+      "sha256": "0a95bc8c4c769dfe8386cc37edd3dc9944b6fc2df445235fec618583304ca3b0"
+    },
+    {
+      "path": "Sky.js",
+      "mode": "100644",
+      "size": 6886,
+      "sha256": "5fb7d0b77b04894c7c86fac403511ceca7574e649c6251ff8a9c6c19267df4c6"
+    },
+    {
+      "path": "Stage.qml",
+      "mode": "100644",
+      "size": 5356,
+      "sha256": "fba1e810e8b966a64be0b95fa5c826483c9a06b275fe608725f28d05687f706b"
+    },
+    {
+      "path": "assets.json",
+      "mode": "100644",
+      "size": 134,
+      "sha256": "05a4f41f1b04ab7fdc6e7b1e6be83e5f601efa51d8a2fa43e63faf44c2465b47"
+    },
+    {
+      "path": "aurora.frag",
+      "mode": "100644",
+      "size": 2460,
+      "sha256": "999ef048c79c91cb8b017ee61d16426052fd1bbe69e507265ae44a8cf1852fdb"
+    },
+    {
+      "path": "aurora.frag.qsb",
+      "mode": "100644",
+      "size": 8099,
+      "sha256": "40710b93d5a2f98dd8b6e09baffcf8f8903920d62a46fecc5794bfb573617fd3"
+    },
+    {
+      "path": "build.sh",
+      "mode": "100755",
+      "size": 229,
+      "sha256": "fd77e2e1629a0067f593bb106b0520c2664f146b61854e037be45b6563685c38"
+    },
+    {
+      "path": "curtains.frag",
+      "mode": "100644",
+      "size": 1892,
+      "sha256": "1605b607a80a446babb898d358e8f0b36eb46b695a8bed778bc71a7e95a4b6fd"
+    },
+    {
+      "path": "curtains.frag.qsb",
+      "mode": "100644",
+      "size": 6051,
+      "sha256": "cd1f340c6f1c51a7f345240c757873154c73baa31079eb415e1e87d4159e4c28"
+    },
+    {
+      "path": "data/NOTICE.md",
+      "mode": "100644",
+      "size": 1861,
+      "sha256": "1b2449333239de4f2e7b91baa9bbb45dd4af6b4e52153107ad9f8876913c0436"
+    },
+    {
+      "path": "data/SunCalc-LICENSE.txt",
+      "mode": "100644",
+      "size": 1322,
+      "sha256": "e8881f5d09f1f3c5e0e6ad4c2120521bad1079246a2af84d756af8ab1a53da3c"
+    },
+    {
+      "path": "data/SunCalc.mjs",
+      "mode": "100644",
+      "size": 25284,
+      "sha256": "c6d9b43a0ff321751f5c8bb8149328036b3114ab538682ca9e94d72c1a30dd7c"
+    },
+    {
+      "path": "data/cities.db",
+      "mode": "100644",
+      "size": 4112384,
+      "sha256": "9c2bd0ec934468ffb44d0da8f71349363fa3e12a3350db369332f7f3fd6147dc"
+    },
+    {
+      "path": "scripts/cities.py",
+      "mode": "100644",
+      "size": 1445,
+      "sha256": "df78e765e133e620c1a82027af8160d88e92e601b0d3fed16fe691681c133684"
+    },
+    {
+      "path": "scripts/quotes.py",
+      "mode": "100644",
+      "size": 9888,
+      "sha256": "a39517e9e6cc3e074c611905f9123bfe8339a82dbba48cc6d6920dc95ff29534"
+    },
+    {
+      "path": "tools/build_cities.py",
+      "mode": "100644",
+      "size": 3262,
+      "sha256": "622f115fcf1ec24540cd99d73de7bc39f860a2d77cec673beb9b50fed5d0f7f9"
+    }
+  ]
+}
