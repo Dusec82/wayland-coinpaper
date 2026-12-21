@@ -46,6 +46,14 @@ TOP_LEVEL_FILES = (
     ("THIRD_PARTY_NOTICES.md", 0o644),
     ("README.md", 0o644),
     ("README.ru.md", 0o644),
+    ("CHANGELOG.md", 0o644),
+    ("CHANGELOG.ru.md", 0o644),
+    ("RELEASE_NOTES.md", 0o644),
+    ("RELEASE_NOTES.ru.md", 0o644),
+    ("QUICKSTART.md", 0o644),
+    ("QUICKSTART.ru.md", 0o644),
+    ("COMPATIBILITY.md", 0o644),
+    ("COMPATIBILITY.ru.md", 0o644),
 )
 
 

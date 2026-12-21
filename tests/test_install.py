@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from coinpaper_wayland import installer
+from coinpaper_wayland import __version__, installer
 from coinpaper_wayland.delivery import (
     DeliveryError,
     KIT_VERSION,
@@ -127,6 +127,8 @@ class InstallKitTests(unittest.TestCase):
         )
 
     def test_build_is_reproducible_and_manifest_matches_archive(self) -> None:
+        self.assertEqual(KIT_VERSION, "0.1.0-alpha.1")
+        self.assertEqual(__version__, KIT_VERSION)
         second_output = self.root / "dist-second"
         result = subprocess.run(
             [
@@ -184,6 +186,14 @@ class InstallKitTests(unittest.TestCase):
             "launch.py",
             "LICENSE",
             "THIRD_PARTY_NOTICES.md",
+            "CHANGELOG.md",
+            "CHANGELOG.ru.md",
+            "RELEASE_NOTES.md",
+            "RELEASE_NOTES.ru.md",
+            "QUICKSTART.md",
+            "QUICKSTART.ru.md",
+            "COMPATIBILITY.md",
+            "COMPATIBILITY.ru.md",
             "coinpaper_wayland/application.py",
         ):
             self.assertIn(required, relative)
@@ -204,6 +214,28 @@ class InstallKitTests(unittest.TestCase):
         self.assertEqual(
             (kit / "THIRD_PARTY_NOTICES.md").read_bytes(),
             (PROJECT_ROOT / "THIRD_PARTY_NOTICES.md").read_bytes(),
+        )
+        for name in (
+            "CHANGELOG.md",
+            "CHANGELOG.ru.md",
+            "RELEASE_NOTES.md",
+            "RELEASE_NOTES.ru.md",
+            "QUICKSTART.md",
+            "QUICKSTART.ru.md",
+            "COMPATIBILITY.md",
+            "COMPATIBILITY.ru.md",
+        ):
+            self.assertEqual(
+                (kit / name).read_bytes(),
+                (PROJECT_ROOT / name).read_bytes(),
+                name,
+            )
+        self.assertEqual(
+            manifest["kit_version"], "0.1.0-alpha.1"
+        )
+        self.assertEqual(
+            self.archive.name,
+            f"coinpaper-wayland-install-{KIT_VERSION}.zip",
         )
         lock = json.loads(
             (kit / "core.lock").read_text(encoding="utf-8")
@@ -292,6 +324,13 @@ class InstallKitTests(unittest.TestCase):
         self.assertTrue(
             (install_dir / "THIRD_PARTY_NOTICES.md").is_file()
         )
+        for name in (
+            "CHANGELOG.md",
+            "RELEASE_NOTES.md",
+            "QUICKSTART.md",
+            "COMPATIBILITY.md",
+        ):
+            self.assertTrue((install_dir / name).is_file(), name)
         self.assertTrue(
             list(
                 (install_dir / ".local" / "coinpaper-wayland").glob(

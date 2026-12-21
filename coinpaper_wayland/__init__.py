@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from importlib import import_module
 
+__version__ = "0.1.0-alpha.1"
+
 _LAZY_EXPORTS = {
     "CORE_COMMIT": (".core", "CORE_COMMIT"),
     "CORE_TAG": (".core", "CORE_TAG"),
@@ -48,6 +50,7 @@ def __dir__():
     return sorted(set(globals()) | set(_LAZY_EXPORTS))
 
 __all__ = [
+    "__version__",
     "CORE_COMMIT",
     "CORE_TAG",
     "RenderEngine",
