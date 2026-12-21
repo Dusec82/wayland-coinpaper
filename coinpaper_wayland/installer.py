@@ -33,12 +33,44 @@ from .delivery import (
 )
 
 _PROBE_CODE = (
-    "import PySide6, shiboken6\n"
-    "from PySide6 import QtCore, QtGui, QtQml, QtQuick, QtWidgets\n"
-    "print(PySide6.__version__, QtCore.qVersion())\n"
+    "import ctypes, os, sys\n"
+    "try:\n"
+    "    import PySide6, shiboken6\n"
+    "    from PySide6 import QtCore, QtGui, QtQml, QtQuick, QtWidgets\n"
+    "except BaseException as error:\n"
+    "    print(f'cannot import PySide6/Qt: {error}', file=sys.stderr)\n"
+    "    raise SystemExit(2)\n"
+    "pyside = PySide6.__version__\n"
+    "qt = QtCore.qVersion()\n"
+    "helper = sys.argv[1]\n"
+    "mode = getattr(os, 'RTLD_NOW', 0) | getattr(os, 'RTLD_LOCAL', 0)\n"
+    "try:\n"
+    "    library = ctypes.CDLL(helper, mode=mode)\n"
+    "except OSError as error:\n"
+    "    print(\n"
+    "        f'cannot load Layer Shell helper {helper} with Python '\n"
+    "        f'PySide6 {pyside} and Qt {qt}: missing shared libraries '\n"
+    "        f'or incompatible Qt: {error}',\n"
+    "        file=sys.stderr,\n"
+    "    )\n"
+    "    raise SystemExit(3)\n"
+    "try:\n"
+    "    configure = library.coinpaper_layer_shell_configure\n"
+    "    if not callable(configure):\n"
+    "        raise AttributeError('symbol is not callable')\n"
+    "except AttributeError:\n"
+    "    print(\n"
+    "        f'Layer Shell helper {helper} does not export '\n"
+    "        'coinpaper_layer_shell_configure',\n"
+    "        file=sys.stderr,\n"
+    "    )\n"
+    "    raise SystemExit(4)\n"
+    "print(f'{pyside} {qt} layer-shell-ok')\n"
 )
 _AT_FDCWD = -100
 _RENAME_NOREPLACE = 1
+_KIT_HELPER_DIRECTORY = ".local/coinpaper-wayland"
+_KIT_HELPER_PREFIX = "liblayershell_helper_"
 
 
 class InstallError(RuntimeError):
@@ -191,12 +223,46 @@ def _check_targets(env: Mapping[str, str]) -> tuple[Path, Path, Path]:
     return target_dir, launcher_dir, launcher
 
 
+def _kit_helper_path(
+    kit_root: Path, manifest: Mapping[str, Any]
+) -> Path:
+    matches: list[str] = []
+    for entry in manifest["files"]:
+        candidate = entry["path"]
+        candidate_path = PurePosixPath(candidate)
+        if (
+            candidate_path.parent.as_posix()
+            == _KIT_HELPER_DIRECTORY
+            and candidate_path.name.startswith(_KIT_HELPER_PREFIX)
+            and candidate_path.name.endswith(".so")
+        ):
+            matches.append(candidate)
+    if len(matches) != 1:
+        raise InstallError(
+            "verified kit must contain exactly one Layer Shell helper "
+            f"library in {_KIT_HELPER_DIRECTORY}; found {len(matches)}"
+        )
+    return Path(kit_root) / matches[0]
+
+
 def _probe_python(
-    python: Path, env: Mapping[str, str]
+    python: Path,
+    env: Mapping[str, str],
+    helper_path: Path | None = None,
 ) -> dict[str, str]:
+    if helper_path is None:
+        raise InstallError(
+            "Layer Shell helper path is required for compatibility check"
+        )
     try:
         result = subprocess.run(
-            [str(python), "-B", "-c", _PROBE_CODE],
+            [
+                str(python),
+                "-B",
+                "-c",
+                _PROBE_CODE,
+                str(helper_path),
+            ],
             env=dict(env),
             capture_output=True,
             text=True,
@@ -209,8 +275,37 @@ def _probe_python(
         ) from error
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
+        if result.returncode == 2:
+            raise InstallError(
+                f"selected Python {python} cannot import PySide6/Qt: "
+                f"{detail}"
+            )
+        if result.returncode == 3:
+            raise InstallError(
+                "Layer Shell helper is not loadable with selected "
+                f"Python {python}: "
+                + (
+                    detail
+                    or "native library failed to load"
+                )
+            )
+        if result.returncode == 4:
+            raise InstallError(
+                "Layer Shell helper is incompatible with selected "
+                f"Python {python}: "
+                + (
+                    detail
+                    or "missing exported symbol "
+                    "coinpaper_layer_shell_configure"
+                )
+            )
         raise InstallError(
-            f"selected Python {python} cannot import PySide6/Qt: {detail}"
+            f"selected Python {python} cannot import PySide6/Qt or "
+            "load the Layer Shell helper: "
+            + (
+                detail
+                or f"probe exited with status {result.returncode}"
+            )
         )
     lines = [line for line in result.stdout.splitlines() if line.strip()]
     if not lines:
@@ -219,6 +314,11 @@ def _probe_python(
     if len(parts) < 2:
         raise InstallError(
             f"unexpected interpreter version output: {lines[-1]}"
+        )
+    if len(parts) != 3 or parts[2] != "layer-shell-ok":
+        raise InstallError(
+            "selected Python did not complete the Layer Shell helper "
+            f"compatibility check: {lines[-1]}"
         )
     pyside, qt = parts[0], parts[1]
     if not pyside.startswith("6.") or not qt.startswith("6."):
@@ -1162,6 +1262,7 @@ def _update_kit_locked(
     existing = _load_existing_installation(
         target_dir, launcher, expected_launcher_target
     )
+    helper_path = _kit_helper_path(root, manifest)
     if python is not None:
         selected_python = _absolute_path(python, "Python path")
     else:
@@ -1181,7 +1282,9 @@ def _update_kit_locked(
         raise InstallError(
             f"selected Python interpreter not found: {selected_python}"
         )
-    versions = _probe_python(selected_python, values)
+    versions = _probe_python(
+        selected_python, values, helper_path
+    )
     old_files: dict[str, tuple[bytes, int]] = existing["files"]
     old_dirs: set[str] = existing["dirs"]
     new_files = _new_kit_files(
@@ -1352,6 +1455,10 @@ def _update_kit_locked(
     output(
         f"Python {selected_python} "
         f"(PySide6 {versions['pyside6']}, Qt {versions['qt']})"
+    )
+    output(
+        "Layer Shell helper loaded by selected Python "
+        "(coinpaper_layer_shell_configure verified)."
     )
     output(f"Launcher {launcher}")
     output(
@@ -2354,6 +2461,7 @@ def install_kit(
     root = Path(kit_root)
     manifest = verify_kit(root)
     target_dir, launcher_dir, launcher = _check_targets(values)
+    helper_path = _kit_helper_path(root, manifest)
     selected_python = _absolute_path(
         python or sys.executable, "Python path"
     )
@@ -2361,7 +2469,9 @@ def install_kit(
         raise InstallError(
             f"selected Python interpreter not found: {selected_python}"
         )
-    versions = _probe_python(selected_python, values)
+    versions = _probe_python(
+        selected_python, values, helper_path
+    )
     manifest_bytes = read_regular_file(
         root / MANIFEST_NAME, "kit manifest"
     )
@@ -2471,6 +2581,10 @@ def install_kit(
     output(
         f"Python {selected_python} "
         f"(PySide6 {versions['pyside6']}, Qt {versions['qt']})"
+    )
+    output(
+        "Layer Shell helper loaded by selected Python "
+        "(coinpaper_layer_shell_configure verified)."
     )
     output(f"Launcher {launcher}")
     on_path = str(launcher_dir) in values.get("PATH", "").split(os.pathsep)

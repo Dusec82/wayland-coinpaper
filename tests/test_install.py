@@ -19,8 +19,10 @@ from unittest.mock import patch
 from coinpaper_wayland import installer
 from coinpaper_wayland.delivery import (
     KIT_VERSION,
+    build_manifest,
     sha256_file,
     verify_kit,
+    write_manifest,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -243,6 +245,10 @@ class InstallKitTests(unittest.TestCase):
         )
         self.assertIn("Bundled Core v0.1.1", installed.stdout)
         self.assertIn("was not modified", installed.stdout)
+        self.assertIn(
+            "Layer Shell helper loaded by selected Python",
+            installed.stdout,
+        )
         install_dir = Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
         launcher = Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
         self.assertTrue(install_dir.is_dir())
@@ -370,6 +376,95 @@ class InstallKitTests(unittest.TestCase):
         self.assertEqual(sway.read_bytes(), b"# user sway\n")
         install_dir = Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
         launcher = Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
+        self.assertFalse(install_dir.exists())
+        self.assertFalse(launcher.exists())
+
+    def test_installer_preflight_rejects_incompatible_helper(self) -> None:
+        cases = (
+            (
+                "missing-library",
+                b"libLayerShellQtInterface.so.6",
+                b"libLayerShellQtInterface.so.X",
+                "libLayerShellQtInterface.so.X",
+            ),
+            (
+                "qt-mismatch",
+                b"Qt_6.12",
+                b"Qt_6.99",
+                "Qt_6.99",
+            ),
+            (
+                "missing-symbol",
+                b"coinpaper_layer_shell_configure",
+                b"coinpaper_layer_shell_configurX",
+                "coinpaper_layer_shell_configure",
+            ),
+        )
+        for name, old, new, expected in cases:
+            with self.subTest(case=name):
+                base = self.root / f"preflight-{name}"
+                base.mkdir()
+                kit = self.extract_kit(base)
+                helper = next(
+                    kit.glob(
+                        ".local/coinpaper-wayland/"
+                        "liblayershell_helper_*.so"
+                    )
+                )
+                data = helper.read_bytes()
+                self.assertIn(old, data)
+                helper.write_bytes(data.replace(old, new))
+                manifest = build_manifest(kit)
+                write_manifest(kit, manifest)
+                verify_kit(kit)
+                env = self.base_env(base)
+                result = self.run_installer(kit, env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Layer Shell helper", result.stderr)
+                self.assertIn(expected, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                install_dir = (
+                    Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+                )
+                launcher = (
+                    Path(env["HOME"])
+                    / ".local"
+                    / "bin"
+                    / "coinpaper-wayland"
+                )
+                self.assertFalse(install_dir.exists())
+                self.assertFalse(launcher.exists())
+
+    def test_installer_requires_helper_in_verified_kit(self) -> None:
+        base = self.root / "missing-helper"
+        base.mkdir()
+        kit = self.extract_kit(base)
+        helper = next(
+            kit.glob(
+                ".local/coinpaper-wayland/"
+                "liblayershell_helper_*.so"
+            )
+        )
+        helper.unlink()
+        helper.parent.rmdir()
+        helper.parent.parent.rmdir()
+        manifest = build_manifest(kit)
+        write_manifest(kit, manifest)
+        verify_kit(kit)
+        env = self.base_env(base)
+        result = self.run_installer(kit, env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Layer Shell helper", result.stderr)
+        self.assertIn("found 0", result.stderr)
+        install_dir = (
+            Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+        )
+        launcher = (
+            Path(env["HOME"])
+            / ".local"
+            / "bin"
+            / "coinpaper-wayland"
+        )
         self.assertFalse(install_dir.exists())
         self.assertFalse(launcher.exists())
         self.assertEqual(

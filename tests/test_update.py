@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import fcntl
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -707,6 +708,54 @@ class UpdateTests(unittest.TestCase):
             )
         finally:
             self.stop_installed(process, env_running, launcher)
+
+    def test_update_preflight_failure_preserves_installation(self) -> None:
+        base = self.root / "update-preflight-failure"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install_old(env)
+        launcher = (
+            Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
+        )
+        launcher_target = os.readlink(launcher)
+        settings = base / "config" / "coinpaper-wayland" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_bytes(b'{"version":1,"language":"en"}\n')
+        cache = base / "cache" / "coinpaper-wayland" / "btc-24h.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(b'{"cached":true}\n')
+        user_snapshot = self.snapshot_paths([settings, cache])
+        old_snapshot = _file_snapshot(install_dir)
+        broken = base / "broken-kit"
+        shutil.copytree(self.new_kit, broken, symlinks=True)
+        helper = next(
+            broken.glob(
+                ".local/coinpaper-wayland/"
+                "liblayershell_helper_*.so"
+            )
+        )
+        data = helper.read_bytes()
+        self.assertIn(b"Qt_6.12", data)
+        helper.write_bytes(data.replace(b"Qt_6.12", b"Qt_6.99"))
+        manifest = build_manifest(broken)
+        write_manifest(broken, manifest)
+        verify_kit(broken)
+        result = subprocess.run(
+            [str(broken / "install.sh"), "--update"],
+            cwd=env["HOME"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Layer Shell helper", result.stderr)
+        self.assertIn("Qt_6.99", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(_file_snapshot(install_dir), old_snapshot)
+        self.assertTrue(launcher.is_symlink())
+        self.assertEqual(os.readlink(launcher), launcher_target)
+        self.assert_paths_preserved(user_snapshot)
 
     def test_uninstall_after_update_from_w52(self) -> None:
         base = self.root / "update-then-uninstall"
