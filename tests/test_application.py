@@ -16,7 +16,12 @@ from unittest.mock import patch
 from coinpaper_wayland.core import CORE_COMMIT, CORE_TAG, export_core
 from coinpaper_wayland.application import prepare_qt_environment
 from coinpaper_wayland.autostart import AutostartManager
-from coinpaper_wayland.instance import InstanceError, SingleInstance
+from coinpaper_wayland.instance import (
+    InstanceError,
+    InstanceTimeoutError,
+    SingleInstance,
+    send_command,
+)
 from coinpaper_wayland.settings import (
     MonitorSettings,
     Settings,
@@ -97,6 +102,49 @@ class ApplicationProcessTests(unittest.TestCase):
             self.assertFalse(socket_path.exists())
             self.assertTrue(second.acquire())
             second.release()
+
+    def test_send_command_distinguishes_timeout_and_not_running(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="coinpaper-ipc-"
+        ) as tmp:
+            socket_path = Path(tmp) / "coinpaper-wayland.sock"
+            with self.assertRaises(InstanceError) as missing:
+                send_command(
+                    "status",
+                    socket_path=socket_path,
+                    timeout=0.2,
+                    retry=0.05,
+                )
+            missing_message = str(missing.exception).lower()
+            self.assertIn("not running", missing_message)
+            self.assertNotIn("timed out", missing_message)
+
+            listener = socket.socket(
+                socket.AF_UNIX, socket.SOCK_STREAM
+            )
+            listener.bind(str(socket_path))
+            listener.listen(1)
+            try:
+                with self.assertRaises(
+                    InstanceTimeoutError
+                ) as timed_out:
+                    send_command(
+                        "status",
+                        socket_path=socket_path,
+                        timeout=0.15,
+                        retry=0.05,
+                    )
+                timeout_message = str(timed_out.exception).lower()
+                self.assertIn("timed out", timeout_message)
+                self.assertNotIn("not running", timeout_message)
+            finally:
+                listener.close()
+                try:
+                    socket_path.unlink()
+                except FileNotFoundError:
+                    pass
 
     def test_cli_help_has_no_runpy_warning(self) -> None:
         env = os.environ.copy()

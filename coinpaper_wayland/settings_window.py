@@ -11,16 +11,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QFormLayout,
     QHBoxLayout,
+    QLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -69,6 +71,10 @@ TEXT = {
         "save": "Save",
         "cancel": "Cancel",
         "saved": "Settings saved",
+        "saved_paused": (
+            "Settings saved; changes for a paused monitor will take "
+            "effect after resume."
+        ),
         "paused": "Monitor paused",
         "resumed": "Monitor resumed",
         "city_not_found": "City not found in the offline index",
@@ -92,6 +98,10 @@ TEXT = {
         "save": "Сохранить",
         "cancel": "Отмена",
         "saved": "Настройки сохранены",
+        "saved_paused": (
+            "Настройки сохранены; изменения для приостановленного "
+            "монитора вступят в силу после возобновления."
+        ),
         "paused": "Монитор поставлен на паузу",
         "resumed": "Монитор возобновлён",
         "city_not_found": "Город не найден в локальном справочнике",
@@ -125,6 +135,8 @@ class SettingsWindow(QWidget):
         self._runtime_listener = self._on_runtime_state_changed
         self._labels: dict[str, QLabel] = {}
         self._current_monitor: Any = _NO_MONITOR
+        self._status_kind: str | None = None
+        self._status_detail = ""
         self._initial_error: str | None = None
         try:
             self._settings = (
@@ -139,8 +151,22 @@ class SettingsWindow(QWidget):
 
         self.setObjectName("coinpaperSettingsWindow")
         self.setWindowTitle("Coinpaper Wayland")
+        self.setWindowFlags(
+            Qt.WindowType.Dialog
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        self.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
         form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(8)
+        form.setVerticalSpacing(4)
         layout.addLayout(form)
 
         self.monitor_combo = QComboBox()
@@ -186,16 +212,22 @@ class SettingsWindow(QWidget):
         self._sync_autostart_checkbox()
 
         buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(6)
         self.save_button = QPushButton()
         self.save_button.setObjectName("saveButton")
         self.cancel_button = QPushButton()
         self.cancel_button.setObjectName("cancelButton")
+        buttons.addStretch(1)
         buttons.addWidget(self.save_button)
         buttons.addWidget(self.cancel_button)
         layout.addLayout(buttons)
 
         self.status_label = QLabel("")
         self.status_label.setObjectName("statusLabel")
+        self.status_label.setWordWrap(True)
+        self.status_label.setMaximumWidth(300)
+        self.status_label.setVisible(False)
         layout.addWidget(self.status_label)
 
         self.scene_combo.currentTextChanged.connect(self._update_city_enabled)
@@ -224,9 +256,7 @@ class SettingsWindow(QWidget):
                 add_listener(self._runtime_listener)
                 self.destroyed.connect(self._detach_runtime_listener)
         if self._initial_error is not None:
-            self.status_label.setText(
-                self._t("error") + self._initial_error
-            )
+            self._set_status("error", self._initial_error)
 
     def _add_form_row(self, form, key: str, widget) -> None:
         label = QLabel()
@@ -272,6 +302,57 @@ class SettingsWindow(QWidget):
             self.language_combo.setItemText(index, self._t(f"language_{value}"))
         self._refresh_monitor_labels()
         self._update_city_enabled()
+        self._render_status()
+
+    def _set_status(self, kind: str | None, detail: str = "") -> None:
+        self._status_kind = kind
+        self._status_detail = detail
+        self._render_status()
+
+    def _render_status(self) -> None:
+        kind = self._status_kind
+        if kind is None:
+            text = ""
+        elif kind == "error":
+            text = self._t("error") + self._status_detail
+        elif kind in ("saved", "saved_paused", "paused", "resumed"):
+            text = self._t(kind)
+        else:
+            text = self._status_detail
+        self.status_label.setText(text)
+        self.status_label.setVisible(bool(text))
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+
+    def _has_paused_monitor(self) -> bool:
+        runtime = self._runtime
+        if runtime is None:
+            return False
+        try:
+            if bool(getattr(runtime, "default_paused", False)):
+                return True
+        except Exception:
+            pass
+        names: set[str] = set(self._working.monitors)
+        if isinstance(self._current_monitor, str):
+            names.add(self._current_monitor)
+        session = getattr(runtime, "session", None)
+        active_names = getattr(session, "active_names", None)
+        if callable(active_names):
+            try:
+                names.update(str(name) for name in active_names())
+            except Exception:
+                pass
+        is_paused = getattr(runtime, "is_paused", None)
+        if callable(is_paused):
+            for name in names:
+                try:
+                    if is_paused(name):
+                        return True
+                except Exception:
+                    continue
+        return False
 
     def _refresh_monitor_labels(self) -> None:
         current = self.monitor_combo.currentData()
@@ -376,11 +457,9 @@ class SettingsWindow(QWidget):
         try:
             self._runtime.set_paused(str(self._current_monitor), checked)
         except Exception as error:
-            self.status_label.setText(self._t("error") + str(error))
+            self._set_status("error", str(error))
             return
-        self.status_label.setText(
-            self._t("paused") if checked else self._t("resumed")
-        )
+        self._set_status("paused" if checked else "resumed")
         self._update_pause_enabled()
 
     def _on_pause_all_toggled(self, checked: bool) -> None:
@@ -392,11 +471,9 @@ class SettingsWindow(QWidget):
             else:
                 self._runtime.resume_all()
         except Exception as error:
-            self.status_label.setText(self._t("error") + str(error))
+            self._set_status("error", str(error))
             return
-        self.status_label.setText(
-            self._t("paused") if checked else self._t("resumed")
-        )
+        self._set_status("paused" if checked else "resumed")
         self._update_pause_enabled()
 
     def _current_settings(self) -> MonitorSettings:
@@ -451,7 +528,7 @@ class SettingsWindow(QWidget):
         try:
             self._store.normalize(self._working)
         except SettingsError as error:
-            self.status_label.setText(self._t("error") + str(error))
+            self._set_status("error", str(error))
             return False
         autostart_change = None
         try:
@@ -461,9 +538,7 @@ class SettingsWindow(QWidget):
                     new_autostart
                 )
         except (AutostartError, OSError, ValueError) as error:
-            self.status_label.setText(
-                self._t("error") + str(error)
-            )
+            self._set_status("error", str(error))
             self._sync_autostart_checkbox()
             return False
         try:
@@ -484,7 +559,7 @@ class SettingsWindow(QWidget):
                     "; autostart rollback failed: "
                     + str(rollback_error)
                 )
-            self.status_label.setText(self._t("error") + message)
+            self._set_status("error", message)
             self._sync_autostart_checkbox()
             return False
         selected = self._current_monitor
@@ -496,7 +571,11 @@ class SettingsWindow(QWidget):
         self._refresh_monitors(
             selected if isinstance(selected, str) else None
         )
-        self.status_label.setText(self._t("saved"))
+        self._set_status(
+            "saved_paused"
+            if self._has_paused_monitor()
+            else "saved"
+        )
         self.saved.emit(normalized)
         return True
 
@@ -507,6 +586,8 @@ def _run_window(
     autostart: AutostartManager | None = None,
 ) -> int:
     application = QApplication.instance() or QApplication(sys.argv[:1])
+    application.setApplicationName("coinpaper-wayland")
+    application.setDesktopFileName("coinpaper-wayland")
     store = SettingsStore(core_dir, path=settings_path)
     controller = SettingsController(store)
     window = SettingsWindow(

@@ -20,6 +20,10 @@ class InstanceError(RuntimeError):
     """Raised when the single-instance or control socket operation fails."""
 
 
+class InstanceTimeoutError(InstanceError):
+    """Raised when a running app does not answer within the IPC timeout."""
+
+
 class _Client:
     __slots__ = (
         "socket",
@@ -500,26 +504,68 @@ def send_command(
         if socket_path is not None
         else default_socket_path(env)
     )
-    deadline = time.monotonic() + retry
+    timeout_value = float(timeout)
+    if not math.isfinite(timeout_value) or timeout_value <= 0:
+        raise ValueError("timeout must be positive and finite")
+    retry_value = float(retry)
+    if not math.isfinite(retry_value) or retry_value < 0:
+        raise ValueError("retry must be a non-negative finite number")
+    deadline = time.monotonic() + retry_value
     last_error: OSError | None = None
     while True:
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-                client.settimeout(timeout)
+        with socket.socket(
+            socket.AF_UNIX, socket.SOCK_STREAM
+        ) as client:
+            client.settimeout(timeout_value)
+            try:
                 client.connect(str(path))
+            except TimeoutError as error:
+                raise InstanceTimeoutError(
+                    f"Coinpaper Wayland IPC timeout: timed out after "
+                    f"{timeout_value:g}s while connecting ({path})"
+                ) from error
+            except OSError as error:
+                last_error = error
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+                continue
+            try:
                 client.sendall((command.strip() + "\n").encode("utf-8"))
-                data = b""
-                while b"\n" not in data and len(data) < 65536:
+            except TimeoutError as error:
+                raise InstanceTimeoutError(
+                    f"Coinpaper Wayland IPC timeout: timed out after "
+                    f"{timeout_value:g}s while sending a command ({path})"
+                ) from error
+            except OSError as error:
+                raise InstanceError(
+                    f"Coinpaper Wayland IPC connection failed "
+                    f"({path}): {error}"
+                ) from error
+            data = b""
+            while b"\n" not in data and len(data) < 65536:
+                try:
                     chunk = client.recv(4096)
-                    if not chunk:
-                        break
-                    data += chunk
+                except TimeoutError as error:
+                    raise InstanceTimeoutError(
+                        f"Coinpaper Wayland IPC timeout: timed out after "
+                        f"{timeout_value:g}s waiting for a response "
+                        f"({path})"
+                    ) from error
+                except OSError as error:
+                    raise InstanceError(
+                        f"Coinpaper Wayland IPC connection failed "
+                        f"({path}): {error}"
+                    ) from error
+                if not chunk:
+                    break
+                data += chunk
+            if not data:
+                raise InstanceError(
+                    "Coinpaper Wayland closed the IPC connection "
+                    f"without a response ({path})"
+                )
             return data.decode("utf-8", "replace").splitlines()[0].strip()
-        except OSError as error:
-            last_error = error
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(0.05)
     raise InstanceError(
         f"Coinpaper Wayland is not running ({path}): {last_error}"
     )

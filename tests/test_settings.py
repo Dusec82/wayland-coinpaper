@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QSizePolicy
 
 from coinpaper_wayland.core import CORE_COMMIT, CORE_TAG, export_core
 from coinpaper_wayland.adapters.offscreen import OffscreenAdapter
@@ -31,7 +32,7 @@ from coinpaper_wayland.settings import (
     default_settings_path,
     resolve_ui_language,
 )
-from coinpaper_wayland.settings_window import SettingsWindow
+from coinpaper_wayland.settings_window import SettingsWindow, TEXT
 from coinpaper_wayland.tray import SystemTray
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -254,6 +255,118 @@ class SettingsTests(unittest.TestCase):
             self.assertFalse(window.save_settings())
             self.assertIn("Ошибка", window.status_label.text())
             self.assertEqual(store.path.read_bytes(), before)
+        finally:
+            window.close()
+            self.app.processEvents()
+
+    def test_settings_window_compact_floating_and_paused_notice(
+        self,
+    ) -> None:
+        class PausedRuntime:
+            default_paused = False
+
+            def __init__(self) -> None:
+                self.paused = {"HDMI-A-1"}
+
+            def is_paused(self, name: str) -> bool:
+                return name in self.paused
+
+            def add_state_listener(self, callback) -> None:
+                pass
+
+            def remove_state_listener(self, callback) -> None:
+                pass
+
+        store = self.store("window-compact")
+        session = RecordingSession(["eDP-1", "HDMI-A-1"])
+        controller = SettingsController(store, session)
+        runtime = PausedRuntime()
+        window = SettingsWindow(
+            store, controller=controller, runtime=runtime
+        )
+        try:
+            self.assertTrue(
+                window.windowFlags() & Qt.WindowType.Dialog
+            )
+            self.assertTrue(
+                window.windowFlags()
+                & Qt.WindowType.WindowTitleHint
+            )
+            self.assertFalse(
+                window.windowFlags()
+                & Qt.WindowType.WindowMinMaxButtonsHint
+            )
+            self.assertEqual(
+                window.sizePolicy().horizontalPolicy(),
+                QSizePolicy.Policy.Fixed,
+            )
+            self.assertEqual(
+                window.sizePolicy().verticalPolicy(),
+                QSizePolicy.Policy.Fixed,
+            )
+            self.assertEqual(
+                window.minimumSize(), window.maximumSize()
+            )
+            self.assertTrue(window.status_label.isHidden())
+            self.assertEqual(window.status_label.text(), "")
+            margins = window.layout().contentsMargins()
+            self.assertLessEqual(margins.left(), 8)
+            self.assertLessEqual(margins.top(), 8)
+            window.show()
+            self.app.processEvents()
+            self.assertLessEqual(window.width(), 360)
+            self.assertLessEqual(window.height(), 340)
+            self.assertEqual(
+                window.minimumSize(), window.maximumSize()
+            )
+
+            window.select_monitor("HDMI-A-1")
+            window.scene_combo.setCurrentText("Landscape")
+            window.language_combo.setCurrentIndex(
+                window.language_combo.findData("en")
+            )
+            self.assertTrue(window.save_settings())
+            self.app.processEvents()
+            self.assertEqual(
+                window.status_label.text(),
+                TEXT["en"]["saved_paused"],
+            )
+            self.assertIn("paused", window.status_label.text())
+            self.assertIn("resume", window.status_label.text())
+            self.assertFalse(window.status_label.isHidden())
+            self.assertEqual(
+                window.minimumSize(), window.maximumSize()
+            )
+
+            window.language_combo.setCurrentIndex(
+                window.language_combo.findData("ru")
+            )
+            self.app.processEvents()
+            self.assertEqual(
+                window.status_label.text(),
+                TEXT["ru"]["saved_paused"],
+            )
+            self.assertIn("приостановлен", window.status_label.text())
+            self.assertIn("возобновления", window.status_label.text())
+            self.assertEqual(window.save_button.text(), "Сохранить")
+            self.assertTrue(window.save_settings())
+
+            runtime.paused.clear()
+            window.select_monitor("eDP-1")
+            window.scene_combo.setCurrentText("Zen")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(
+                window.status_label.text(), TEXT["ru"]["saved"]
+            )
+
+            runtime.default_paused = True
+            window.select_monitor(None)
+            window.scene_combo.setCurrentText("Aurora")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(
+                window.status_label.text(),
+                TEXT["ru"]["saved_paused"],
+            )
         finally:
             window.close()
             self.app.processEvents()

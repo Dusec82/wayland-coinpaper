@@ -26,6 +26,7 @@ from .core import (
 from .feeds import QuoteService
 from .instance import (
     InstanceError,
+    InstanceTimeoutError,
     SingleInstance,
     default_socket_path,
     send_command,
@@ -412,7 +413,7 @@ def _client_command(args) -> int:
         response = send_command(command, socket_path=socket_path)
     except InstanceError as error:
         print(f"application: {error}", file=sys.stderr)
-        return 1
+        return 2 if isinstance(error, InstanceTimeoutError) else 1
     if command.startswith("status ") or command == "status":
         if response.startswith("OK "):
             print(response[3:])
@@ -449,6 +450,7 @@ def _run_primary(args, guard: SingleInstance) -> int:
 
     application = QApplication.instance() or QApplication(sys.argv[:1])
     application.setApplicationName("coinpaper-wayland")
+    application.setDesktopFileName("coinpaper-wayland")
     application.setQuitOnLastWindowClosed(False)
     temporary: tempfile.TemporaryDirectory[str] | None = None
     runtime: WallpaperRuntime | None = None
