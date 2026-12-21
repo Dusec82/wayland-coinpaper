@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import errno
+import fcntl
 import json
 import os
 import shlex
@@ -27,6 +28,7 @@ from .delivery import (
     DeliveryError,
     read_regular_file,
     sha256_bytes,
+    validate_manifest,
     verify_kit,
 )
 
@@ -179,7 +181,7 @@ def _check_targets(env: Mapping[str, str]) -> tuple[Path, Path, Path]:
     if _path_exists(target_dir):
         raise InstallError(
             f"refusing to install over existing {target_dir}; "
-            "this stage supports clean installation only"
+            "use --update to update an existing installation"
         )
     _check_existing_components(launcher_dir, "launcher directory")
     if _path_exists(launcher):
@@ -253,6 +255,36 @@ def _wrapper_script(python: Path) -> str:
         "here=$(CDPATH= cd -- \"$(dirname -- \"$self\")\" && pwd -P)\n"
         f"exec {quoted_python} -B \"$here/launch.py\" \"$@\"\n"
     )
+
+
+def _metadata_bytes(
+    manifest: dict[str, Any],
+    selected_python: Path,
+    versions: Mapping[str, str],
+    manifest_bytes: bytes,
+) -> bytes:
+    metadata = {
+        "schema": 1,
+        "kit": KIT_NAME,
+        "kit_version": manifest["kit_version"],
+        "python": str(selected_python),
+        "pyside6": versions["pyside6"],
+        "qt": versions["qt"],
+        "core": {
+            "tag": manifest["core"]["tag"],
+            "commit": manifest["core"]["commit"],
+        },
+        "manifest_sha256": sha256_bytes(manifest_bytes),
+    }
+    return (
+        json.dumps(
+            metadata,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    ).encode("utf-8")
 
 
 def _copy_verified_kit(
@@ -471,6 +503,774 @@ def _remove_install_artifacts(
     return errors
 
 
+def _read_regular_or_install_error(path: Path, label: str) -> bytes:
+    try:
+        return read_regular_file(path, label)
+    except DeliveryError as error:
+        raise InstallError(str(error)) from error
+
+
+def _load_json_object(raw: bytes, label: str) -> dict[str, Any]:
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise InstallError(f"{label} is not valid JSON: {error}") from error
+    if not isinstance(document, dict):
+        raise InstallError(f"{label} must be a JSON object")
+    return document
+
+
+def _check_no_running_instance(env: Mapping[str, str]) -> None:
+    from .instance import default_socket_path
+
+    socket_path = default_socket_path(dict(env))
+    lock_path = socket_path.with_name(socket_path.name + ".lock")
+    try:
+        info = os.lstat(lock_path)
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect instance lock {lock_path}: {error}"
+        ) from error
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise InstallError(
+            f"unexpected instance lock path: {lock_path}"
+        )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(lock_path, flags)
+    except OSError as error:
+        raise InstallError(
+            f"cannot open instance lock {lock_path}: {error}"
+        ) from error
+    try:
+        try:
+            fcntl.flock(
+                descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB
+            )
+        except BlockingIOError:
+            raise InstallError(
+                "refusing to update while Coinpaper Wayland is running; "
+                "quit the application first"
+            ) from None
+        except OSError as error:
+            raise InstallError(
+                f"cannot inspect instance lock {lock_path}: {error}"
+            ) from error
+        else:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(descriptor)
+
+
+def _scan_existing_tree(
+    root: Path,
+) -> tuple[dict[str, Path], set[str], set[str]]:
+    root_info = os.lstat(root)
+    if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(
+        root_info.st_mode
+    ):
+        raise InstallError(f"not a real installation directory: {root}")
+    files: dict[str, Path] = {}
+    directories: set[str] = set()
+    others: set[str] = set()
+
+    def walk(directory: Path, prefix: str) -> None:
+        try:
+            with os.scandir(directory) as iterator:
+                entries = sorted(iterator, key=lambda item: item.name)
+        except OSError as error:
+            raise InstallError(
+                f"cannot read installation directory {directory}: {error}"
+            ) from error
+        for entry in entries:
+            path = Path(entry.path)
+            relative = f"{prefix}/{entry.name}" if prefix else entry.name
+            try:
+                info = os.lstat(path)
+            except OSError as error:
+                raise InstallError(
+                    f"cannot inspect installation entry {relative}: {error}"
+                ) from error
+            if stat.S_ISLNK(info.st_mode):
+                others.add(relative)
+            elif stat.S_ISDIR(info.st_mode):
+                directories.add(relative)
+                walk(path, relative)
+            elif stat.S_ISREG(info.st_mode):
+                files[relative] = path
+            else:
+                others.add(relative)
+
+    walk(root, "")
+    return files, directories, others
+
+
+def _load_existing_installation(
+    target_dir: Path,
+    launcher: Path,
+    expected_launcher_target: str,
+) -> dict[str, Any]:
+    from .core import (
+        CoreExportError,
+        load_core_lock,
+        verify_exported_runtime,
+    )
+
+    manifest_path = target_dir / MANIFEST_NAME
+    manifest_raw = _read_regular_or_install_error(
+        manifest_path, "existing installation manifest"
+    )
+    try:
+        manifest = validate_manifest(
+            _load_json_object(manifest_raw, "existing manifest")
+        )
+    except DeliveryError as error:
+        raise InstallError(
+            f"existing installation is not a valid Coinpaper installation: "
+            f"{error}"
+        ) from error
+    metadata_path = target_dir / INSTALL_METADATA_NAME
+    metadata_raw = _read_regular_or_install_error(
+        metadata_path, "existing installation metadata"
+    )
+    metadata = _load_json_object(
+        metadata_raw, "existing install.json"
+    )
+    if set(metadata) != {
+        "schema",
+        "kit",
+        "kit_version",
+        "python",
+        "pyside6",
+        "qt",
+        "core",
+        "manifest_sha256",
+    }:
+        raise InstallError("existing installation metadata is invalid")
+    if (
+        type(metadata["schema"]) is not int
+        or metadata["schema"] != 1
+        or metadata["kit"] != KIT_NAME
+        or metadata["kit_version"] != manifest["kit_version"]
+    ):
+        raise InstallError(
+            "existing installation does not belong to Coinpaper Wayland"
+        )
+    python_value = metadata["python"]
+    if (
+        not isinstance(python_value, str)
+        or not python_value
+        or ".." in Path(python_value).parts
+        or not Path(python_value).is_absolute()
+    ):
+        raise InstallError(
+            "existing installation metadata has invalid Python path"
+        )
+    if not all(
+        isinstance(metadata[key], str) and metadata[key]
+        for key in ("pyside6", "qt")
+    ):
+        raise InstallError(
+            "existing installation metadata has invalid versions"
+        )
+    metadata_core = metadata["core"]
+    if (
+        not isinstance(metadata_core, dict)
+        or set(metadata_core) != {"tag", "commit"}
+        or metadata_core["tag"] != manifest["core"]["tag"]
+        or metadata_core["commit"] != manifest["core"]["commit"]
+        or not isinstance(metadata["manifest_sha256"], str)
+        or metadata["manifest_sha256"] != sha256_bytes(manifest_raw)
+    ):
+        raise InstallError(
+            "existing installation metadata does not match its manifest"
+        )
+    lock_path = target_dir / CORE_LOCK_NAME
+    try:
+        lock = load_core_lock(lock_path)
+        core = manifest["core"]
+        if (
+            core["tag"] != lock.tag
+            or core["commit"] != lock.commit
+            or core["files"] != len(lock.files)
+            or tuple(core["licenses"]) != lock.licenses
+        ):
+            raise CoreExportError(
+                "manifest core metadata does not match core.lock"
+            )
+        verify_exported_runtime(
+            target_dir / CORE_DIR_NAME, lock_path=lock_path
+        )
+    except CoreExportError as error:
+        raise InstallError(
+            f"existing installation Core verification failed: {error}"
+        ) from error
+
+    files, directories, others = _scan_existing_tree(target_dir)
+    old_files: dict[str, tuple[bytes, int]] = {}
+    expected_manifest_dirs = _expected_directories(
+        {entry["path"]: entry["sha256"] for entry in manifest["files"]}
+    )
+    for entry in manifest["files"]:
+        relative = entry["path"]
+        if relative not in files:
+            raise InstallError(
+                "existing installation integrity mismatch: "
+                f"missing or non-regular file {relative}"
+            )
+        path = files[relative]
+        info = os.lstat(path)
+        expected_mode = (
+            0o755 if entry["mode"] == "100755" else 0o644
+        )
+        if stat.S_IMODE(info.st_mode) != expected_mode:
+            raise InstallError(
+                "existing installation integrity mismatch: "
+                f"mode differs for {relative}"
+            )
+        data = _read_regular_or_install_error(
+            path, f"installed file {relative}"
+        )
+        if (
+            len(data) != entry["size"]
+            or sha256_bytes(data) != entry["sha256"]
+        ):
+            raise InstallError(
+                "existing installation integrity mismatch: "
+                f"content differs for {relative}"
+            )
+        old_files[relative] = (data, expected_mode)
+    missing_dirs = sorted(expected_manifest_dirs - directories)
+    if missing_dirs:
+        raise InstallError(
+            "existing installation is missing directories: "
+            + ", ".join(missing_dirs)
+        )
+    for name, raw in (
+        (MANIFEST_NAME, manifest_raw),
+        (INSTALL_METADATA_NAME, metadata_raw),
+    ):
+        if name not in files:
+            raise InstallError(
+                f"existing installation metadata file is missing: {name}"
+            )
+        info = os.lstat(files[name])
+        if stat.S_IMODE(info.st_mode) != 0o644:
+            raise InstallError(
+                f"existing installation metadata mode differs: {name}"
+            )
+        old_files[name] = (raw, 0o644)
+    wrapper_path = target_dir / LAUNCHER_NAME
+    if LAUNCHER_NAME not in files:
+        raise InstallError(
+            "existing installation launcher wrapper is missing"
+        )
+    wrapper_raw = _read_regular_or_install_error(
+        wrapper_path, "existing launcher wrapper"
+    )
+    expected_wrapper = _wrapper_script(Path(python_value)).encode(
+        "utf-8"
+    )
+    if wrapper_raw != expected_wrapper:
+        raise InstallError(
+            "existing installation launcher wrapper does not match "
+            "its metadata"
+        )
+    if stat.S_IMODE(os.lstat(wrapper_path).st_mode) != 0o755:
+        raise InstallError(
+            "existing installation launcher wrapper mode differs"
+        )
+    old_files[LAUNCHER_NAME] = (wrapper_raw, 0o755)
+    try:
+        launcher_info = os.lstat(launcher)
+    except FileNotFoundError:
+        raise InstallError(
+            f"existing installation launcher is missing: {launcher}"
+        ) from None
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect existing launcher {launcher}: {error}"
+        ) from error
+    if not stat.S_ISLNK(launcher_info.st_mode):
+        raise InstallError(
+            f"existing launcher is not a Coinpaper symlink: {launcher}"
+        )
+    try:
+        launcher_target = os.readlink(launcher)
+    except OSError as error:
+        raise InstallError(
+            f"cannot read existing launcher {launcher}: {error}"
+        ) from error
+    if launcher_target != expected_launcher_target:
+        raise InstallError(
+            f"existing launcher does not belong to {target_dir}: {launcher}"
+        )
+    return {
+        "files": old_files,
+        "dirs": expected_manifest_dirs,
+        "manifest": manifest,
+        "metadata": metadata,
+        "python": python_value,
+        "all_files": set(files),
+        "all_dirs": set(directories),
+        "all_others": set(others),
+        "identity": _directory_identity(target_dir),
+    }
+
+
+def _new_kit_files(
+    kit_root: Path,
+    manifest: dict[str, Any],
+    selected_python: Path,
+    versions: Mapping[str, str],
+) -> dict[str, tuple[bytes, int]]:
+    manifest_bytes = _read_regular_or_install_error(
+        kit_root / MANIFEST_NAME, "kit manifest"
+    )
+    wrapper_bytes = _wrapper_script(selected_python).encode("utf-8")
+    metadata_bytes = _metadata_bytes(
+        manifest, selected_python, versions, manifest_bytes
+    )
+    files: dict[str, tuple[bytes, int]] = {}
+    for entry in manifest["files"]:
+        relative = entry["path"]
+        data = _read_regular_or_install_error(
+            kit_root / relative, f"kit file {relative}"
+        )
+        if (
+            len(data) != entry["size"]
+            or sha256_bytes(data) != entry["sha256"]
+        ):
+            raise DeliveryError(
+                f"kit integrity mismatch: content differs for {relative}"
+            )
+        files[relative] = (
+            data,
+            0o755 if entry["mode"] == "100755" else 0o644,
+        )
+    files[MANIFEST_NAME] = (manifest_bytes, 0o644)
+    files[LAUNCHER_NAME] = (wrapper_bytes, 0o755)
+    files[INSTALL_METADATA_NAME] = (metadata_bytes, 0o644)
+    return files
+
+
+def _write_file_atomic(
+    target: Path, data: bytes, mode: int
+) -> None:
+    parent = target.parent
+    try:
+        parent_info = os.lstat(parent)
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect directory {parent}: {error}"
+        ) from error
+    if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(
+        parent_info.st_mode
+    ):
+        raise InstallError(f"not a real directory: {parent}")
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=str(parent),
+    )
+    temporary: Path | None = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            os.fchmod(stream.fileno(), mode)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            info = os.lstat(target)
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(
+                info.st_mode
+            ):
+                raise InstallError(
+                    f"refusing to replace non-regular path: {target}"
+                )
+        os.replace(temporary, target)
+        temporary = None
+    except BaseException:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+
+
+def _ensure_directories(
+    root: Path,
+    directories: set[str] | Mapping[str, Any],
+    created: list[str] | None,
+) -> None:
+    for relative in sorted(
+        directories,
+        key=lambda item: (len(PurePosixPath(item).parts), item),
+    ):
+        current = root
+        for part in PurePosixPath(relative).parts:
+            current = current / part
+            try:
+                info = os.lstat(current)
+            except FileNotFoundError:
+                try:
+                    os.mkdir(current, 0o755)
+                except OSError as error:
+                    raise InstallError(
+                        f"cannot create installation directory "
+                        f"{current}: {error}"
+                    ) from error
+                if created is not None:
+                    created.append(current.relative_to(root).as_posix())
+                continue
+            except OSError as error:
+                raise InstallError(
+                    f"cannot inspect installation path {current}: {error}"
+                ) from error
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(
+                info.st_mode
+            ):
+                raise InstallError(
+                    f"installation path is not a real directory: {current}"
+                )
+
+
+def _rollback_update(
+    target_dir: Path,
+    old_files: Mapping[str, tuple[bytes, int]],
+    new_files: Mapping[str, tuple[bytes, int]],
+    created_dirs: list[str],
+    old_dirs: set[str],
+    identity: tuple[int, int],
+) -> list[str]:
+    errors: list[str] = []
+    if not _path_exists(target_dir):
+        return [f"{target_dir}: installation directory missing"]
+    try:
+        root_info = os.lstat(target_dir)
+    except OSError as error:
+        return [f"{target_dir}: {error}"]
+    if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(
+        root_info.st_mode
+    ):
+        return [f"{target_dir}: unexpected path preserved"]
+    if (root_info.st_dev, root_info.st_ino) != identity:
+        return [f"{target_dir}: directory was replaced; preserved"]
+    try:
+        _ensure_directories(target_dir, old_dirs, None)
+    except InstallError as error:
+        errors.append(str(error))
+    for relative in sorted(old_files):
+        data, mode = old_files[relative]
+        path = target_dir / relative
+        try:
+            try:
+                current_info = os.lstat(path)
+            except FileNotFoundError:
+                current_info = None
+            if current_info is not None:
+                if stat.S_ISLNK(current_info.st_mode) or not stat.S_ISREG(
+                    current_info.st_mode
+                ):
+                    errors.append(
+                        f"{path}: unexpected path preserved during rollback"
+                    )
+                    continue
+                current = _read_regular_or_install_error(
+                    path, f"rollback file {relative}"
+                )
+                if (
+                    current == data
+                    and stat.S_IMODE(current_info.st_mode) == mode
+                ):
+                    continue
+            _write_file_atomic(path, data, mode)
+        except Exception as error:
+            errors.append(f"{path}: {error}")
+    for relative in sorted(set(new_files) - set(old_files)):
+        data, mode = new_files[relative]
+        path = target_dir / relative
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+            continue
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            errors.append(
+                f"{path}: unexpected path preserved during rollback"
+            )
+            continue
+        try:
+            current = _read_regular_or_install_error(
+                path, f"rollback file {relative}"
+            )
+        except InstallError as error:
+            errors.append(f"{path}: {error}")
+            continue
+        if current != data or stat.S_IMODE(info.st_mode) != mode:
+            errors.append(
+                f"{path}: modified file preserved during rollback"
+            )
+            continue
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+    for relative in sorted(
+        (
+            item
+            for item in created_dirs
+            if item not in old_dirs
+        ),
+        key=lambda item: (len(PurePosixPath(item).parts), item),
+        reverse=True,
+    ):
+        path = target_dir / relative
+        try:
+            os.rmdir(path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            if _path_exists(path):
+                errors.append(
+                    f"{path}: directory retained ({error})"
+                )
+    return errors
+
+
+def update_kit(
+    kit_root: Path,
+    *,
+    env: Mapping[str, str] | None = None,
+    python: str | None = None,
+    output: Callable[[str], None] = print,
+) -> Path:
+    values = dict(os.environ if env is None else env)
+    root = Path(kit_root)
+    manifest = verify_kit(root)
+    target_dir = install_dir(values)
+    launcher_dir = bin_dir(values)
+    launcher = launcher_path(values)
+    _check_existing_components(target_dir.parent, "installation directory")
+    if not _path_exists(target_dir):
+        raise InstallError(
+            f"no existing installation at {target_dir}"
+        )
+    _check_existing_components(launcher_dir, "launcher directory")
+    _check_no_running_instance(values)
+    expected_launcher_target = str(target_dir / LAUNCHER_NAME)
+    existing = _load_existing_installation(
+        target_dir, launcher, expected_launcher_target
+    )
+    if python is not None:
+        selected_python = _absolute_path(python, "Python path")
+    else:
+        installed_python = existing["python"]
+        try:
+            candidate = _absolute_path(
+                installed_python, "installed Python path"
+            )
+        except InstallError:
+            candidate = None
+        selected_python = (
+            candidate
+            if candidate is not None and candidate.is_file()
+            else _absolute_path(sys.executable, "Python path")
+        )
+    if not selected_python.is_file():
+        raise InstallError(
+            f"selected Python interpreter not found: {selected_python}"
+        )
+    versions = _probe_python(selected_python, values)
+    old_files: dict[str, tuple[bytes, int]] = existing["files"]
+    old_dirs: set[str] = existing["dirs"]
+    new_files = _new_kit_files(
+        root, manifest, selected_python, versions
+    )
+    new_dirs = _expected_directories(
+        {relative: "" for relative in new_files}
+    )
+    all_files: set[str] = existing["all_files"]
+    all_dirs: set[str] = existing["all_dirs"]
+    all_others: set[str] = existing["all_others"]
+    for relative in new_files:
+        path = target_dir / relative
+        if relative in all_dirs:
+            raise InstallError(
+                f"refusing to replace directory with file: {path}"
+            )
+        if relative in old_files:
+            continue
+        if relative in all_files or relative in all_others:
+            raise InstallError(
+                f"refusing to replace foreign path in installation: {path}"
+            )
+        parent = PurePosixPath(relative).parent
+        while parent != PurePosixPath("."):
+            name = parent.as_posix()
+            if (
+                name in all_files
+                or name in old_files
+                or name in all_others
+            ):
+                raise InstallError(
+                    "refusing to replace conflicting path in installation: "
+                    f"{target_dir / name}"
+                )
+            parent = parent.parent
+    for relative in new_dirs:
+        if (
+            relative in all_files
+            or relative in old_files
+            or relative in all_others
+        ):
+            raise InstallError(
+                "refusing to replace conflicting path in installation: "
+                f"{target_dir / relative}"
+            )
+    obsolete = sorted(set(old_files) - set(new_files))
+    old_identity = existing["identity"]
+    created_dirs: list[str] = []
+    try:
+        if _directory_identity(target_dir) != old_identity:
+            raise InstallError(
+                f"installation directory changed: {target_dir}"
+            )
+        _check_no_running_instance(values)
+        _ensure_directories(target_dir, new_dirs, created_dirs)
+        for relative in sorted(new_files):
+            data, mode = new_files[relative]
+            path = target_dir / relative
+            if relative in old_files:
+                old_data, old_mode = old_files[relative]
+                try:
+                    info = os.lstat(path)
+                except OSError as error:
+                    raise InstallError(
+                        f"cannot inspect existing file {path}: {error}"
+                    ) from error
+                if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(
+                    info.st_mode
+                ):
+                    raise InstallError(
+                        f"existing file is no longer regular: {path}"
+                    )
+                if stat.S_IMODE(info.st_mode) != old_mode:
+                    raise InstallError(
+                        f"existing file mode changed during update: {path}"
+                    )
+                current = _read_regular_or_install_error(
+                    path, f"existing file {relative}"
+                )
+                if current != old_data:
+                    raise InstallError(
+                        f"existing file changed during update: {path}"
+                    )
+                if old_data == data and old_mode == mode:
+                    continue
+            elif _path_exists(path):
+                raise InstallError(
+                    f"refusing to replace foreign path: {path}"
+                )
+            _write_file_atomic(path, data, mode)
+        for relative in obsolete:
+            path = target_dir / relative
+            old_data, old_mode = old_files[relative]
+            try:
+                info = os.lstat(path)
+            except OSError as error:
+                raise InstallError(
+                    f"cannot inspect obsolete file {path}: {error}"
+                ) from error
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(
+                info.st_mode
+            ):
+                raise InstallError(
+                    f"existing file is no longer regular: {path}"
+                )
+            if stat.S_IMODE(info.st_mode) != old_mode:
+                raise InstallError(
+                    f"existing file mode changed during update: {path}"
+                )
+            current = _read_regular_or_install_error(
+                path, f"existing file {relative}"
+            )
+            if current != old_data:
+                raise InstallError(
+                    f"existing file changed during update: {path}"
+                )
+            os.unlink(path)
+        for relative in sorted(
+            old_dirs - new_dirs,
+            key=lambda item: (
+                len(PurePosixPath(item).parts),
+                item,
+            ),
+            reverse=True,
+        ):
+            path = target_dir / relative
+            if not _path_exists(path):
+                continue
+            try:
+                os.rmdir(path)
+            except OSError:
+                pass
+        from .core import verify_exported_runtime
+
+        verify_exported_runtime(
+            target_dir / CORE_DIR_NAME,
+            lock_path=target_dir / CORE_LOCK_NAME,
+        )
+    except BaseException as error:
+        rollback_errors = _rollback_update(
+            target_dir,
+            old_files,
+            new_files,
+            created_dirs,
+            old_dirs,
+            old_identity,
+        )
+        if rollback_errors:
+            raise InstallError(
+                f"update failed: {error}; incomplete rollback: "
+                + "; ".join(rollback_errors)
+            ) from error
+        raise
+    output(
+        f"Updated {KIT_NAME} {existing['metadata']['kit_version']} -> "
+        f"{manifest['kit_version']} at {target_dir}"
+    )
+    output(
+        "Bundled Core "
+        f"{manifest['core']['tag']} {manifest['core']['commit']} verified "
+        f"({manifest['core']['files']} files, "
+        f"{len(manifest['core']['licenses'])} licenses/attribution)"
+    )
+    output(
+        f"Python {selected_python} "
+        f"(PySide6 {versions['pyside6']}, Qt {versions['qt']})"
+    )
+    output(f"Launcher {launcher}")
+    output(
+        "Settings, quote cache, monitor settings, autostart files and "
+        "foreign files were preserved."
+    )
+    return target_dir
+
+
 def install_kit(
     kit_root: Path,
     *,
@@ -494,28 +1294,9 @@ def install_kit(
         root / MANIFEST_NAME, "kit manifest"
     )
     wrapper_bytes = _wrapper_script(selected_python).encode("utf-8")
-    metadata = {
-        "schema": 1,
-        "kit": KIT_NAME,
-        "kit_version": manifest["kit_version"],
-        "python": str(selected_python),
-        "pyside6": versions["pyside6"],
-        "qt": versions["qt"],
-        "core": {
-            "tag": manifest["core"]["tag"],
-            "commit": manifest["core"]["commit"],
-        },
-        "manifest_sha256": sha256_bytes(manifest_bytes),
-    }
-    metadata_bytes = (
-        json.dumps(
-            metadata,
-            ensure_ascii=False,
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n"
-    ).encode("utf-8")
+    metadata_bytes = _metadata_bytes(
+        manifest, selected_python, versions, manifest_bytes
+    )
     expected_files = {
         entry["path"]: entry["sha256"]
         for entry in manifest["files"]
@@ -646,6 +1427,11 @@ def main(
         help="print the kit version and exit",
     )
     parser.add_argument(
+        "--update",
+        action="store_true",
+        help="update an existing Coinpaper Wayland installation",
+    )
+    parser.add_argument(
         "--python",
         metavar="PATH",
         help="Python interpreter with PySide6 used by the launcher",
@@ -655,7 +1441,10 @@ def main(
         print(f"{KIT_NAME} {KIT_VERSION}")
         return 0
     try:
-        install_kit(kit_root, python=args.python)
+        if args.update:
+            update_kit(kit_root, python=args.python)
+        else:
+            install_kit(kit_root, python=args.python)
     except (DeliveryError, InstallError, OSError, ValueError) as error:
         print(f"{KIT_NAME} installer: error: {error}", file=sys.stderr)
         return 1

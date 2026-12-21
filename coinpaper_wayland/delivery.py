@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 KIT_NAME = "coinpaper-wayland"
-KIT_VERSION = "w5.2"
+KIT_VERSION = "w5.3"
 MANIFEST_NAME = "manifest.json"
 MANIFEST_SCHEMA = 1
 INSTALL_METADATA_NAME = "install.json"

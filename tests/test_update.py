@@ -1,0 +1,525 @@
+"""Targeted tests for W5.3 update and automatic rollback."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from coinpaper_wayland import installer
+from coinpaper_wayland.delivery import (
+    KIT_VERSION,
+    build_manifest,
+    verify_kit,
+    write_manifest,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CORE_REPO = PROJECT_ROOT.parent / "coinpaper-core"
+BUILD_SCRIPT = PROJECT_ROOT / "tools" / "build-install-kit.py"
+ARCHIVE_NAME = f"coinpaper-wayland-install-{KIT_VERSION}.zip"
+
+
+def _extract_archive(archive: Path, target: Path) -> Path:
+    target.mkdir(parents=True)
+    with zipfile.ZipFile(archive) as bundle:
+        for info in bundle.infolist():
+            member = Path(info.filename)
+            if member.is_absolute() or ".." in member.parts:
+                raise AssertionError(f"unsafe archive path: {info.filename}")
+        bundle.extractall(target)
+        for info in bundle.infolist():
+            if info.is_dir():
+                continue
+            mode = (info.external_attr >> 16) & 0o777
+            os.chmod(target / info.filename, mode or 0o644)
+    roots = [path for path in target.iterdir() if path.is_dir()]
+    if len(roots) != 1:
+        raise AssertionError("kit archive must contain one root directory")
+    return roots[0]
+
+
+def _file_snapshot(root: Path) -> dict[str, tuple]:
+    result: dict[str, tuple] = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            result[relative] = ("symlink", os.readlink(path))
+        elif path.is_dir():
+            result[relative] = (
+                "dir",
+                stat.S_IMODE(path.stat().st_mode),
+            )
+        elif path.is_file():
+            result[relative] = (
+                "file",
+                path.read_bytes(),
+                stat.S_IMODE(path.stat().st_mode),
+            )
+    return result
+
+
+class UpdateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not CORE_REPO.is_dir():
+            raise unittest.SkipTest("Coinpaper Core repository is unavailable")
+        cls._temporary = tempfile.TemporaryDirectory(
+            prefix="coinpaper-update-test-"
+        )
+        cls.root = Path(cls._temporary.name)
+        output = cls.root / "dist"
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(BUILD_SCRIPT),
+                "--core-repo",
+                str(CORE_REPO),
+                "--output-dir",
+                str(output),
+            ],
+            cwd=PROJECT_ROOT,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr or result.stdout)
+        archive = output / ARCHIVE_NAME
+        cls.new_kit = _extract_archive(
+            archive, cls.root / "new-extract"
+        )
+        cls.old_kit = _extract_archive(
+            archive, cls.root / "old-extract"
+        )
+        (cls.old_kit / "coinpaper_wayland" / "check_core.py").unlink()
+        launch = cls.old_kit / "launch.py"
+        launch.write_text(
+            launch.read_text(encoding="utf-8")
+            + "# legacy w5.2 marker\n",
+            encoding="utf-8",
+        )
+        (cls.old_kit / "legacy-marker.txt").write_text(
+            "w5.2 legacy\n", encoding="utf-8"
+        )
+        manifest = build_manifest(
+            cls.old_kit, kit_version="w5.2"
+        )
+        write_manifest(cls.old_kit, manifest)
+        verify_kit(cls.old_kit)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._temporary.cleanup()
+
+    def base_env(self, base: Path) -> dict[str, str]:
+        paths = {}
+        for name in ("home", "data", "config", "cache", "state", "cwd"):
+            path = base / name
+            path.mkdir(parents=True)
+            paths[name] = path
+        runtime = base / "run"
+        runtime.mkdir(mode=0o700)
+        return {
+            "HOME": str(paths["home"]),
+            "XDG_DATA_HOME": str(paths["data"]),
+            "XDG_CONFIG_HOME": str(paths["config"]),
+            "XDG_CACHE_HOME": str(paths["cache"]),
+            "XDG_STATE_HOME": str(paths["state"]),
+            "XDG_RUNTIME_DIR": str(runtime),
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "QT_QPA_PLATFORM": "offscreen",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path="
+            + str(base / "no-session-bus"),
+        }
+
+    def install_old(self, env: dict[str, str]) -> Path:
+        return installer.install_kit(
+            self.old_kit,
+            env=env,
+            output=lambda message: None,
+        )
+
+    def run_update(
+        self, env: dict[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(self.new_kit / "install.sh"), "--update"],
+            cwd=env["HOME"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+    def snapshot_paths(
+        self, paths: list[Path]
+    ) -> dict[Path, tuple[bytes, int, int]]:
+        return {
+            path: (
+                path.read_bytes(),
+                stat.S_IMODE(path.stat().st_mode),
+                path.stat().st_mtime_ns,
+            )
+            for path in paths
+        }
+
+    def assert_paths_preserved(
+        self, snapshots: dict[Path, tuple[bytes, int, int]]
+    ) -> None:
+        for path, (data, mode, mtime) in snapshots.items():
+            self.assertEqual(path.read_bytes(), data, path)
+            self.assertEqual(
+                stat.S_IMODE(path.stat().st_mode), mode, path
+            )
+            self.assertEqual(path.stat().st_mtime_ns, mtime, path)
+
+    def launch_installed(
+        self, env: dict[str, str], launcher: Path
+    ) -> tuple[subprocess.Popen, dict]:
+        socket_path = (
+            Path(env["XDG_RUNTIME_DIR"]) / "coinpaper-wayland.sock"
+        )
+        process = subprocess.Popen(
+            [
+                str(launcher),
+                "run",
+                "--adapter",
+                "offscreen",
+                "--offline",
+                "--no-tray",
+            ],
+            cwd=env["XDG_DATA_HOME"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline = time.monotonic() + 15.0
+        status = None
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                output, error = process.communicate()
+                self.fail(
+                    "installed app exited early: "
+                    f"{process.returncode} {output} {error}"
+                )
+            if socket_path.exists():
+                probe = subprocess.run(
+                    [str(launcher), "status"],
+                    cwd=env["XDG_DATA_HOME"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                if probe.returncode == 0:
+                    parsed = json.loads(probe.stdout)
+                    if parsed.get("running"):
+                        status = parsed
+                        break
+            time.sleep(0.1)
+        self.assertIsNotNone(status, "installed app did not start")
+        return process, status
+
+    def stop_installed(
+        self,
+        process: subprocess.Popen,
+        env: dict[str, str],
+        launcher: Path,
+    ) -> None:
+        try:
+            if process.poll() is None:
+                subprocess.run(
+                    [str(launcher), "quit"],
+                    cwd=env["XDG_DATA_HOME"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                process.wait(timeout=10)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+            if process.stdout is not None:
+                process.stdout.close()
+            if process.stderr is not None:
+                process.stderr.close()
+
+    def test_update_preserves_user_data_and_foreign_files(self) -> None:
+        base = self.root / "update-success"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install_old(env)
+        old_metadata = json.loads(
+            (install_dir / "install.json").read_text(encoding="utf-8")
+        )
+        launcher = (
+            Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
+        )
+        launcher_target = os.readlink(launcher)
+        foreign_file = install_dir / "foreign.txt"
+        foreign_file.write_bytes(b"foreign file\n")
+        os.chmod(foreign_file, 0o640)
+        foreign_dir = install_dir / "foreign-dir"
+        foreign_dir.mkdir()
+        foreign_note = foreign_dir / "note.txt"
+        foreign_note.write_bytes(b"foreign note\n")
+        os.chmod(foreign_note, 0o600)
+        settings = base / "config" / "coinpaper-wayland" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "language": "ru",
+                    "autostart": True,
+                    "defaults": {
+                        "scene": "Landscape",
+                        "symbol": "ETH",
+                        "period": "7D",
+                        "city": "London",
+                    },
+                    "monitors": {
+                        "HDMI-A-1": {
+                            "scene": "Blueprint",
+                            "symbol": "SOL",
+                            "period": "1H",
+                            "city": "Moscow",
+                        }
+                    },
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        os.chmod(settings, 0o600)
+        cache_file = (
+            base / "cache" / "coinpaper-wayland" / "btc-24h.json"
+        )
+        cache_file.parent.mkdir(parents=True)
+        cache_file.write_bytes(b'{"cached":true}\n')
+        user_configs = [settings, cache_file]
+        for relative, data in (
+            ("config/sway/config", b"# sway\nexec swaybg\n"),
+            ("config/hypr/hyprland.conf", b"# hypr\nexec-once = waybar\n"),
+            ("config/niri/config.kdl", b"// niri\n"),
+        ):
+            path = base / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            os.chmod(path, 0o640)
+            user_configs.append(path)
+        user_snapshots = self.snapshot_paths(user_configs)
+        foreign_snapshots = self.snapshot_paths(
+            [foreign_file, foreign_note]
+        )
+        result = self.run_update(env)
+        self.assertEqual(
+            result.returncode, 0, result.stderr + result.stdout
+        )
+        self.assertIn(
+            f"Updated coinpaper-wayland w5.2 -> {KIT_VERSION}",
+            result.stdout,
+        )
+        self.assertIn("were preserved", result.stdout)
+        manifest = json.loads(
+            (install_dir / "manifest.json").read_text(encoding="utf-8")
+        )
+        metadata = json.loads(
+            (install_dir / "install.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["kit_version"], KIT_VERSION)
+        self.assertEqual(metadata["kit_version"], KIT_VERSION)
+        self.assertEqual(metadata["python"], old_metadata["python"])
+        self.assertFalse((install_dir / "legacy-marker.txt").exists())
+        self.assertTrue(
+            (install_dir / "coinpaper_wayland" / "check_core.py").is_file()
+        )
+        self.assertEqual(
+            (install_dir / "launch.py").read_bytes(),
+            (self.new_kit / "launch.py").read_bytes(),
+        )
+        self.assertEqual(os.readlink(launcher), launcher_target)
+        self.assert_paths_preserved(user_snapshots)
+        self.assert_paths_preserved(foreign_snapshots)
+        self.assertEqual(
+            list(install_dir.rglob("*.tmp")), []
+        )
+        process, status = self.launch_installed(env, launcher)
+        try:
+            self.assertEqual(status["pid"], process.pid)
+            self.assertIsNone(status["settings_error"])
+        finally:
+            self.stop_installed(process, env, launcher)
+        self.assert_paths_preserved(user_snapshots)
+
+    def test_update_rolls_back_partial_failure(self) -> None:
+        base = self.root / "update-rollback"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install_old(env)
+        launcher = (
+            Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
+        )
+        launcher_target = os.readlink(launcher)
+        foreign = install_dir / "foreign.txt"
+        foreign.write_bytes(b"keep foreign\n")
+        os.chmod(foreign, 0o640)
+        settings = base / "config" / "coinpaper-wayland" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_bytes(b'{"version":1,"language":"en"}\n')
+        user_snapshot = self.snapshot_paths([settings, foreign])
+        old_snapshot = _file_snapshot(install_dir)
+        real_write = installer._write_file_atomic
+        calls = {"count": 0}
+
+        def flaky_write(target, data, mode):
+            calls["count"] += 1
+            if calls["count"] == 3:
+                raise OSError("simulated update write failure")
+            return real_write(target, data, mode)
+
+        with patch.object(
+            installer,
+            "_write_file_atomic",
+            side_effect=flaky_write,
+        ):
+            with self.assertRaises(OSError) as raised:
+                installer.update_kit(
+                    self.new_kit,
+                    env=env,
+                    output=lambda message: None,
+                )
+        self.assertIn(
+            "simulated update write failure", str(raised.exception)
+        )
+        self.assertEqual(_file_snapshot(install_dir), old_snapshot)
+        self.assert_paths_preserved(user_snapshot)
+        self.assertEqual(os.readlink(launcher), launcher_target)
+        self.assertEqual(list(install_dir.rglob("*.tmp")), [])
+
+    def test_update_reports_incomplete_rollback(self) -> None:
+        base = self.root / "update-rollback-failure"
+        base.mkdir()
+        env = self.base_env(base)
+        install_dir = self.install_old(env)
+        settings = base / "config" / "coinpaper-wayland" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_bytes(b'{"version":1}\n')
+        user_snapshot = self.snapshot_paths([settings])
+        real_write = installer._write_file_atomic
+        calls = {"count": 0}
+
+        def failing_write(target, data, mode):
+            calls["count"] += 1
+            if calls["count"] == 3:
+                raise OSError("update write failed")
+            if calls["count"] >= 4:
+                raise OSError("rollback write failed")
+            return real_write(target, data, mode)
+
+        with patch.object(
+            installer,
+            "_write_file_atomic",
+            side_effect=failing_write,
+        ):
+            with self.assertRaises(installer.InstallError) as raised:
+                installer.update_kit(
+                    self.new_kit,
+                    env=env,
+                    output=lambda message: None,
+                )
+        message = str(raised.exception)
+        self.assertIn("update write failed", message)
+        self.assertIn("incomplete rollback", message)
+        self.assertIn("rollback write failed", message)
+        self.assert_paths_preserved(user_snapshot)
+        self.assertTrue((install_dir / "manifest.json").is_file())
+
+    def test_update_refuses_foreign_install_and_running_instance(
+        self,
+    ) -> None:
+        base_foreign = self.root / "foreign-install"
+        base_foreign.mkdir()
+        env_foreign = self.base_env(base_foreign)
+        install_dir = (
+            Path(env_foreign["XDG_DATA_HOME"]) / "coinpaper-wayland"
+        )
+        install_dir.mkdir(parents=True)
+        sentinel = install_dir / "keep.txt"
+        sentinel.write_bytes(b"foreign data\n")
+        (install_dir / "manifest.json").write_text(
+            "{}\n", encoding="utf-8"
+        )
+        before_foreign = _file_snapshot(install_dir)
+        result = self.run_update(env_foreign)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("existing installation", result.stderr.lower())
+        self.assertEqual(_file_snapshot(install_dir), before_foreign)
+        self.assertFalse(
+            (
+                Path(env_foreign["HOME"])
+                / ".local"
+                / "bin"
+                / "coinpaper-wayland"
+            ).exists()
+        )
+
+        base_running = self.root / "running-update"
+        base_running.mkdir()
+        env_running = self.base_env(base_running)
+        running_dir = self.install_old(env_running)
+        launcher = (
+            Path(env_running["HOME"])
+            / ".local"
+            / "bin"
+            / "coinpaper-wayland"
+        )
+        old_snapshot = _file_snapshot(running_dir)
+        process, status = self.launch_installed(
+            env_running, launcher
+        )
+        try:
+            self.assertEqual(status["pid"], process.pid)
+            result = self.run_update(env_running)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("running", result.stderr.lower())
+            self.assertEqual(_file_snapshot(running_dir), old_snapshot)
+            probe = subprocess.run(
+                [str(launcher), "status"],
+                cwd=env_running["XDG_DATA_HOME"],
+                env=env_running,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            self.assertEqual(
+                json.loads(probe.stdout)["pid"], process.pid
+            )
+        finally:
+            self.stop_installed(process, env_running, launcher)
+
+
+if __name__ == "__main__":
+    unittest.main()
