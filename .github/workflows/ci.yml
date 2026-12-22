@@ -65,7 +65,7 @@ jobs:
           pacman -Syu --noconfirm
           pacman -S --noconfirm --needed \
             git python pyside6 qt6-base qt6-declarative qt6-wayland \
-            layer-shell-qt gcc pkgconf binutils unzip sqlite grep
+            layer-shell-qt gcc pkgconf binutils unzip sqlite grep ttf-dejavu
       - name: Verify Qt 6.12, Qt_6.12 symbol and Layer Shell Qt
         run: |
           set -euo pipefail
