@@ -1,16 +1,10 @@
 # Changelog
 
-All notable changes to Coinpaper Wayland are recorded here. Versions follow
-semantic versioning; this is the initial pre-release (`0.1.0-alpha.1`) local
-release candidate. The bundled Core pin is stated separately for each release.
+Each release lists its bundled Core version.
 
 ## 0.1.0-alpha.1 - 2026-12-23
 
-Initial local release candidate of the Coinpaper Wayland live wallpaper
-edition, updated with stable Core v0.1.2. The version remains
-`0.1.0-alpha.1` because no public release has been made yet. It is not yet
-published or tagged; the previous verified candidate kit was preserved
-separately with its checksum.
+First public alpha of Coinpaper Wayland with Core v0.1.2.
 
 ### Added
 

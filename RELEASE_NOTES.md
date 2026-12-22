@@ -1,16 +1,13 @@
 # Coinpaper Wayland 0.1.0-alpha.1
 
-**Local release candidate — not yet published or tagged.**
+**First public alpha.**
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
 compositors built on Coinpaper Core `v0.1.2`
 (`af48175f0d02fae0867d53dc2e4ab3c4b021fa3d`). This first alpha packages the
 renderer, five Core scenes, per-monitor settings, shared quote channels,
 optional tray and compositor autostart, and the verified standalone
-installation/update/uninstallation workflow. The version remains
-`0.1.0-alpha.1` because there has been no public release yet; the earlier local
-candidate kit was preserved separately with its checksum, and a new kit was
-rebuilt reproducibly from the final local commit.
+installation/update/uninstallation workflow.
 
 ## Release artifacts
 

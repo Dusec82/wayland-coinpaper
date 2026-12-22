@@ -1,6 +1,6 @@
 # Coinpaper Wayland quick start
 
-This is a short guide for the `0.1.0-alpha.1` release candidate. It is an
+This is a short guide for the `0.1.0-alpha.1` release. It is an
 alpha: see [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 
 ## Requirements
