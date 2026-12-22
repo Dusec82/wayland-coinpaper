@@ -4,7 +4,7 @@
 
 Support Hyprland, Sway and Niri independently of Omarchy, Plasma and Quickshell. The first prototype must allow a future GNOME Shell adapter to reuse the renderer. The extension itself is out of scope.
 
-- [Coinpaper Core](https://github.com/Dusec82/coinpaper-core) owns scenes, shaders, quotes and astronomy. The current runtime pin is stable `v0.1.1` against `ae8b8e7effbec711a03c431a464a0f8deeaec0cd`; accepted W3 kits remain pinned to `v0.1.0` (`923214f2616c45e850d37b888d596a8f38abae88`) for reproducibility. Verify the tag and full SHA; export runtime.txt files from Git objects and keep them intact. See Demo.qml, tests/Preview.qml and tests/gallery.py for sample inputs.
+- [Coinpaper Core](https://github.com/Dusec82/coinpaper-core) owns scenes, shaders, quotes and astronomy. The current runtime pin is stable `v0.1.2` against `af48175f0d02fae0867d53dc2e4ab3c4b021fa3d`; accepted W3 kits remain pinned to `v0.1.0` (`923214f2616c45e850d37b888d596a8f38abae88`) for reproducibility. Verify the tag and full SHA; export runtime.txt files from Git objects and keep them intact. See Demo.qml, tests/Preview.qml and tests/gallery.py for sample inputs.
 - The renderer owns timing, Stage.qml and animation. It accepts scene settings, data, time, size and scale. Support resize, pause, resume and shutdown. Expose frames or a render target without requiring CPU readback on every frame.
 - The output adapter owns display discovery, lifecycle and presentation. Keep compositor and Layer Shell dependencies here. Adding another adapter must leave Core and the renderer unchanged.
 - The edition owns its preferences and cache, bundles a verified Core and has an independent version.

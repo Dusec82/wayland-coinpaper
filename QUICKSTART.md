@@ -19,6 +19,15 @@ alpha: see [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 - No root, system package modification or network connection is required for
   installation, update or uninstallation.
 
+The kit bundles Coinpaper Core `v0.1.2`
+(`af48175f0d02fae0867d53dc2e4ab3c4b021fa3d`). Hardware checks on Hyprland with
+Intel i915 covered laptop eDP-1 1920×1080 at 125% and external HDMI-A-1 3840×2160
+at 200%, independent scenes/currencies/assets/periods, real quotes, the system tray in the previous
+run, a compact floating settings window, saving settings for a paused monitor
+and applying them after resume, and Landscape 4K IPC (610 successful requests
+without timeouts, maximum 339.64 ms in the last run). The final rebuilt kit was
+verified only in isolation.
+
 ## Verify and install
 
 ```sh
@@ -105,9 +114,17 @@ modified or foreign files are preserved and reported; a repeated run is safe.
 
 ## Limitations and troubleshooting
 
-- Niri has not been verified in a Niri session; Sway was verified only in
-  isolation; Hyprland hardware checks cover W3.1 only. See
-  [COMPATIBILITY.md](COMPATIBILITY.md).
+- Risk of mutual wallpaper overlap when Coinpaper Wayland and Coinpaper Omarchy
+  run at the same time; use one wallpaper service at a time.
+- Niri and Sway have no hardware verification: Sway was verified only in
+  isolated headless sessions, and Niri has no runtime session checks. Hyprland
+  was hardware-checked on Intel i915 at 125% and 200%, but 175% scaling, real
+  login/reboot with autostart, clean-machine installation and long-duration
+  desktop load remain unverified.
+- Native Layer Shell helper compatibility is limited to Linux `x86_64`, the
+  `Qt_6.12` symbol in `libQt6Core.so.6` and
+  `libLayerShellQtInterface.so.6`; preflight loads the helper but does not
+  create a live Wayland surface. See [COMPATIBILITY.md](COMPATIBILITY.md).
 - If installation or update fails, read the diagnostic: it names the selected
   Python, PySide6/Qt versions and the missing library, symbol or helper path.
   The previous installation remains untouched on a failed preflight/update.

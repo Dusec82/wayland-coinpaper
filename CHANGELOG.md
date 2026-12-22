@@ -4,10 +4,13 @@ All notable changes to Coinpaper Wayland are recorded here. Versions follow
 semantic versioning; this is the initial pre-release (`0.1.0-alpha.1`) local
 release candidate. The bundled Core pin is stated separately for each release.
 
-## 0.1.0-alpha.1 - 2026-12-21
+## 0.1.0-alpha.1 - 2026-12-23
 
 Initial local release candidate of the Coinpaper Wayland live wallpaper
-edition. It is not yet published or tagged.
+edition, updated with stable Core v0.1.2. The version remains
+`0.1.0-alpha.1` because no public release has been made yet. It is not yet
+published or tagged; the previous verified candidate kit was preserved
+separately with its checksum.
 
 ### Added
 
@@ -25,40 +28,72 @@ edition. It is not yet published or tagged.
 - Layer Shell presentation on the `bottom` layer through a small native
   helper, with click-through input handling, per-screen geometry and explicit
   helper preparation.
-- Reproducible standalone installation kit for Core `v0.1.1` with user-level
+- Reproducible standalone installation kit for Core `v0.1.2` with user-level
   install, transactional update and rollback, safe uninstallation, runtime
   dependency compatibility preflight, bundled Core provenance verification and
   bilingual documentation.
 - MIT project license, third-party/dependency notices, release notes, user
   quick-start guides and a compatibility matrix.
+- W5.10 compact floating settings window with paused-monitor save notice and
+  distinct IPC timeout diagnostics, plus W5.11 documentation of hardware
+  results, known limitations and the separation of previous hardware runs,
+  the new-Core check and the final-kit isolated verification.
 
 ### Changed
 
-- The release kit version is now `0.1.0-alpha.1`; the archive is
+- The release kit version stays `0.1.0-alpha.1`; the archive is
   `coinpaper-wayland-install-0.1.0-alpha.1.zip` with a separate `.sha256`.
-- The bundled Core remains pinned to stable `v0.1.1`
-  (`ae8b8e7effbec711a03c431a464a0f8deeaec0cd`). Accepted W3 live kits remain
-  pinned to `v0.1.0`.
+- The bundled Core is pinned to stable `v0.1.2`
+  (`af48175f0d02fae0867d53dc2e4ab3c4b021fa3d`): all 27 runtime files are
+  verified against `core.lock`, Core sources are not modified, and accepted W3
+  live kits remain pinned to `v0.1.0`.
+- Core 0.1.2 scales Landscape cloud geometry directly and samples sky
+  position/lighting at most every five seconds except on clock rollback,
+  reducing full-screen Landscape repaint cost at 4K; the quotes client
+  identifies itself as `Coinpaper-Core/0.1.2`.
+- The local release candidate kit was rebuilt reproducibly from the final local
+  commit (two identical builds with SHA-256), while the previous verified kit
+  was preserved separately with its checksum.
 
 ### Verified
 
-- Isolated W1–W2 checks in Xvfb and Sway headless/pixman with software OpenGL.
-- W3 Sway scaling, multi-output, hotplug, simulated sleep and synthetic
-  background coexistence; W3.1 Hyprland hardware check on two physical
-  displays (HDMI reconnect, 125/150/200% scaling, sleep/wake, layer order).
-- W4 features and load measurements in isolation; W5.1–W5.7 targeted
-  installation, update, rollback, uninstall, licensing and release-kit checks.
-- Deterministic rebuild of the release ZIP and SHA-256 verification; targeted
-  install, update from the previous kit and uninstall checks in isolated
-  `bwrap` profiles.
+- Hardware (Hyprland, Intel i915):
+  - Previous runs: W3.1 on Core `v0.1.0` kits (two physical displays, HDMI
+    reconnect, 125/150/200% scaling, sleep/wake, layer order) and alpha1-01 on
+    Core `v0.1.1` (laptop eDP-1 1920×1080 at 125%, external HDMI-A-1
+    3840×2160 at 200%, independent scenes/currencies/assets/periods, real quotes, system tray, paused-monitor
+    settings applied after resume; autostart toggle without a real login).
+  - New-Core check (Core `af48175` / `v0.1.2`, Wayland `4af350c` runtime from
+    Git, temporary profile without installation or tray): Blueprint ETH 7D on
+    laptop eDP-1 1920×1080 at 125% and Landscape SOL 1H Moscow on external
+    HDMI-A-1 3840×2160 at 200%, real quotes, compact floating settings window 369×253, saving a
+    paused monitor and applying after resume, Landscape 4K optimization with
+    610 successful IPC requests without timeouts and maximum registered latency
+    339.64 ms in the last run (IPC timing, not frame latency).
+- Isolated checks: Core `v0.1.2` provenance for all 27 files, full automated
+  test suite, clean installation from the new ZIP, update from the preserved
+  previous kit with settings preserved, uninstallation, and an isolated Sway
+  data/display check. The final kit itself was not hardware-tested.
+- Earlier isolated W1–W2 Xvfb/Sway checks, W3 Sway scaling/multi-output/hotplug/
+  simulated-sleep/coexistence checks, W4 features and load measurements, and
+  W5.1–W5.7 targeted installation, update, rollback, uninstall, licensing and
+  release-kit checks remain historical records.
 
 ### Limitations
 
-- Niri was not verified in a real or isolated Niri session.
-- Sway was verified in isolated headless sessions only, not on physical
-  hardware; Hyprland W3.1 hardware checks did not cover W4 live features,
-  the tray, autostart login or 175% scaling.
-- Physical GPU rendering/desktop performance, clean-machine/other-distribution
-  installation, live exchange feeds, live tray panels and real login autostart
-  remain unverified. See [COMPATIBILITY.md](COMPATIBILITY.md) and the Known
-  limitations section in the README.
+- Risk of mutual wallpaper overlap when Coinpaper Wayland and Coinpaper Omarchy
+  run at the same time; use one wallpaper service at a time.
+- No hardware verification of Niri or Sway; Sway is covered only by isolated
+  headless/pixman checks and Niri only by unit/config logic.
+- 175% scaling on Hyprland was not verified on hardware (only in isolated
+  Sway).
+- A real login/reboot with autostart enabled was not verified.
+- Native Layer Shell helper and Qt compatibility is limited to Linux `x86_64`,
+  the `Qt_6.12` symbol in `libQt6Core.so.6` and
+  `libLayerShellQtInterface.so.6`; W5.5 preflight loads the helper but does not
+  create a live Wayland surface, and other distributions or Qt/LayerShellQt
+  versions remain unverified.
+- The final installation kit was verified only in isolation; clean-machine and
+  other-distribution installation, long-running network recovery and
+  long-duration performance remain unverified. See [COMPATIBILITY.md](COMPATIBILITY.md)
+  and the W5.11 known limitations in the README.

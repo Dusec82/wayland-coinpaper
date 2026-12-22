@@ -32,9 +32,9 @@ CORE_REPO = PROJECT_ROOT.parent / "coinpaper-core"
 
 class CorePinTests(unittest.TestCase):
     def test_current_core_pin(self) -> None:
-        self.assertEqual(CORE_TAG, "v0.1.1")
+        self.assertEqual(CORE_TAG, "v0.1.2")
         self.assertEqual(
-            CORE_COMMIT, "ae8b8e7effbec711a03c431a464a0f8deeaec0cd"
+            CORE_COMMIT, "af48175f0d02fae0867d53dc2e4ab3c4b021fa3d"
         )
 
     def test_w3_kits_stay_on_qualified_core(self) -> None:
@@ -366,7 +366,7 @@ class CoreExportTests(unittest.TestCase):
             export_core(
                 CORE_REPO,
                 self.root / "wrong-commit-export",
-                tag="v0.1.1",
+                tag="v0.1.2",
                 commit=W3_CORE_COMMIT,
                 lock_path=lock_path,
             )

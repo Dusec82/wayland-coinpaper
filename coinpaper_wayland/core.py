@@ -18,8 +18,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CORE_LOCK_PATH = PROJECT_ROOT / "core.lock"
 
 # Current Core pin for the renderer and W4 checks.
-CORE_TAG = "v0.1.1"
-CORE_COMMIT = "ae8b8e7effbec711a03c431a464a0f8deeaec0cd"
+CORE_TAG = "v0.1.2"
+CORE_COMMIT = "af48175f0d02fae0867d53dc2e4ab3c4b021fa3d"
 # Accepted W3 kits and live runs remain reproducible on the qualified Core.
 W3_CORE_TAG = "v0.1.0"
 W3_CORE_COMMIT = "923214f2616c45e850d37b888d596a8f38abae88"

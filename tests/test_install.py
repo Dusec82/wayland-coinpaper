@@ -205,7 +205,7 @@ class InstallKitTests(unittest.TestCase):
         )
         kit = self.extract_kit(self.root / "repro-extract")
         manifest = verify_kit(kit)
-        self.assertEqual(manifest["core"]["tag"], "v0.1.1")
+        self.assertEqual(manifest["core"]["tag"], "v0.1.2")
         self.assertEqual(manifest["core"]["files"], 27)
         self.assertEqual(
             (kit / "LICENSE").read_bytes(),
@@ -304,7 +304,7 @@ class InstallKitTests(unittest.TestCase):
         self.assertEqual(
             installed.returncode, 0, installed.stderr + installed.stdout
         )
-        self.assertIn("Bundled Core v0.1.1", installed.stdout)
+        self.assertIn("Bundled Core v0.1.2", installed.stdout)
         self.assertIn("was not modified", installed.stdout)
         self.assertIn(
             "Layer Shell helper loaded by selected Python",
@@ -342,7 +342,7 @@ class InstallKitTests(unittest.TestCase):
             (install_dir / "install.json").read_text(encoding="utf-8")
         )
         self.assertEqual(metadata["kit_version"], KIT_VERSION)
-        self.assertEqual(metadata["core"]["tag"], "v0.1.1")
+        self.assertEqual(metadata["core"]["tag"], "v0.1.2")
         self.assertFalse(
             (Path(env["XDG_DATA_HOME"]) / "coinpaper-core").exists()
         )

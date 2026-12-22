@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "tag": "v0.1.1",
-  "commit": "ae8b8e7effbec711a03c431a464a0f8deeaec0cd",
+  "tag": "v0.1.2",
+  "commit": "af48175f0d02fae0867d53dc2e4ab3c4b021fa3d",
   "licenses": [
     "LICENSE",
     "ORIGIN.md",
@@ -54,8 +54,8 @@
     {
       "path": "LandscapeLayers.qml",
       "mode": "100644",
-      "size": 3694,
-      "sha256": "e2558a04671d4fce907c35348999724794b7f258e01843653798de26a122de1e"
+      "size": 4147,
+      "sha256": "ba729bccb285f363acaa087a0d6792aded8f0c4e0f5e8a6fe781f30f3362e178"
     },
     {
       "path": "Market.js",
@@ -84,8 +84,8 @@
     {
       "path": "Sky.js",
       "mode": "100644",
-      "size": 6886,
-      "sha256": "5fb7d0b77b04894c7c86fac403511ceca7574e649c6251ff8a9c6c19267df4c6"
+      "size": 6997,
+      "sha256": "b4313f7a24016649a0c3a6169328a5dd64f41d51a1eaf10e6844bfbcfbe684a3"
     },
     {
       "path": "Stage.qml",
@@ -163,7 +163,7 @@
       "path": "scripts/quotes.py",
       "mode": "100644",
       "size": 9888,
-      "sha256": "a39517e9e6cc3e074c611905f9123bfe8339a82dbba48cc6d6920dc95ff29534"
+      "sha256": "dc29b77c072a2e4383184de0e2b02c3571346202c51f054375761eb7d318ae25"
     },
     {
       "path": "tools/build_cities.py",
