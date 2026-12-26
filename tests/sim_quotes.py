@@ -92,7 +92,9 @@ def make_rows(
 def fake_request_json(quotes, control: dict, symbol: str, period: str, now: int):
     exchanges = control.get("exchanges", {})
 
-    def request(url: str, timeout: int = 5):
+    # Core 0.1.3+ may pass offsets for HTTP clock evidence; simulated
+    # responses carry no HTTP headers, so there is nothing to record.
+    def request(url: str, timeout: int = 5, offsets=None):
         if "api.exchange.coinbase.com" in url:
             exchange = "Coinbase"
             parsed = urlparse(url)

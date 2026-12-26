@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -576,6 +577,36 @@ finally:
             self.assertEqual(second.snapshot("BTC", "24H")["end"], BASE_TIME)
         finally:
             second.close()
+
+    def test_simulator_accepts_optional_core_offsets(self) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "sim_quotes_offsets", SIM_SCRIPT
+        )
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        class QuotesStub:
+            @staticmethod
+            def window(period, exchange):
+                return 300, 288
+
+        request = module.fake_request_json(
+            QuotesStub(),
+            {"exchanges": {"Coinbase": "ok"}},
+            "BTC",
+            "24H",
+            BASE_TIME,
+        )
+        url = (
+            "https://api.exchange.coinbase.com/products/BTC-USD/"
+            "candles?granularity=300"
+        )
+        self.assertEqual(len(request(url, timeout=5)), 288)
+        self.assertEqual(
+            len(request(url, timeout=8, offsets=[])), 288
+        )
 
 if __name__ == "__main__":
     unittest.main()
