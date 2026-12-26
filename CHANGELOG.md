@@ -13,9 +13,11 @@ was created.
 
 - Localized clock-skew hint when all exchange clocks agree within a minute and differ from local time by at least five minutes (Core exit code 3): `QuoteService` emits
   the `clock_skew` status, `DisplaySession`/`RenderEngine` pass it to the
-  existing no-quotes overlay, and the overlay shows `NO QUOTES AVAILABLE` plus
-  `CHECK THE SYSTEM DATE AND TIME` (English) or `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА
-  КОМПЬЮТЕРЕ` (Russian) according to the settings language. Cache, retry
+  existing no-quotes overlay; loading and unavailable messages and the clock
+  hint are localized in English/Russian (`LOADING QUOTES...` / `ЗАГРУЗКА
+  КОТИРОВОК...`, `NO QUOTES AVAILABLE` / `НЕТ КОТИРОВОК`, `CHECK THE SYSTEM
+  DATE AND TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`) and update live
+  when the settings language changes. Cache, retry
   schedule, independent monitors and recovery after a successful refresh are
   preserved.
 - Regression coverage for exit code 3 status/replay, cache preservation,

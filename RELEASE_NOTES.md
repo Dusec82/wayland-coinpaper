@@ -75,9 +75,10 @@ See [COMPATIBILITY.md](COMPATIBILITY.md) and
 - **Niri:** no hardware check and no real or isolated Niri session; only
   unit/config logic is covered.
 - **Clock hint:** when no valid quote is shown and Core reports exit code 3,
-  the no-quotes overlay shows the localized hint `CHECK THE SYSTEM DATE AND
-  TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`; an already displayed quote
-  keeps its graph. HTTP 4xx/5xx and TLS failures provide no clock samples,
+  the overlay messages and hint are localized (`LOADING QUOTES...` / `ЗАГРУЗКА
+  КОТИРОВОК...`, `NO QUOTES AVAILABLE` / `НЕТ КОТИРОВОК`, `CHECK THE SYSTEM
+  DATE AND TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`); an already
+  displayed quote keeps its graph. HTTP 4xx/5xx and TLS failures provide no clock samples,
   missing `Age` counts as zero, and concurrent waiters keep the generic error.
 
 The current local candidate kit with Core `v0.1.3` was built reproducibly

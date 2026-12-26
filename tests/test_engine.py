@@ -61,6 +61,13 @@ class EngineTests(unittest.TestCase):
         )
         overlay = engine._host.findChild(QObject, "dataOverlayText")
         self.assertIsNotNone(overlay)
+        self.assertEqual(
+            overlay.property("text"), "ЗАГРУЗКА КОТИРОВОК..."
+        )
+
+        engine.clear_data("unavailable")
+        self.app.processEvents()
+        self.assertEqual(overlay.property("text"), "НЕТ КОТИРОВОК")
 
         engine.clear_data("clock_skew")
         self.app.processEvents()
@@ -71,7 +78,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(state["clock_hint"], CLOCK_HINTS["ru"])
         self.assertEqual(
             overlay.property("text"),
-            "NO QUOTES AVAILABLE\n" + CLOCK_HINTS["ru"],
+            "НЕТ КОТИРОВОК\n" + CLOCK_HINTS["ru"],
         )
 
         engine.set_language("en")
@@ -88,6 +95,14 @@ class EngineTests(unittest.TestCase):
         engine.clear_data("loading")
         self.app.processEvents()
         self.assertEqual(overlay.property("text"), "LOADING QUOTES...")
+        engine.set_language("ru")
+        self.app.processEvents()
+        self.assertEqual(
+            overlay.property("text"), "ЗАГРУЗКА КОТИРОВОК..."
+        )
+        engine.clear_data("unavailable")
+        self.app.processEvents()
+        self.assertEqual(overlay.property("text"), "НЕТ КОТИРОВОК")
 
         engine.set_data(
             FIXTURE_PATH.read_text(encoding="utf-8"),

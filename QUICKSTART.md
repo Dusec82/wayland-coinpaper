@@ -30,8 +30,9 @@ without timeouts, maximum 339.64 ms in the last run). The current Core `v0.1.3` 
 When no valid quote is available and Core exits with code 3 (at least two
 exchange HTTP clocks agree within a minute and indicate a system-time offset of
 at least five minutes), the
-no-quotes overlay shows the localized hint `CHECK THE SYSTEM DATE AND TIME`
-or `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`; correct the system date/time and
+overlay messages and hint are localized (`LOADING QUOTES...` / `ЗАГРУЗКА
+КОТИРОВОК...`, `NO QUOTES AVAILABLE` / `НЕТ КОТИРОВОК`, `CHECK THE SYSTEM
+DATE AND TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`); correct the system date/time and
 the next refresh recovers normally. Cache and retry behavior are preserved;
 an already displayed quote keeps its graph.
 

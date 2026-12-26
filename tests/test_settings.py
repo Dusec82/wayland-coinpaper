@@ -732,10 +732,26 @@ class SettingsTests(unittest.TestCase):
                 engine.state()["clock_hint"],
                 "ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ",
             )
+            self.assertEqual(
+                engine._host.property("loadingText"),
+                "ЗАГРУЗКА КОТИРОВОК...",
+            )
+            self.assertEqual(
+                engine._host.property("noQuotesText"),
+                "НЕТ КОТИРОВОК",
+            )
             runtime._settings_saved(Settings(language="en"))
             self.assertEqual(
                 engine.state()["clock_hint"],
                 "CHECK THE SYSTEM DATE AND TIME",
+            )
+            self.assertEqual(
+                engine._host.property("loadingText"),
+                "LOADING QUOTES...",
+            )
+            self.assertEqual(
+                engine._host.property("noQuotesText"),
+                "NO QUOTES AVAILABLE",
             )
         finally:
             runtime.close()

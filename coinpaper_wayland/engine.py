@@ -15,9 +15,21 @@ from PySide6.QtQuick import QQuickView
 
 HOST_QML = Path(__file__).resolve().parent / "qml" / "EngineHost.qml"
 SCENES = ("Aurora", "Landscape", "Zen", "Terminal", "Blueprint")
+OVERLAY_TEXTS = {
+    "en": {
+        "loading": "LOADING QUOTES...",
+        "unavailable": "NO QUOTES AVAILABLE",
+        "clock_hint": "CHECK THE SYSTEM DATE AND TIME",
+    },
+    "ru": {
+        "loading": "ЗАГРУЗКА КОТИРОВОК...",
+        "unavailable": "НЕТ КОТИРОВОК",
+        "clock_hint": "ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ",
+    },
+}
 CLOCK_HINTS = {
-    "en": "CHECK THE SYSTEM DATE AND TIME",
-    "ru": "ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ",
+    language: texts["clock_hint"]
+    for language, texts in OVERLAY_TEXTS.items()
 }
 DATA_STATUSES = ("loading", "unavailable", "clock_skew")
 
@@ -131,9 +143,7 @@ class RenderEngine:
             if self._host is None:
                 raise RuntimeError("Engine host has no root item")
             self._host.setProperty("dataState", self._data_state)
-            self._host.setProperty(
-                "clockHint", CLOCK_HINTS[self._language]
-            )
+            self._apply_language_texts()
 
             self._host.setProperty("logicalWidth", self._width)
             self._host.setProperty("logicalHeight", self._height)
@@ -244,13 +254,21 @@ class RenderEngine:
         self._stage.setProperty("city", validated)
 
     def set_language(self, language: str) -> None:
-        """Switch the localized clock-skew hint language."""
+        """Switch the localized overlay and clock-hint language."""
         self._require_active()
         validated = validate_language(language)
         self._language = validated
+        self._apply_language_texts()
+
+    def _apply_language_texts(self) -> None:
         if self._host is not None:
+            texts = OVERLAY_TEXTS[self._language]
+            self._host.setProperty("loadingText", texts["loading"])
             self._host.setProperty(
-                "clockHint", CLOCK_HINTS[validated]
+                "noQuotesText", texts["unavailable"]
+            )
+            self._host.setProperty(
+                "clockHint", texts["clock_hint"]
             )
 
     def set_data(self, raw_json: str | dict[str, Any], *, symbol: str = "BTC",

@@ -7,12 +7,14 @@ Item {
     property real logicalWidth: 480
     property real logicalHeight: 270
     property real outputScale: 1
+    property string loadingText: "LOADING QUOTES..."
+    property string noQuotesText: "NO QUOTES AVAILABLE"
     property string clockHint: "CHECK THE SYSTEM DATE AND TIME"
     property string dataState: "loading"
     readonly property bool dataPending: dataState !== "ready"
     readonly property bool clockSkew: dataState === "clock_skew"
     readonly property string dataMessage: dataState === "loading"
-        ? "LOADING QUOTES..." : "NO QUOTES AVAILABLE"
+        ? loadingText : noQuotesText
     readonly property string dataText: dataMessage
         + (clockSkew ? "\n" + clockHint : "")
     readonly property int overlayTextSize: Math.max(
