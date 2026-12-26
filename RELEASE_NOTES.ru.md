@@ -1,8 +1,11 @@
-# Coinpaper Wayland 0.1.0-alpha.1
+# Coinpaper Wayland 0.1.0-alpha.2
 
-**Публичная альфа с тегом `v0.1.0-alpha.1` (`9f70608`) поставляется с Core `v0.1.2`.
-Текущий кандидат в develop для следующего выпуска сохраняет версию
-`0.1.0-alpha.1` до решения о следующей версии и интегрирует Core `v0.1.3`.**
+**Локальный релизный кандидат — ещё не опубликован и не помечен тегом.**
+
+Ранее опубликованный выпуск `0.1.0-alpha.1` (`9f70608`) остаётся на Core
+`v0.1.2` и не изменялся. Этот кандидат переводит Coinpaper Wayland на Core
+`v0.1.3` и включает локализованные строки оверлея и подсказку о системных
+часах.
 
 Coinpaper Wayland — самостоятельная редакция живых обоев для композиторов
 Wayland на основе Coinpaper Core `v0.1.3`
@@ -14,13 +17,13 @@ Wayland на основе Coinpaper Core `v0.1.3`
 
 ## Файлы выпуска
 
-- `coinpaper-wayland-install-0.1.0-alpha.1.zip`
-- `coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256`
+- `coinpaper-wayland-install-0.1.0-alpha.2.zip`
+- `coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256`
 
 Проверьте скачанный архив перед распаковкой:
 
 ```sh
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
 ```
 
 В архиве находятся пакет приложения, встроенный runtime Coinpaper Core
@@ -43,9 +46,9 @@ Qt 6.12), а системная библиотека Layer Shell Qt
 ```sh
 set -eu
 kit=$(mktemp -d)
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh"
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh"
 coinpaper-wayland run
 ```
 
@@ -87,9 +90,10 @@ Qt; до изменения файлов он проверяет совмест�
   отсутствующий `Age` считается нулевым, ожидающие процессы получают общую
   ошибку.
 
-Текущий локальный комплект-кандидат с Core `v0.1.3` воспроизводимо собран и
-проверен только в изоляции (происхождение, полный набор тестов, проверки W4.2
-в Sway и проверка комплекта); отдельный аппаратный прогон с Core `v0.1.3` и
+Комплект-кандидат `0.1.0-alpha.2` с Core `v0.1.3` воспроизводимо собран и
+проверен только в изоляции (происхождение, целевые проверки комплекта и
+тестов, чистая установка, обновление с `0.1.0-alpha.1` с сохранностью
+настроек, откат и удаление); отдельный аппаратный прогон с Core `v0.1.3` и
 новым комплектом не выполнялся. Опубликованный комплект `0.1.0-alpha.1` — это
 выпуск с Core `v0.1.2`.
 

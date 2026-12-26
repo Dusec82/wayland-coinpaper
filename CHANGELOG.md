@@ -2,24 +2,23 @@
 
 Each release lists its bundled Core version.
 
-## Unreleased — Core v0.1.3 integration (version remains 0.1.0-alpha.1)
+## 0.1.0-alpha.2 - 2026-12-26
 
-Current local develop candidate is pinned to stable Coinpaper Core `v0.1.3`
-(`342db601c44a591bc9317e9e8f745d26db7d3727`). The published `0.1.0-alpha.1`
-release (`9f70608`) remains on Core `v0.1.2`; no new Wayland tag or publication
-was created.
+Local release candidate of Coinpaper Wayland with stable Core v0.1.3. The
+previously published `0.1.0-alpha.1` release (`9f70608`) remains on Core
+`v0.1.2`; this candidate has not been published or tagged.
 
 ### Added
 
-- Localized clock-skew hint when all exchange clocks agree within a minute and differ from local time by at least five minutes (Core exit code 3): `QuoteService` emits
-  the `clock_skew` status, `DisplaySession`/`RenderEngine` pass it to the
-  existing no-quotes overlay; loading and unavailable messages and the clock
-  hint are localized in English/Russian (`LOADING QUOTES...` / `ЗАГРУЗКА
+- Localized clock-skew hint when all exchange clocks agree within a minute and
+  differ from local time by at least five minutes (Core exit code 3):
+  `QuoteService` emits the `clock_skew` status, `DisplaySession`/`RenderEngine`
+  pass it to the existing no-quotes overlay, and the overlay and loading
+  messages are localized in English/Russian (`LOADING QUOTES...` / `ЗАГРУЗКА
   КОТИРОВОК...`, `NO QUOTES AVAILABLE` / `НЕТ КОТИРОВОК`, `CHECK THE SYSTEM
   DATE AND TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`) and update live
-  when the settings language changes. Cache, retry
-  schedule, independent monitors and recovery after a successful refresh are
-  preserved.
+  when the settings language changes. Cache, retry schedule, independent
+  monitors and recovery after a successful refresh are preserved.
 - Regression coverage for exit code 3 status/replay, cache preservation,
   session state/language/restore, overlay localization live updates, runtime
   language propagation and southern-hemisphere Landscape orientation.
@@ -29,20 +28,28 @@ was created.
 ### Changed
 
 - `core.lock`, `coinpaper_wayland/core.py`, tests and GitHub Actions Core
-  checkout reference updated to `v0.1.3` (`342db60...`); all 27 runtime files
-  and licenses are verified, only runtime `Sky.js` and `scripts/quotes.py`
-  differ from `v0.1.2`, and Core sources are not modified. Accepted W3 kits
-  remain pinned to `v0.1.0`.
-- The local autonomous kit was rebuilt from the current develop tree in a
-  separate local output; previously accepted archives were left unchanged.
+  checkout reference use `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`);
+  all 27 runtime files and licenses are verified, only runtime `Sky.js` and
+  `scripts/quotes.py` differ from `v0.1.2`, and Core sources are not modified.
+  Accepted W3 kits remain pinned to `v0.1.0`.
+- The application and installation-kit version is `0.1.0-alpha.2` in
+  `delivery.KIT_VERSION` and `coinpaper_wayland.__version__`; the archive is
+  `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip` with a separate `.sha256`
+  and archive root `coinpaper-wayland-0.1.0-alpha.2/`. Previously accepted
+  archives, including the public `v0.1.0-alpha.1` kit, are unchanged.
+- Documentation on both languages, quick start, compatibility matrix, release
+  notes and manifest were updated for the new version and Core `v0.1.3`.
 
 ### Verified
 
 - Core `v0.1.3` provenance (27 files, four license/attribution files, W3
-  `v0.1.0` compatibility), full automated Wayland suite, isolated W4.2 Sway
-  checks and reproducible kit build/verification.
+  `v0.1.0` compatibility) and prior full Wayland suite on the integration
+  commit (`139` tests).
+- Reproducible autonomous kit build and manifest/SHA-256 verification.
+- Isolated clean install, update from the saved `0.1.0-alpha.1` kit with
+  settings/cache/config preservation, automatic rollback and uninstallation.
 - No new hardware, live exchange or public release checks were performed for
-  this integration.
+  this candidate.
 
 ### Limitations
 
@@ -52,8 +59,9 @@ was created.
   HTTP 4xx/5xx and TLS failures provide no samples, missing `Age` counts as
   zero, and concurrent waiters receive the generic failure even with an old
   cache. No extra network requests are made.
-- The local candidate still uses version `0.1.0-alpha.1`; the next Wayland
-  version is proposed separately.
+- The candidate is not hardware-tested; see [COMPATIBILITY.md](COMPATIBILITY.md)
+  for the remaining hardware limitations. `0.1.0-alpha.2` is local and
+  untagged until publication is approved.
 
 ## 0.1.0-alpha.1 - 2026-12-23
 

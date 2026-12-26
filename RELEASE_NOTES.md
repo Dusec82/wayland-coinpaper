@@ -1,8 +1,10 @@
-# Coinpaper Wayland 0.1.0-alpha.1
+# Coinpaper Wayland 0.1.0-alpha.2
 
-**Public alpha tag `v0.1.0-alpha.1` (`9f70608`) ships with Core `v0.1.2`. The
-current develop candidate for the next release keeps version `0.1.0-alpha.1`
-pending the next version decision and integrates Core `v0.1.3`.**
+**Local release candidate — not yet published or tagged.**
+
+The previously published `v0.1.0-alpha.1` release (`9f70608`) remains on Core
+`v0.1.2` and is unchanged. This candidate updates Coinpaper Wayland to Core
+`v0.1.3` and includes the localized overlay and system-clock hint.
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
 compositors built on Coinpaper Core `v0.1.3`
@@ -13,13 +15,13 @@ standalone installation/update/uninstallation workflow.
 
 ## Release artifacts
 
-- `coinpaper-wayland-install-0.1.0-alpha.1.zip`
-- `coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256`
+- `coinpaper-wayland-install-0.1.0-alpha.2.zip`
+- `coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256`
 
 Verify the downloaded archive before extracting:
 
 ```sh
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
 ```
 
 The archive contains the application package, the bundled Coinpaper Core
@@ -41,9 +43,9 @@ See [QUICKSTART.md](QUICKSTART.md) (English) or
 ```sh
 set -eu
 kit=$(mktemp -d)
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh"
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh"
 coinpaper-wayland run
 ```
 
@@ -81,10 +83,11 @@ See [COMPATIBILITY.md](COMPATIBILITY.md) and
   displayed quote keeps its graph. HTTP 4xx/5xx and TLS failures provide no clock samples,
   missing `Age` counts as zero, and concurrent waiters keep the generic error.
 
-The current local candidate kit with Core `v0.1.3` was built reproducibly
-and verified only in isolation (provenance, full tests, W4.2 Sway checks and
-kit checks); no separate hardware run was performed with Core `v0.1.3` or the
-new kit. The published `0.1.0-alpha.1` kit remains the Core `v0.1.2` release.
+The `0.1.0-alpha.2` candidate kit with Core `v0.1.3` was built reproducibly
+and verified only in isolation (provenance, targeted kit/tests, clean install,
+update from `0.1.0-alpha.1` with settings preserved, rollback and uninstall);
+no separate hardware run was performed with Core `v0.1.3` or the new kit. The
+published `0.1.0-alpha.1` kit remains the Core `v0.1.2` release.
 
 Known limitations: possible mutual overlap of wallpapers when Coinpaper
 Wayland and Coinpaper Omarchy run at the same time (use one wallpaper service

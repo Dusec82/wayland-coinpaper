@@ -1,6 +1,6 @@
 # Быстрый старт Coinpaper Wayland
 
-Краткое руководство для выпуска `0.1.0-alpha.1`. Это альфа: см.
+Краткое руководство для релизного кандидата `0.1.0-alpha.2`. Это альфа: см.
 [COMPATIBILITY.ru.md](COMPATIBILITY.ru.md) и ограничения ниже.
 
 ## Требования
@@ -20,7 +20,7 @@
 - Для установки, обновления и удаления не нужны root, изменение системных
   пакетов или сеть.
 
-Текущий локальный кандидат включает Coinpaper Core `v0.1.3`
+Релизный кандидат `0.1.0-alpha.2` включает Coinpaper Core `v0.1.3`
 (`342db601c44a591bc9317e9e8f745d26db7d3727`); опубликованный выпуск
 `0.1.0-alpha.1` остаётся на Core `v0.1.2`. Аппаратные проверки на Hyprland с
 Intel i915 охватили ноутбук eDP-1 1920×1080 при 125% и внешний HDMI-A-1 3840×2160
@@ -28,7 +28,7 @@ Intel i915 охватили ноутбук eDP-1 1920×1080 при 125% и вн�
 предыдущем прогоне, компактное плавающее окно настроек, сохранение настроек
 приостановленного монитора и их применение после возобновления, а также IPC
 Landscape на 4K (610 успешных запросов без тайм-аутов, максимум 339,64 мс в
-последнем прогоне). Текущий кандидат с Core `v0.1.3` проверен только в изоляции.
+последнем прогоне). Кандидат `0.1.0-alpha.2` проверен только в изоляции.
 Если действующей котировки нет и Core завершился с кодом 3 (не менее двух
 часов бирж по HTTP согласованы в пределах минуты и указывают расхождение
 системного времени не менее пяти минут), оверлей
@@ -43,9 +43,9 @@ DATE AND TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТ�
 ```sh
 set -eu
 kit=$(mktemp -d)
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh"
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh"
 ```
 
 При `set -eu` ошибка `sha256sum -c` или `unzip` немедленно останавливает
@@ -55,9 +55,9 @@ unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
 По умолчанию приложение ставится в `$XDG_DATA_HOME/coinpaper-wayland`
 (`~/.local/share/coinpaper-wayland`) и создаёт ссылку запуска
 `~/.local/bin/coinpaper-wayland`. Другой интерпретатор Python выбирается через
-`"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --python
+`"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh" --python
 /path/to/python`; версия выводится командой
-`"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --version`. До изменений
+`"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh" --version`. До изменений
 установщик проверяет комплект, выбранный Python/PySide6/Qt и загружает
 нативный помощник Layer Shell из комплекта.
 
@@ -89,11 +89,11 @@ coinpaper-wayland quit
 
 ```sh
 set -eu
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
 kit=$(mktemp -d)
-unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
+unzip coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
 coinpaper-wayland quit || true
-"$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --update
+"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh" --update
 ```
 
 Проверка контрольной суммы и распаковка должны завершиться успешно до
@@ -112,10 +112,10 @@ coinpaper-wayland quit || true
 ```sh
 set -eu
 kit=$(mktemp -d)
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.1/uninstall.sh"
-# или: "$kit/coinpaper-wayland-0.1.0-alpha.1/install.sh" --uninstall
+sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-alpha.2/uninstall.sh"
+# или: "$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh" --uninstall
 ```
 
 Удаляются только принадлежащие manifest Coinpaper файлы с совпадающими
@@ -140,9 +140,11 @@ unzip coinpaper-wayland-install-0.1.0-alpha.1.zip -d "$kit"
 - Подсказка о часах показывается только в оверлее отсутствия котировок и
   только если Core получил не менее двух согласованных оценок времени HTTP
   `Date`/`Age` из полученных ответов (все полученные оценки должны укладываться
-  в 60 секунд и расходиться с системным временем не менее чем на пять минут); ответы 4xx/5xx и сбои TLS оценок не дают, отсутствующий
-  `Age` считается нулевым, ожидающие процессы получают общую ошибку. Локальный
-  кандидат пока использует версию `0.1.0-alpha.1` до решения о следующей.
+  в 60 секунд и расходиться с системным временем не менее чем на пять минут);
+  ответы 4xx/5xx и сбои TLS оценок не дают, отсутствующий `Age` считается
+  нулевым, ожидающие процессы получают общую ошибку. Кандидат `0.1.0-alpha.2`
+  локальный и не помечен тегом до разрешения публикации; опубликованный
+  комплект `0.1.0-alpha.1` остаётся на Core `v0.1.2`.
 - При ошибке установки или обновления прочитайте диагностику: в ней указаны
   выбранный Python, версии PySide6/Qt и отсутствующая библиотека, символ или
   путь помощника. При неудачном preflight/обновлении действующая установка

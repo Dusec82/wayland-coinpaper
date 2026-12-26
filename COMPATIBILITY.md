@@ -1,6 +1,6 @@
 # Coinpaper Wayland compatibility matrix
 
-Release candidate `0.1.0-alpha.1` (updated 2026-12-26). This matrix records only
+Release candidate `0.1.0-alpha.2` (updated 2026-12-26). This matrix records only
 checks that were actually performed; isolated checks use the repository's
 temporary XDG profiles and never touch the active desktop. It separates the
 previous hardware runs, the hardware check with the new Core and the isolated
@@ -51,13 +51,14 @@ installation or the tray):
 Final installation kit and current candidate:
 
 - The published `0.1.0-alpha.1` kit (`9f70608`) uses Core `v0.1.2` and was
-  verified in isolation earlier. The current local develop candidate uses Core
+  verified in isolation earlier. The `0.1.0-alpha.2` release candidate uses Core
   `v0.1.3` and was verified only in isolation: Core provenance (27 files),
-  full automated test suite, isolated W4.2 Sway checks, southern Landscape
-  sky engine test and reproducible kit build/verification. No separate
-  hardware run was performed with Core `v0.1.3` or the new local kit; the
-  hardware results above apply to the previously tested runtime tree and
-  candidate.
+  earlier full automated test suite, isolated W4.2 Sway checks, southern
+  Landscape sky engine test, reproducible kit build/verification, clean
+  install, update from `0.1.0-alpha.1` with settings preserved, rollback and
+  uninstallation. No separate hardware run was performed with Core `v0.1.3` or
+  the new kit; the hardware results above apply to the previously tested
+  runtime tree and candidate.
 
 ## Binary kit requirements
 
@@ -100,8 +101,8 @@ below, which records compositor checks.
   indication. Core detects skew only from HTTP `Date`/`Age` of received
   responses (HTTP 4xx/5xx and TLS failures provide no samples; missing `Age`
   counts as zero; concurrent waiters get the generic failure), without extra
-  network requests. The current local candidate still uses version
-  `0.1.0-alpha.1`.
+  network requests. The release candidate `0.1.0-alpha.2` is local and untagged
+  until publication is approved.
 
 See [README.md](README.md) for the full W1–W5 history and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency notices.
