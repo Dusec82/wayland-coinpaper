@@ -578,6 +578,128 @@ finally:
         finally:
             second.close()
 
+    def test_clock_skew_exit_code_status_and_replay(self) -> None:
+        workspace = self.root / "clock-skew-exit"
+        workspace.mkdir(parents=True)
+        script = (
+            "import sys; "
+            "print('Coinpaper: Check the system date and time', "
+            "file=sys.stderr); "
+            "sys.exit(3)"
+        )
+
+        def builder(symbol, period, cache_dir):
+            return [sys.executable, "-c", script]
+
+        service = QuoteService(
+            self.core_dir,
+            cache_dir=workspace / "cache",
+            refresh_interval=3600.0,
+            command_builder=builder,
+            fetch_timeout=10.0,
+        )
+        statuses: list[str] = []
+        snapshots: list[dict] = []
+        replay_statuses: list[str] = []
+        try:
+            service.subscribe(
+                "A",
+                "BTC",
+                "24H",
+                snapshots.append,
+                status_callback=statuses.append,
+            )
+            wait_until(
+                lambda: service.channel_state("BTC", "24H")[
+                    "failure_count"
+                ]
+                >= 1
+            )
+            service.poll()
+            state = service.channel_state("BTC", "24H")
+            self.assertEqual(state["last_status"], "clock_skew")
+            self.assertEqual(state["success_count"], 0)
+            self.assertIn("clock skew", state["last_error"])
+            self.assertIn(
+                "Check the system date and time", state["last_error"]
+            )
+            self.assertEqual(statuses, ["clock_skew"])
+            self.assertEqual(snapshots, [])
+            self.assertIsNone(service.cached("BTC", "24H"))
+
+            service.subscribe(
+                "B",
+                "BTC",
+                "24H",
+                lambda snapshot: None,
+                status_callback=replay_statuses.append,
+            )
+            service.poll()
+            self.assertEqual(replay_statuses, ["clock_skew"])
+        finally:
+            service.close()
+
+    def test_clock_skew_exit_code_preserves_cache(self) -> None:
+        seed, _sim, control = self.make_service(
+            "clock-skew-cache", refresh=3600.0
+        )
+        try:
+            seed.subscribe("A", "BTC", "24H", lambda snapshot: None)
+            wait_until(
+                lambda: seed.channel_state("BTC", "24H")[
+                    "success_count"
+                ]
+                >= 1
+            )
+            cache_path = seed.cache_path("BTC", "24H")
+            saved = cache_path.read_bytes()
+        finally:
+            seed.close()
+            wait_pids_gone(self.sim_pids(control))
+
+        script = (
+            "import sys; "
+            "print('Coinpaper: Check the system date and time', "
+            "file=sys.stderr); "
+            "sys.exit(3)"
+        )
+
+        def builder(symbol, period, cache_dir):
+            return [sys.executable, "-c", script]
+
+        service = QuoteService(
+            self.core_dir,
+            cache_dir=cache_path.parent,
+            refresh_interval=3600.0,
+            command_builder=builder,
+            fetch_timeout=10.0,
+        )
+        statuses: list[str] = []
+        snapshots: list[dict] = []
+        try:
+            service.subscribe(
+                "A",
+                "BTC",
+                "24H",
+                snapshots.append,
+                status_callback=statuses.append,
+            )
+            wait_until(
+                lambda: service.channel_state("BTC", "24H")[
+                    "failure_count"
+                ]
+                >= 1
+            )
+            service.poll()
+            self.assertEqual(statuses, ["clock_skew"])
+            self.assertEqual(len(snapshots), 1)
+            self.assertEqual(cache_path.read_bytes(), saved)
+            cached = service.cached("BTC", "24H")
+            self.assertIsNotNone(cached)
+            self.assertEqual(cached["end"], snapshots[0]["end"])
+        finally:
+            service.close()
+
     def test_simulator_accepts_optional_core_offsets(self) -> None:
         spec = importlib.util.spec_from_file_location(
             "sim_quotes_offsets", SIM_SCRIPT

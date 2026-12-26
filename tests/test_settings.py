@@ -709,6 +709,38 @@ class SettingsTests(unittest.TestCase):
             runtime.close()
             self.app.processEvents()
 
+    def test_runtime_language_updates_clock_hint(self) -> None:
+        store = self.store("runtime-language")
+        screen_name = self.app.screens()[0].name() or "screen"
+        store.save(Settings(language="ru"))
+        runtime = WallpaperRuntime(
+            self.core_dir,
+            adapter_factory=lambda engine, screen, name: OffscreenAdapter(
+                engine
+            ),
+            settings_path=store.path,
+            cache_dir=self.root / "runtime-language-cache",
+            offline=True,
+            app=self.app,
+            enable_tray=False,
+            env=store.env,
+        )
+        try:
+            engine = runtime.session.engine(screen_name)
+            self.assertIsNotNone(engine)
+            self.assertEqual(
+                engine.state()["clock_hint"],
+                "ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ",
+            )
+            runtime._settings_saved(Settings(language="en"))
+            self.assertEqual(
+                engine.state()["clock_hint"],
+                "CHECK THE SYSTEM DATE AND TIME",
+            )
+        finally:
+            runtime.close()
+            self.app.processEvents()
+
     def test_open_window_pause_sync_from_tray_and_ipc_preserves_edits(
         self,
     ) -> None:

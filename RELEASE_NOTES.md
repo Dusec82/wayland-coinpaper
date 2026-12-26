@@ -1,13 +1,15 @@
 # Coinpaper Wayland 0.1.0-alpha.1
 
-**First public alpha.**
+**Public alpha tag `v0.1.0-alpha.1` (`9f70608`) ships with Core `v0.1.2`. The
+current develop candidate for the next release keeps version `0.1.0-alpha.1`
+pending the next version decision and integrates Core `v0.1.3`.**
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
-compositors built on Coinpaper Core `v0.1.2`
-(`af48175f0d02fae0867d53dc2e4ab3c4b021fa3d`). This first alpha packages the
-renderer, five Core scenes, per-monitor settings, shared quote channels,
-optional tray and compositor autostart, and the verified standalone
-installation/update/uninstallation workflow.
+compositors built on Coinpaper Core `v0.1.3`
+(`342db601c44a591bc9317e9e8f745d26db7d3727`). It packages the renderer, five
+Core scenes, per-monitor settings, shared quote channels, localized
+system-clock hint, optional tray and compositor autostart, and the verified
+standalone installation/update/uninstallation workflow.
 
 ## Release artifacts
 
@@ -21,7 +23,7 @@ sha256sum -c coinpaper-wayland-install-0.1.0-alpha.1.zip.sha256
 ```
 
 The archive contains the application package, the bundled Coinpaper Core
-runtime (`v0.1.2`, MIT plus data attribution files), the prebuilt Layer Shell
+runtime (`v0.1.3`, MIT plus data attribution files), the prebuilt Layer Shell
 helper, `install.sh`, `install.py`, `uninstall.sh`, `launch.py`, `LICENSE`,
 `THIRD_PARTY_NOTICES.md`, README files and release/quick-start/compatibility
 documents.
@@ -67,14 +69,21 @@ See [COMPATIBILITY.md](COMPATIBILITY.md) and
   and the Landscape 4K optimization: 610 successful IPC requests without
   timeouts and a maximum registered latency of 339.64 ms in the last run.
   Scaling 175% was not verified on hardware.
-- **Sway:** verified in isolated headless/pixman sessions, including the
-  W5.11 data/display check with Core `v0.1.2`; no hardware check was performed.
+- **Sway:** verified in isolated headless/pixman sessions, including W5.11
+  data/display checks with Core `v0.1.2` and current Core `v0.1.3` integration
+  checks for W4.2 and southern Landscape sky; no hardware check was performed.
 - **Niri:** no hardware check and no real or isolated Niri session; only
   unit/config logic is covered.
+- **Clock hint:** when no valid quote is shown and Core reports exit code 3,
+  the no-quotes overlay shows the localized hint `CHECK THE SYSTEM DATE AND
+  TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`; an already displayed quote
+  keeps its graph. HTTP 4xx/5xx and TLS failures provide no clock samples,
+  missing `Age` counts as zero, and concurrent waiters keep the generic error.
 
-The final installation kit was verified only in isolation (clean install,
-update from the previous saved kit with settings preserved, uninstall and the
-Sway check); no separate hardware run was performed with the final kit.
+The current local candidate kit with Core `v0.1.3` was built reproducibly
+and verified only in isolation (provenance, full tests, W4.2 Sway checks and
+kit checks); no separate hardware run was performed with Core `v0.1.3` or the
+new kit. The published `0.1.0-alpha.1` kit remains the Core `v0.1.2` release.
 
 Known limitations: possible mutual overlap of wallpapers when Coinpaper
 Wayland and Coinpaper Omarchy run at the same time (use one wallpaper service

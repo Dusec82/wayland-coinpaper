@@ -14,7 +14,13 @@ import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, QTimer
 from PySide6.QtGui import QGuiApplication
 
-from .engine import RenderEngine, validate_city, validate_scene
+from .engine import (
+    DATA_STATUSES,
+    RenderEngine,
+    validate_city,
+    validate_language,
+    validate_scene,
+)
 from .feeds import QuoteService
 
 
@@ -62,6 +68,7 @@ class DisplaySession:
         default_scene: str = "Aurora",
         time_ms: float | None = None,
         track_screens: bool = False,
+        language: str = "en",
     ) -> None:
         if fixture is None and feeds is None:
             raise ValueError("either fixture or feeds must be provided")
@@ -79,6 +86,7 @@ class DisplaySession:
             self._symbol = str(symbol)
             self._period = str(period)
         self._default_scene = validate_scene(default_scene)
+        self._language = validate_language(language)
         self._auto_time = time_ms is None
         self._time_ms = (
             time.time() * 1000.0 if self._auto_time else float(time_ms)
@@ -202,6 +210,19 @@ class DisplaySession:
             )
         if city is not _UNSET:
             self._city = validate_city(city)
+
+    def set_language(self, language: str) -> str:
+        """Switch the localized clock-hint language on active screens."""
+        validated = validate_language(language)
+        self._language = validated
+        for entry in list(self._entries.values()):
+            engine = entry.engine
+            if engine.released:
+                continue
+            setter = getattr(engine, "set_language", None)
+            if callable(setter):
+                setter(validated)
+        return validated
 
     def configure_monitor(
         self,
@@ -362,7 +383,7 @@ class DisplaySession:
                         )
                     except Exception as error:
                         errors.append(f"{name}: restore quote: {error}")
-                elif old["data_state"] in ("loading", "unavailable"):
+                elif old["data_state"] in DATA_STATUSES:
                     try:
                         entry.engine.clear_data(old["data_state"])
                     except Exception as error:
@@ -494,6 +515,7 @@ class DisplaySession:
             scale=1.0,
             time_ms=None if self._auto_time else self._time_ms,
             city=self.city(name),
+            language=self._language,
         )
         if self.is_paused(name):
             engine.pause()

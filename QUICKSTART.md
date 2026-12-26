@@ -19,14 +19,21 @@ alpha: see [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 - No root, system package modification or network connection is required for
   installation, update or uninstallation.
 
-The kit bundles Coinpaper Core `v0.1.2`
-(`af48175f0d02fae0867d53dc2e4ab3c4b021fa3d`). Hardware checks on Hyprland with
+The current local candidate bundles Coinpaper Core `v0.1.3`
+(`342db601c44a591bc9317e9e8f745d26db7d3727`); the published `0.1.0-alpha.1`
+release remains on Core `v0.1.2`. Hardware checks on Hyprland with
 Intel i915 covered laptop eDP-1 1920×1080 at 125% and external HDMI-A-1 3840×2160
 at 200%, independent scenes/currencies/assets/periods, real quotes, the system tray in the previous
 run, a compact floating settings window, saving settings for a paused monitor
 and applying them after resume, and Landscape 4K IPC (610 successful requests
-without timeouts, maximum 339.64 ms in the last run). The final rebuilt kit was
-verified only in isolation.
+without timeouts, maximum 339.64 ms in the last run). The current Core `v0.1.3` candidate was verified only in isolation.
+When no valid quote is available and Core exits with code 3 (at least two
+exchange HTTP clocks agree within a minute and indicate a system-time offset of
+at least five minutes), the
+no-quotes overlay shows the localized hint `CHECK THE SYSTEM DATE AND TIME`
+or `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`; correct the system date/time and
+the next refresh recovers normally. Cache and retry behavior are preserved;
+an already displayed quote keeps its graph.
 
 ## Verify and install
 
@@ -125,6 +132,13 @@ modified or foreign files are preserved and reported; a repeated run is safe.
   `Qt_6.12` symbol in `libQt6Core.so.6` and
   `libLayerShellQtInterface.so.6`; preflight loads the helper but does not
   create a live Wayland surface. See [COMPATIBILITY.md](COMPATIBILITY.md).
+- The clock hint is shown only in the no-quotes overlay and only when Core can
+  read at least two agreeing HTTP `Date`/`Age` clocks from received responses
+  (all usable samples must agree within 60 seconds and differ by at least five
+  minutes); HTTP
+  4xx/5xx and TLS failures provide no samples, missing `Age` counts as zero,
+  and concurrent waiters keep the generic error. The local candidate still
+  uses version `0.1.0-alpha.1` pending the next version decision.
 - If installation or update fails, read the diagnostic: it names the selected
   Python, PySide6/Qt versions and the missing library, symbol or helper path.
   The previous installation remains untouched on a failed preflight/update.

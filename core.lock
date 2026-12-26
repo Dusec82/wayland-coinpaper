@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "tag": "v0.1.2",
-  "commit": "af48175f0d02fae0867d53dc2e4ab3c4b021fa3d",
+  "tag": "v0.1.3",
+  "commit": "342db601c44a591bc9317e9e8f745d26db7d3727",
   "licenses": [
     "LICENSE",
     "ORIGIN.md",
@@ -84,8 +84,8 @@
     {
       "path": "Sky.js",
       "mode": "100644",
-      "size": 6997,
-      "sha256": "b4313f7a24016649a0c3a6169328a5dd64f41d51a1eaf10e6844bfbcfbe684a3"
+      "size": 7188,
+      "sha256": "b8b35785c637d1e73c40bce710ed3f7a473d6e63edf10f827594b608ed84cedc"
     },
     {
       "path": "Stage.qml",
@@ -162,8 +162,8 @@
     {
       "path": "scripts/quotes.py",
       "mode": "100644",
-      "size": 9888,
-      "sha256": "dc29b77c072a2e4383184de0e2b02c3571346202c51f054375761eb7d318ae25"
+      "size": 11363,
+      "sha256": "e30f611d392bdcd93dd13ed5c67dd89851ab94e17f856380c7bfaba84c882402"
     },
     {
       "path": "tools/build_cities.py",

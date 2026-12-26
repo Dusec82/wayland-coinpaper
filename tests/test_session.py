@@ -30,6 +30,7 @@ class FakeEngine:
         scale,
         time_ms,
         city=None,
+        language="en",
     ) -> None:
         self.core_dir = core_dir
         self.scene = scene
@@ -41,6 +42,7 @@ class FakeEngine:
             time.time() * 1000.0 if time_ms is None else time_ms
         )
         self.city = city
+        self.language = language
         self.surface = FakeSurface()
         self._released = False
         self._data = None
@@ -73,6 +75,9 @@ class FakeEngine:
         if self.set_city_error is not None:
             raise self.set_city_error
         self.city = city
+
+    def set_language(self, language) -> None:
+        self.language = language
 
     def pause(self) -> None:
         self.paused = True
@@ -116,6 +121,8 @@ class FakeEngine:
         return {
             "released": self._released,
             "scene": self.scene,
+            "data_state": self.data_state,
+            "has_quote": self.has_quote,
         }
 
     def release(self) -> None:
@@ -403,6 +410,45 @@ class DisplaySessionTests(unittest.TestCase):
         self.assertEqual(
             feeds.subscriptions["LEFT"][:2], ("SOL", "7D")
         )
+        session.close()
+
+    def test_clock_skew_state_language_and_recovery(self) -> None:
+        feeds = FakeFeeds()
+        session = DisplaySession(
+            "/nonexistent/core",
+            feeds=feeds,
+            adapter_factory=lambda engine, screen, name: FakeAdapter(
+                engine, screen, name
+            ),
+            time_ms=1720774800000,
+            language="ru",
+        )
+        entry = session.attach_screen(fake_screen("LEFT"))
+        self.assertEqual(entry.engine.language, "ru")
+        apply_quote = feeds.subscriptions["LEFT"][2]
+        apply_status = feeds.subscriptions["LEFT"][3]
+
+        apply_status("clock_skew")
+        self.assertEqual(entry.engine.data_state, "clock_skew")
+        snapshot = session.settings_snapshot()
+        self.assertEqual(session.set_language("en"), "en")
+        self.assertEqual(entry.engine.language, "en")
+        with self.assertRaises(ValueError):
+            session.set_language("de")
+        self.assertEqual(entry.engine.language, "en")
+
+        apply_quote({"symbol": "BTC", "period": "24H", "price": 1})
+        self.assertEqual(entry.engine.data_state, "ready")
+        apply_status("clock_skew")
+        self.assertEqual(entry.engine.data_state, "ready")
+        self.assertTrue(entry.engine.has_quote)
+
+        session.restore_settings_state(snapshot)
+        self.assertEqual(entry.engine.data_state, "clock_skew")
+        self.assertFalse(entry.engine.has_quote)
+        session.detach_screen("LEFT", "test")
+        reattached = session.attach_screen(fake_screen("LEFT"))
+        self.assertEqual(reattached.engine.language, "en")
         session.close()
 
     def test_default_engine_time_uses_wall_clock(self) -> None:

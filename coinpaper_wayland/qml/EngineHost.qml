@@ -7,10 +7,14 @@ Item {
     property real logicalWidth: 480
     property real logicalHeight: 270
     property real outputScale: 1
+    property string clockHint: "CHECK THE SYSTEM DATE AND TIME"
     property string dataState: "loading"
     readonly property bool dataPending: dataState !== "ready"
-    readonly property string dataMessage: dataState === "unavailable"
-        ? "NO QUOTES AVAILABLE" : "LOADING QUOTES..."
+    readonly property bool clockSkew: dataState === "clock_skew"
+    readonly property string dataMessage: dataState === "loading"
+        ? "LOADING QUOTES..." : "NO QUOTES AVAILABLE"
+    readonly property string dataText: dataMessage
+        + (clockSkew ? "\n" + clockHint : "")
     readonly property int overlayTextSize: Math.max(
         11,
         Math.round(
@@ -54,8 +58,10 @@ Item {
         color: "#0b1115"
 
         Text {
+            objectName: "dataOverlayText"
             anchors.centerIn: parent
-            text: host.dataMessage
+            text: host.dataText
+            horizontalAlignment: Text.AlignHCenter
             color: "#dae6ed"
             opacity: 0.72
             font.family: "Adwaita Sans"

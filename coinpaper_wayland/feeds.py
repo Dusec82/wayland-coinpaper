@@ -91,6 +91,7 @@ class _QuoteChannel:
         self.channel_id = channel_id
         self.snapshot: dict[str, Any] | None = None
         self.last_error: str | None = None
+        self.last_status: str | None = None
         self.fetch_attempts = 0
         self.success_count = 0
         self.failure_count = 0
@@ -143,6 +144,7 @@ class _QuoteChannel:
                 "success_count": self.success_count,
                 "failure_count": self.failure_count,
                 "last_error": self.last_error,
+                "last_status": self.last_status,
                 "exchange": snapshot.get("exchange") if snapshot else None,
                 "end": snapshot.get("end") if snapshot else None,
             }
@@ -389,6 +391,7 @@ class QuoteService:
             channel.fetch_attempts += 1
             channel.in_flight = True
         process: subprocess.Popen[str] | None = None
+        clock_skew = False
         try:
             if channel._stop.is_set():
                 return
@@ -414,6 +417,14 @@ class QuoteService:
                 return
             if process.returncode != 0:
                 detail = (stderr or stdout).strip()[:300]
+                if process.returncode == getattr(
+                    self._quotes, "CLOCK_EXIT", 3
+                ):
+                    clock_skew = True
+                    raise RuntimeError(
+                        "Core quote refresh reported clock skew "
+                        f"({process.returncode}): {detail}"
+                    )
                 raise RuntimeError(
                     f"Core quote refresh failed ({process.returncode}): {detail}"
                 )
@@ -433,14 +444,17 @@ class QuoteService:
                 channel.snapshot = snapshot
                 channel.success_count += 1
                 channel.last_error = None
+                channel.last_status = None
             self._enqueue(channel, snapshot, "network")
         except Exception as error:
             if channel._stop.is_set():
                 return
+            status = "clock_skew" if clock_skew else "unavailable"
             with channel._lock:
                 channel.failure_count += 1
                 channel.last_error = f"{type(error).__name__}: {error}"
-            self._enqueue_status(channel, "unavailable")
+                channel.last_status = status
+            self._enqueue_status(channel, status)
         finally:
             with channel._lock:
                 channel._process = None
@@ -537,6 +551,7 @@ class QuoteService:
             with channel._lock:
                 current = channel.snapshot
                 last_error = channel.last_error
+                last_status = channel.last_status or "unavailable"
             if current is not None:
                 self._enqueue(
                     channel,
@@ -547,7 +562,7 @@ class QuoteService:
             elif last_error is not None:
                 self._enqueue_status(
                     channel,
-                    "unavailable",
+                    last_status,
                     target_token=send_current_token,
                 )
         return Subscription(owner, symbol, period, token)

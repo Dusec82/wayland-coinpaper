@@ -31,7 +31,13 @@ from .instance import (
     default_socket_path,
     send_command,
 )
-from .settings import Settings, SettingsController, SettingsError, SettingsStore
+from .settings import (
+    Settings,
+    SettingsController,
+    SettingsError,
+    SettingsStore,
+    resolve_ui_language,
+)
 from .session import DisplaySession
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +85,9 @@ class WallpaperRuntime:
             settings = Settings()
             self.settings_error = str(error)
         self.language = settings.language
+        self._ui_language = resolve_ui_language(
+            settings.language, self.store.env
+        )
         self.autostart = autostart
         if self.autostart is None:
             command = launch_command
@@ -97,6 +106,7 @@ class WallpaperRuntime:
             feeds=self.feeds,
             adapter_factory=adapter_factory,
             track_screens=False,
+            language=self._ui_language,
         )
         self.settings_controller.session = self.session
         try:
@@ -187,6 +197,10 @@ class WallpaperRuntime:
 
     def _settings_saved(self, settings: Settings) -> None:
         self.language = settings.language
+        self._ui_language = resolve_ui_language(
+            settings.language, self.store.env
+        )
+        self.session.set_language(self._ui_language)
         self._refresh_tray()
 
     def _refresh_tray(self) -> None:

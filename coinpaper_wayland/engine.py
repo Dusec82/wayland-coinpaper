@@ -15,6 +15,11 @@ from PySide6.QtQuick import QQuickView
 
 HOST_QML = Path(__file__).resolve().parent / "qml" / "EngineHost.qml"
 SCENES = ("Aurora", "Landscape", "Zen", "Terminal", "Blueprint")
+CLOCK_HINTS = {
+    "en": "CHECK THE SYSTEM DATE AND TIME",
+    "ru": "ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ",
+}
+DATA_STATUSES = ("loading", "unavailable", "clock_skew")
 
 
 def _positive(value: float, name: str) -> float:
@@ -31,6 +36,16 @@ def validate_scene(scene: str) -> str:
             f"scene must be one of {', '.join(SCENES)}; got {scene!r}"
         )
     return scene
+
+
+def validate_language(language: str) -> str:
+    """Validate a resolved UI language code for the clock hint."""
+    if not isinstance(language, str) or language not in CLOCK_HINTS:
+        raise ValueError(
+            "language must be one of "
+            f"{', '.join(CLOCK_HINTS)}; got {language!r}"
+        )
+    return language
 
 
 def validate_city(city: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -59,6 +74,7 @@ class RenderEngine:
         scale: float = 1.0,
         time_ms: float | None = None,
         city: dict[str, Any] | None = None,
+        language: str = "en",
     ) -> None:
         if QGuiApplication.instance() is None:
             raise RuntimeError("RenderEngine requires QGuiApplication")
@@ -73,6 +89,7 @@ class RenderEngine:
         self._height = _positive(height, "height")
         self._scale = _positive(scale, "scale")
         self._city = validate_city(city)
+        self._language = validate_language(language)
         self._auto_time = time_ms is None
         self._time_ms = (
             time.time() * 1000.0 if self._auto_time else float(time_ms)
@@ -114,6 +131,9 @@ class RenderEngine:
             if self._host is None:
                 raise RuntimeError("Engine host has no root item")
             self._host.setProperty("dataState", self._data_state)
+            self._host.setProperty(
+                "clockHint", CLOCK_HINTS[self._language]
+            )
 
             self._host.setProperty("logicalWidth", self._width)
             self._host.setProperty("logicalHeight", self._height)
@@ -223,6 +243,16 @@ class RenderEngine:
         self._city = validated
         self._stage.setProperty("city", validated)
 
+    def set_language(self, language: str) -> None:
+        """Switch the localized clock-skew hint language."""
+        self._require_active()
+        validated = validate_language(language)
+        self._language = validated
+        if self._host is not None:
+            self._host.setProperty(
+                "clockHint", CLOCK_HINTS[validated]
+            )
+
     def set_data(self, raw_json: str | dict[str, Any], *, symbol: str = "BTC",
                  period: str = "24H") -> None:
         """Normalize snapshot data through Core Market.js and pass it to Stage."""
@@ -259,8 +289,11 @@ class RenderEngine:
     def clear_data(self, status: str = "loading") -> None:
         """Remove the current quote while keeping the scene surface alive."""
         self._require_active()
-        if status not in ("loading", "unavailable"):
-            raise ValueError("status must be 'loading' or 'unavailable'")
+        if status not in DATA_STATUSES:
+            raise ValueError(
+                "status must be one of "
+                + ", ".join(repr(item) for item in DATA_STATUSES)
+            )
         self._quote = None
         self._quote_raw = None
         self._stage.setProperty("quote", None)
@@ -269,8 +302,11 @@ class RenderEngine:
     def set_data_status(self, status: str) -> None:
         """Show pending/unavailable state without hiding a valid quote."""
         self._require_active()
-        if status not in ("loading", "unavailable"):
-            raise ValueError("status must be 'loading' or 'unavailable'")
+        if status not in DATA_STATUSES:
+            raise ValueError(
+                "status must be one of "
+                + ", ".join(repr(item) for item in DATA_STATUSES)
+            )
         if self._quote is not None:
             return
         self._apply_data_state(status)
@@ -349,6 +385,8 @@ class RenderEngine:
             "quote_end": quote.get("end"),
             "stale": stale,
             "data_state": self._data_state,
+            "clock_skew": self._data_state == "clock_skew",
+            "clock_hint": CLOCK_HINTS[self._language],
             "has_quote": self._quote is not None,
             "city": (self._city or {}).get("name"),
             "logical_width": float(stage.property("width")),
