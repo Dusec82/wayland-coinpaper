@@ -4,7 +4,7 @@
 
 Live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W3.1 hardware-verified Hyprland reconnect/dual-monitor/125–200% scaling/sleep–wake results, W4.1 five-scene per-monitor selection, W4.2 shared quote channels with XDG cache, W4.3 persistent per-monitor settings with a settings window, W4.4 single-process application with live settings, pause/resume and IPC control, W4.5 optional StatusNotifierItem system tray, W4.6 opt-in compositor autostart, W5.1 `core.lock` with exported Core runtime provenance verification, W5.2 reproducible standalone installation kit with clean isolated install, W5.3 transactional update with automatic rollback, W5.4 safe uninstallation, W5.5 preliminary Layer Shell runtime dependency compatibility check, W5.6 MIT license with third-party notices included in the kit, W5.7 local release candidate `0.1.0-alpha.1`, W5.10 compact floating settings window with paused-monitor save notice and distinct IPC timeout diagnostics, and W5.11 integration of stable Coinpaper Core `v0.1.2` with hardware-results documentation and isolated verification of the rebuilt kit are implemented; W4 motion/pause/two-screen load was measured in isolation with software OpenGL. Hardware checks on Hyprland (Intel i915) covered laptop eDP-1 1920×1080 at 125% and external HDMI-A-1 3840×2160 at 200%, real quotes, the tray in the previous run, the compact settings window, paused-monitor settings and Landscape 4K IPC. Niri and Sway hardware checks, 175% scaling on Hyprland, real login autostart, simultaneous Omarchy coexistence, clean-machine validation and production desktop integration remain open.
 
-The prototype uses Coinpaper Core v0.1.3, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The published `0.1.0-alpha.1` archive remains pinned to Core `v0.1.2`; the `0.1.0-alpha.2` release candidate is built on Core `v0.1.3`; the accepted W3 live kits stay pinned to Core `v0.1.0`.
+The prototype uses Coinpaper Core v0.1.3, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The published `0.1.0-alpha.1` archive remains pinned to Core `v0.1.2`; the `0.1.0-alpha.2` release is built on Core `v0.1.3`; the accepted W3 live kits stay pinned to Core `v0.1.0`.
 
 ## W1 offscreen prototype
 
@@ -375,15 +375,15 @@ Coinpaper Wayland is distributed under the MIT License (`LICENSE`, Copyright (c)
 
 Verification: `tests/test_install.py` checks that the archive contains `LICENSE`, `THIRD_PARTY_NOTICES.md`, all four Core license/attribution files and `uninstall.sh`; compares the top-level license and notices byte-for-byte with the repository; verifies every Core license/attribution SHA-256 against `core.lock`; confirms `LICENSE` and `THIRD_PARTY_NOTICES.md` appear in a clean installed tree; and rejects a verified kit whose license/notice files are missing before any installation change. The reproducible-build test still requires byte-identical repeated archives with sorted entries and fixed timestamps. Verified in isolation in `bwrap` on 21 December 2026: all 15 tests in `tests/test_install.py`, all 10 in `tests/test_update.py` and all 8 in `tests/test_uninstall.py` passed (33 total). Limitations: dependency license statements reflect the tested environment metadata (Python 3.14.10, PySide6/Qt 6.12.1, layer-shell-qt 6.8.3); other distributions may ship different versions and license files. No third-party binaries other than the bundled Core/data files are redistributed; GitHub, CI and release automation remain out of scope.
 
-## W5.7 local release candidate and 0.1.0-alpha.2
+## W5.7 release candidate and 0.1.0-alpha.2
 
-The current release candidate version is `0.1.0-alpha.2` in both `delivery.KIT_VERSION` (manifest, `install.json`, installer `--version`, archive name and root directory) and `coinpaper_wayland.__version__`. The archive is `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip` with `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256`; the archive root is `coinpaper-wayland-0.1.0-alpha.2/`. The bundled Core is pinned to `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); accepted W3 live kits remain on `v0.1.0`. The published `0.1.0-alpha.1` release (`9f70608`) remains pinned to Core `v0.1.2`; the first public kit is unchanged, and this local release branch prepares `0.1.0-alpha.2` for independent acceptance without a new tag, remote repository or publication.
+The release version is `0.1.0-alpha.2` in both `delivery.KIT_VERSION` (manifest, `install.json`, installer `--version`, archive name and root directory) and `coinpaper_wayland.__version__`. The archive is `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip` with `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256`; the archive root is `coinpaper-wayland-0.1.0-alpha.2/`. The bundled Core is pinned to `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); accepted W3 live kits remain on `v0.1.0`. The published `0.1.0-alpha.1` release (`9f70608`) remains pinned to Core `v0.1.2`; the `0.1.0-alpha.2` release preserves that earlier kit and updates the bundled Core and overlay localization.
 
 The ready binary kit targets Linux `x86_64`; the system `libQt6Core.so.6` must provide the versioned symbol `Qt_6.12` (Qt 6.12 ABI), and `libLayerShellQtInterface.so.6` must be present. Installation/update instructions use a unique `mktemp -d` directory and `set -eu`, so a failed checksum or extraction stops before installation.
 
 Release materials were added in both languages and included in the kit and its manifest: `CHANGELOG.md`/`CHANGELOG.ru.md`, `RELEASE_NOTES.md`/`RELEASE_NOTES.ru.md`, `QUICKSTART.md`/`QUICKSTART.ru.md` and `COMPATIBILITY.md`/`COMPATIBILITY.ru.md`. The compatibility matrix records only performed checks: Hyprland W3.1 hardware results, isolated Sway headless/pixman checks, and Niri explicitly marked unverified; physical GPU/desktop performance, clean-machine/other-distribution installation, live feeds, real tray panels and login autostart remain limitations. The quick-start documents cover verification, install, run/control, update and safe uninstall; release notes describe the alpha and reference the checksum file without embedding a self-referential archive hash.
 
-Verification: deterministic rebuild remains byte-identical with sorted entries and fixed timestamps; the archive/manifest test checks the exact release version, archive/root names, all eight release documents (byte-for-byte against the repository), `LICENSE`, `THIRD_PARTY_NOTICES.md` and Core license/attribution hashes; the clean install test confirms release documents are installed and `install.json` carries `0.1.0-alpha.2`. Earlier W5.7 isolated `bwrap` tests passed the install, update and uninstall suites (historical); for the `0.1.0-alpha.2` candidate, isolated targeted checks cover clean installation, update from the saved `0.1.0-alpha.1` kit with settings preserved, automatic rollback, uninstallation and reproducible manifest/SHA-256 verification. Limitations: this is a local release candidate only; clean-machine verification, Niri/Sway hardware checks, physical GPU tests, tags, GitHub/CI and publication remain future work.
+Verification: deterministic rebuild remains byte-identical with sorted entries and fixed timestamps; the archive/manifest test checks the exact release version, archive/root names, all eight release documents (byte-for-byte against the repository), `LICENSE`, `THIRD_PARTY_NOTICES.md` and Core license/attribution hashes; the clean install test confirms release documents are installed and `install.json` carries `0.1.0-alpha.2`. Earlier W5.7 isolated `bwrap` tests passed the install, update and uninstall suites (historical); for the `0.1.0-alpha.2` release, isolated targeted checks cover clean installation, update from the saved `0.1.0-alpha.1` kit with settings preserved, automatic rollback, uninstallation and reproducible manifest/SHA-256 verification. Limitations: clean-machine verification, Niri/Sway hardware checks, physical GPU tests and production desktop integration remain future work.
 
 ## W5.10 compact floating settings window and IPC diagnostics
 
@@ -472,14 +472,13 @@ Known limitations:
 
 ## Core v0.1.3 integration: clock hint and southern sky
 
-The `0.1.0-alpha.2` release candidate is pinned to stable Coinpaper Core
+The `0.1.0-alpha.2` release is pinned to stable Coinpaper Core
 `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`). `core.lock` records all
 27 runtime files and four license/attribution files; only runtime `Sky.js` and
 `scripts/quotes.py` differ from `v0.1.2`. Core sources were not modified.
 Accepted W3 kits remain on `v0.1.0`. The published release tag
-`v0.1.0-alpha.1` (`9f70608`) remains on Core `v0.1.2`; this local release
-candidate `0.1.0-alpha.2` packages the Core 0.1.3 integration and localized
-overlay fixes without a new tag or publication.
+`v0.1.0-alpha.1` (`9f70608`) remains on Core `v0.1.2`; the `0.1.0-alpha.2`
+release includes the Core 0.1.3 integration and localized overlay fixes.
 
 Core 0.1.3 adds a clock-skew hint and southern-hemisphere sky orientation:
 
@@ -514,7 +513,7 @@ Verification: Core v0.1.3 provenance and composition (27 files), the prior
 full automated test suite, isolated W4.2 Sway checks, localized overlay tests,
 reproducible build of the autonomous `0.1.0-alpha.2` kit, and isolated clean
 install, update from `0.1.0-alpha.1`, rollback and uninstall checks. No new
-hardware or live exchange run was performed for this candidate.
+hardware or live exchange run was performed for this release.
 
 ## W4 isolated load measurements
 

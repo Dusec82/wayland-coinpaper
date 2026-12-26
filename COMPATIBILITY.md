@@ -1,6 +1,6 @@
 # Coinpaper Wayland compatibility matrix
 
-Release candidate `0.1.0-alpha.2` (updated 2026-12-26). This matrix records only
+Alpha release `0.1.0-alpha.2` (updated 2026-12-26). This matrix records only
 checks that were actually performed; isolated checks use the repository's
 temporary XDG profiles and never touch the active desktop. It separates the
 previous hardware runs, the hardware check with the new Core and the isolated
@@ -48,17 +48,17 @@ installation or the tray):
   resume; 2 s pause, resume reply 4.28 ms, first ping 63.83 ms). These are IPC
   request timings, not frame-presentation latency.
 
-Final installation kit and current candidate:
+Final installation kit and current release:
 
 - The published `0.1.0-alpha.1` kit (`9f70608`) uses Core `v0.1.2` and was
-  verified in isolation earlier. The `0.1.0-alpha.2` release candidate uses Core
+  verified in isolation earlier. The `0.1.0-alpha.2` release uses Core
   `v0.1.3` and was verified only in isolation: Core provenance (27 files),
   earlier full automated test suite, isolated W4.2 Sway checks, southern
   Landscape sky engine test, reproducible kit build/verification, clean
   install, update from `0.1.0-alpha.1` with settings preserved, rollback and
   uninstallation. No separate hardware run was performed with Core `v0.1.3` or
   the new kit; the hardware results above apply to the previously tested
-  runtime tree and candidate.
+  runtime tree.
 
 ## Binary kit requirements
 
@@ -93,7 +93,7 @@ below, which records compositor checks.
   `libLayerShellQtInterface.so.6`; W5.5 preflight loads the helper but does not
   create a Wayland surface or call its configure entry point, and other
   distributions or Qt/LayerShellQt versions remain unverified.
-- The current candidate and previously published kit were verified only in
+- The current release and previously published kit were verified only in
   isolation; clean-machine and other-distribution installation, long-running
   network recovery and long-duration desktop performance remain future work.
 - The clock-skew hint appears in the no-quotes overlay only when no valid
@@ -101,8 +101,7 @@ below, which records compositor checks.
   indication. Core detects skew only from HTTP `Date`/`Age` of received
   responses (HTTP 4xx/5xx and TLS failures provide no samples; missing `Age`
   counts as zero; concurrent waiters get the generic failure), without extra
-  network requests. The release candidate `0.1.0-alpha.2` is local and untagged
-  until publication is approved.
+  network requests.
 
 See [README.md](README.md) for the full W1–W5 history and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency notices.

@@ -1,7 +1,6 @@
 # Coinpaper Wayland quick start
 
-This is a short guide for the `0.1.0-alpha.2` release candidate. It is an
-alpha: see [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
+This is a short guide for the `0.1.0-alpha.2` alpha release: see [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 
 ## Requirements
 
@@ -19,14 +18,14 @@ alpha: see [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 - No root, system package modification or network connection is required for
   installation, update or uninstallation.
 
-The `0.1.0-alpha.2` release candidate bundles Coinpaper Core `v0.1.3`
+The `0.1.0-alpha.2` release bundles Coinpaper Core `v0.1.3`
 (`342db601c44a591bc9317e9e8f745d26db7d3727`); the published `0.1.0-alpha.1`
 release remains on Core `v0.1.2`. Hardware checks on Hyprland with
 Intel i915 covered laptop eDP-1 1920×1080 at 125% and external HDMI-A-1 3840×2160
 at 200%, independent scenes/currencies/assets/periods, real quotes, the system tray in the previous
 run, a compact floating settings window, saving settings for a paused monitor
 and applying them after resume, and Landscape 4K IPC (610 successful requests
-without timeouts, maximum 339.64 ms in the last run). The `0.1.0-alpha.2` candidate was verified only in isolation.
+without timeouts, maximum 339.64 ms in the last run). The `0.1.0-alpha.2` release was verified only in isolation.
 When no valid quote is available and Core exits with code 3 (at least two
 exchange HTTP clocks agree within a minute and indicate a system-time offset of
 at least five minutes), the
@@ -137,9 +136,8 @@ modified or foreign files are preserved and reported; a repeated run is safe.
   read at least two agreeing HTTP `Date`/`Age` clocks from received responses
   (all usable samples must agree within 60 seconds and differ by at least five
   minutes); HTTP 4xx/5xx and TLS failures provide no samples, missing `Age`
-  counts as zero, and concurrent waiters keep the generic error. The
-  `0.1.0-alpha.2` candidate is local and untagged until publication is
-  approved; the published `0.1.0-alpha.1` kit remains on Core `v0.1.2`.
+  counts as zero, and concurrent waiters keep the generic error. The earlier
+  `0.1.0-alpha.1` release remains on Core `v0.1.2`.
 - If installation or update fails, read the diagnostic: it names the selected
   Python, PySide6/Qt versions and the missing library, symbol or helper path.
   The previous installation remains untouched on a failed preflight/update.

@@ -1,17 +1,12 @@
 # Coinpaper Wayland 0.1.0-alpha.2
 
-**Local release candidate — not yet published or tagged.**
-
-The previously published `v0.1.0-alpha.1` release (`9f70608`) remains on Core
-`v0.1.2` and is unchanged. This candidate updates Coinpaper Wayland to Core
-`v0.1.3` and includes the localized overlay and system-clock hint.
-
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
 compositors built on Coinpaper Core `v0.1.3`
-(`342db601c44a591bc9317e9e8f745d26db7d3727`). It packages the renderer, five
-Core scenes, per-monitor settings, shared quote channels, localized
-system-clock hint, optional tray and compositor autostart, and the verified
-standalone installation/update/uninstallation workflow.
+(`342db601c44a591bc9317e9e8f745d26db7d3727`). This alpha packages the
+renderer, five Core scenes, per-monitor settings, shared quote channels,
+localized system-clock hint, optional tray and compositor autostart, and the
+verified standalone installation/update/uninstallation workflow. The earlier
+`v0.1.0-alpha.1` release (`9f70608`) remains on Core `v0.1.2`.
 
 ## Release artifacts
 
@@ -83,7 +78,7 @@ See [COMPATIBILITY.md](COMPATIBILITY.md) and
   displayed quote keeps its graph. HTTP 4xx/5xx and TLS failures provide no clock samples,
   missing `Age` counts as zero, and concurrent waiters keep the generic error.
 
-The `0.1.0-alpha.2` candidate kit with Core `v0.1.3` was built reproducibly
+The `0.1.0-alpha.2` kit with Core `v0.1.3` was built reproducibly
 and verified only in isolation (provenance, targeted kit/tests, clean install,
 update from `0.1.0-alpha.1` with settings preserved, rollback and uninstall);
 no separate hardware run was performed with Core `v0.1.3` or the new kit. The

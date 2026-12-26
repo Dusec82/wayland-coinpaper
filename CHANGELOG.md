@@ -4,9 +4,8 @@ Each release lists its bundled Core version.
 
 ## 0.1.0-alpha.2 - 2026-12-26
 
-Local release candidate of Coinpaper Wayland with stable Core v0.1.3. The
-previously published `0.1.0-alpha.1` release (`9f70608`) remains on Core
-`v0.1.2`; this candidate has not been published or tagged.
+Alpha release of Coinpaper Wayland with stable Core v0.1.3. The earlier
+`0.1.0-alpha.1` release (`9f70608`) remains on Core `v0.1.2`.
 
 ### Added
 
@@ -49,7 +48,7 @@ previously published `0.1.0-alpha.1` release (`9f70608`) remains on Core
 - Isolated clean install, update from the saved `0.1.0-alpha.1` kit with
   settings/cache/config preservation, automatic rollback and uninstallation.
 - No new hardware, live exchange or public release checks were performed for
-  this candidate.
+  this release.
 
 ### Limitations
 
@@ -59,9 +58,8 @@ previously published `0.1.0-alpha.1` release (`9f70608`) remains on Core
   HTTP 4xx/5xx and TLS failures provide no samples, missing `Age` counts as
   zero, and concurrent waiters receive the generic failure even with an old
   cache. No extra network requests are made.
-- The candidate is not hardware-tested; see [COMPATIBILITY.md](COMPATIBILITY.md)
-  for the remaining hardware limitations. `0.1.0-alpha.2` is local and
-  untagged until publication is approved.
+- The release is not hardware-tested; see [COMPATIBILITY.md](COMPATIBILITY.md)
+  for the remaining hardware limitations.
 
 ## 0.1.0-alpha.1 - 2026-12-23
 
