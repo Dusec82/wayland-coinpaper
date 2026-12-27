@@ -1,22 +1,25 @@
-# Coinpaper Wayland 0.1.0-alpha.2
+# Coinpaper Wayland 0.1.0-beta.1
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
 compositors built on Coinpaper Core `v0.1.3`
-(`342db601c44a591bc9317e9e8f745d26db7d3727`). This alpha packages the
-renderer, five Core scenes, per-monitor settings, shared quote channels,
-localized system-clock hint, optional tray and compositor autostart, and the
-verified standalone installation/update/uninstallation workflow. The earlier
-`v0.1.0-alpha.1` release (`9f70608`) remains on Core `v0.1.2`.
+(`342db601c44a591bc9317e9e8f745d26db7d3727`). This first beta candidate
+packages the renderer, five Core scenes, per-monitor settings, shared quote
+channels, localized system-clock hint, optional tray, compositor autostart and
+the reproducible user-level installation/update/rollback/uninstallation
+workflow. It builds on `0.1.0-alpha.2` with the W6.4.1 Hyprland visibility
+corrections and the settings-window UX fix from commit `5249824`. The earlier
+`0.1.0-alpha.1` (`9f70608`, Core `v0.1.2`) and `0.1.0-alpha.2` archives remain
+unchanged.
 
 ## Release artifacts
 
-- `coinpaper-wayland-install-0.1.0-alpha.2.zip`
-- `coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256`
+- `coinpaper-wayland-install-0.1.0-beta.1.zip`
+- `coinpaper-wayland-install-0.1.0-beta.1.zip.sha256`
 
 Verify the downloaded archive before extracting:
 
 ```sh
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
+sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256
 ```
 
 The archive contains the application package, the bundled Coinpaper Core
@@ -38,63 +41,135 @@ See [QUICKSTART.md](QUICKSTART.md) (English) or
 ```sh
 set -eu
 kit=$(mktemp -d)
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh"
-coinpaper-wayland run
+sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh"
+"$HOME/.local/bin/coinpaper-wayland" run
 ```
 
 `set -eu` stops the sequence on a checksum or extraction error before the
-installer runs; `mktemp -d` creates a unique temporary directory.
+installer runs; `mktemp -d` creates a unique temporary directory. If
+`~/.local/bin` is not in `PATH`, invoke the launcher as
+`"$HOME/.local/bin/coinpaper-wayland"`; `run` stays in the foreground until the
+application exits.
 
 The installer requires Python 3 with PySide6/Qt 6 and the system Layer Shell
 Qt library; it performs a runtime compatibility check before changing any
 files. Settings, cache and foreign files survive update and uninstall.
 
-## Compatibility and hardware results
+## Approved support matrix
 
 See [COMPATIBILITY.md](COMPATIBILITY.md) and
-[COMPATIBILITY.ru.md](COMPATIBILITY.ru.md) for the full matrix. Summary:
+[COMPATIBILITY.ru.md](COMPATIBILITY.ru.md) for the full matrix. The approved
+beta.1 scope is:
 
-- **Hyprland (Intel i915):** hardware checks were completed in previous runs
-  and in a check with the new Core. The previous run verified W3.1 layer order
-  and reconnect, independent scenes/assets/periods, real quotes, the system
-  tray and paused-monitor settings. The check with Core `af48175` / `v0.1.2`
-  used laptop eDP-1 1920×1080 at 125% (Blueprint ETH 7D) and external HDMI-A-1
-  3840×2160 at 200% (Landscape SOL 1H Moscow) with real quotes, a compact floating settings
-  window, saving settings for a paused monitor and applying them after resume,
-  and the Landscape 4K optimization: 610 successful IPC requests without
-  timeouts and a maximum registered latency of 339.64 ms in the last run.
-  Scaling 175% was not verified on hardware.
-- **Sway:** verified in isolated headless/pixman sessions, including W5.11
-  data/display checks with Core `v0.1.2` and current Core `v0.1.3` integration
-  checks for W4.2 and southern Landscape sky; no hardware check was performed.
-- **Niri:** no hardware check and no real or isolated Niri session; only
-  unit/config logic is covered.
-- **Clock hint:** when no valid quote is shown and Core reports exit code 3,
-  the overlay messages and hint are localized (`LOADING QUOTES...` / `ЗАГРУЗКА
-  КОТИРОВОК...`, `NO QUOTES AVAILABLE` / `НЕТ КОТИРОВОК`, `CHECK THE SYSTEM
-  DATE AND TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`); an already
-  displayed quote keeps its graph. HTTP 4xx/5xx and TLS failures provide no clock samples,
-  missing `Age` counts as zero, and concurrent waiters keep the generic error.
+| Platform | Status |
+|---|---|
+| Omarchy / Arch Linux `x86_64` | Primary environment |
+| Hyprland | Primary compositor |
+| Sway | Preliminary support |
+| Niri | Experimental support |
+| Fedora 45, openSUSE Tumbleweed | Deferred until separate checks |
 
-The `0.1.0-alpha.2` kit with Core `v0.1.3` was built reproducibly
-and verified only in isolation (provenance, targeted kit/tests, clean install,
-update from `0.1.0-alpha.1` with settings preserved, rollback and uninstall);
-no separate hardware run was performed with Core `v0.1.3` or the new kit. The
-published `0.1.0-alpha.1` kit remains the Core `v0.1.2` release.
+Separate historical W6.5 hardware/runtime basis (installed candidate
+`a38d462` and W6.5.1 stands `bc01b66`, Core `v0.1.3`; not the `07d1a36`
+build):
 
-Known limitations: possible mutual overlap of wallpapers when Coinpaper
-Wayland and Coinpaper Omarchy run at the same time (use one wallpaper service
-at a time); no hardware verification of Niri or Sway; 175% scaling on Hyprland
-unverified; real login/reboot with autostart unverified; native Layer Shell
-helper and Qt compatibility restricted to Linux `x86_64`, the `Qt_6.12` symbol
-and `libLayerShellQtInterface.so.6` (preflight loads the helper but does not
-create a live Wayland surface); clean-machine/other-distribution checks and
-long-duration performance/network recovery remain unverified. Do not expect
-production desktop integration from this alpha.
+- **Hyprland (primary):** M1 — installed application in the active
+  Omarchy/Hyprland session on eDP-1: Aurora with real quotes, tray, settings,
+  language change/reopen, pause/resume and clean quit with the previous
+  wallpaper returning; M2 — 175% scaling on a nested Hyprland 0.57.2 stand
+  with correct geometry, motion and layer-order visibility (`complete=false`,
+  expected for the targeted check); M3 — Hyprland autostart block enable and
+  disable with full nested Hyprland restarts and byte-exact config restoration.
+- **Sway (preliminary):** M4 — installed application in a nested Sway 1.12
+  session: Aurora/real quote, Blueprint/Aurora settings, pause/resume and quit
+  visually confirmed by the owner, input check reported by the owner; no tray,
+  no Sway layer inventory/live-check support and no screenshots/automated
+  visibility. Earlier isolated headless Sway checks remain the additional
+  basis.
+- **Niri (experimental):** M5 — only the `w6.5-live-1` stand with fixed
+  offline fixture in nested Niri 26.04 (winit): internal render/motion, layer
+  `coinpaper-w3-live-niri-winit` on `Bottom`, release PASS and owner visual
+  confirmation in the second run. The installed application was not tested on
+  Niri; automatic visibility is `UNVERIFIED` (`visibility_confirmed=false`),
+  `complete=false`, and the first run showed an empty window after unlock
+  before the second visual confirmation.
 
-## Licensing and source
+The `0.1.0-beta.1` build from commit `07d1a36` includes the settings-window
+fix `5249824` and was verified by:
+
+- an active Omarchy/Hyprland session (eDP-1 1920×1080 at 125%, one screen,
+  separate profile): real BTC/USD 24H quote, Aurora, tray, language switch
+  from automatic to Russian, Close/Cancel button states, absence of a false
+  monitor override, pause/resume, quit and return of the wallpaper;
+- a clean Arch `x86_64` rootless Podman container (Python 3.14.10, Qt/PySide6
+  6.12.1, Layer Shell Qt 6.8.4, Mesa 26.3.3 llvmpipe via Xvfb/xcb, window API
+  OpenGL): clean installation, update from `0.1.0-alpha.2` preserving settings,
+  uninstallation and preflight refusal without `libLayerShellQtInterface.so.6`.
+  This is not a live Wayland session in the container;
+- isolated release checks: reproducible build, manifest/SHA-256/Core
+  provenance, clean install, update from `0.1.0-alpha.2`, rollback and uninstall.
+
+W6.5 hardware/runtime results above (installed candidate `a38d462` and stands
+`bc01b66`) are a separate historical basis and are not attributed to the
+`07d1a36` build.
+
+## Settings and visibility fixes since 0.1.0-alpha.2
+
+- Hyprland layer visibility (W6.4.1): incomplete layer records are preserved
+  and reported as `UNVERIFIED`; global logical coordinates are checked against
+  the output rectangle from `hyprctl -j monitors`; the own surface requires
+  complete geometry, `alpha > 0.01` and full coverage; fully transparent
+  surfaces are ignored; opaque full-output upper layers are `blocked`;
+  same-level overlaps are only `potential_conflict`; partial/translucent upper
+  overlaps are `confirmed_partial_overlap` without FAIL.
+- Settings window (`5249824`): the exit button shows Close (Закрыть) when
+  there are no unsaved changes, including after a successful save, and Cancel
+  (Отмена) when new changes appear; viewing a monitor that inherits defaults
+  does not create an explicit override, while existing explicit overrides are
+  preserved.
+- Core remains `v0.1.3`; `core.lock` is unchanged. No new runtime dependencies
+  were added.
+
+## Known limitations
+
+- Risk of mutual wallpaper overlap when Coinpaper Wayland and Coinpaper Live
+  (Omarchy) or another bottom/top/overlay wallpaper service run at the same
+  time; use one live wallpaper engine per screen. W6.5 M1 observed the
+  same-level `coinpaper-live` and `coinpaper-wayland-eDP-1` layers together;
+  the owner confirmed Aurora and the return of Coinpaper Live after quit, but
+  simultaneous operation is not guaranteed conflict-free.
+- Hyprland is the primary supported compositor; 175% was checked on a nested
+  Hyprland output rather than a physical DRM monitor. Real display-manager
+  login/reboot with autostart, physical dual-monitor reconnect/sleep and
+  physical 175% on the beta.1 artifact were not re-run; prior W3.1/W5.x results
+  belong to earlier artifacts.
+- Sway is preliminary: nested runtime only; physical DRM/KMS, hotplug, sleep,
+  tray, real login autostart and automatic layer visibility remain unverified.
+- Niri is experimental: stand-only verification, automatic visibility
+  `UNVERIFIED`, first-run empty-window observation unresolved, `complete=false`,
+  no installed-app/settings/tray/autostart/real-quotes verification, and no
+  physical DRM/hotplug/sleep testing.
+- M2 and M5 are targeted `complete=false` runs, not the full W3 matrix. Several
+  results rely on owner visual confirmation rather than automated capture.
+- Fedora 45 and openSUSE Tumbleweed are deferred until separate checks; stock
+  Fedora 44, Debian 13, Ubuntu 24.04/26.04, GNOME Workstation, ARM64 and
+  mixed pip PySide6/system LayerShellQt setups are not supported by this
+  binary kit.
+- Long-duration GPU/thermal/battery soak and real long network degradation
+  were not repeated in W6.5 (W6.1/W6.2 isolated baselines remain); cumulative
+  transparency, Niri `Request::Layers` diagnostics and third-party service
+  detectors are not implemented.
+
+## Clock hint and licensing
+
+When no valid quote is available and Core reports exit code 3, the overlay
+messages and system-time hint are localized (`LOADING QUOTES...` / `ЗАГРУЗКА
+КОТИРОВОК...`, `NO QUOTES AVAILABLE` / `НЕТ КОТИРОВОК`, `CHECK THE SYSTEM
+DATE AND TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`); an already displayed
+quote keeps its graph. HTTP 4xx/5xx and TLS failures provide no clock samples,
+missing `Age` counts as zero.
 
 The project is licensed under the MIT License (`LICENSE`). Bundled Core and
 data attribution, plus external runtime/build dependencies, are documented in

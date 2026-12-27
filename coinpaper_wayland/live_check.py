@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
+import math
 import os
 import platform
 import shutil
@@ -30,17 +30,33 @@ from .check_w1 import (
     _diff_stats,
     _frame_statistics,
 )
-from .core import W3_CORE_COMMIT as CORE_COMMIT
-from .core import W3_CORE_TAG as CORE_TAG
 from .engine import RenderEngine
+from .core import W3_CORE_COMMIT, W3_CORE_TAG
+from .live_kit import (
+    CORE_LOCK_NAME,
+    KIT_METADATA_NAME,
+    KIT_PROFILES,
+    W3_KIT_VERSION,
+    KitProfile,
+    LiveKitError,
+    load_profile,
+    verify_core_export,
+    verify_live_kit_tree,
+)
 
-KIT_VERSION = "w3-live-4"
+KIT_VERSION = W3_KIT_VERSION
+CORE_TAG = W3_CORE_TAG
+CORE_COMMIT = W3_CORE_COMMIT
 SCENE = "Aurora"
 DEFAULT_DURATION = 180.0
 FRACTIONAL_TARGETS = (1.25, 1.5, 1.75)
 ANALYSIS_WIDTH = 960
 COMPOSITORS = ("hyprland", "sway", "niri")
 LAYER_NAMES = {0: "background", 1: "bottom", 2: "top", 3: "overlay"}
+LAYER_TRANSPARENT_ALPHA = 0.01
+LAYER_OPAQUE_ALPHA = 0.99
+LAYER_FULL_COVERAGE_TOLERANCE = 1.0
+LAYER_FULL_COVERAGE_RATIO = 0.99
 RUNTIME_MARKERS = {
     "hyprland": "HYPRLAND_INSTANCE_SIGNATURE",
     "sway": "SWAYSOCK",
@@ -140,6 +156,7 @@ class Recorder:
         duration: float,
         require_full: bool,
         external_screenshots: bool,
+        kit_profile: KitProfile | None = None,
     ) -> None:
         results_root = Path(results_root).expanduser().resolve()
         results_root.mkdir(parents=True, exist_ok=True)
@@ -157,10 +174,11 @@ class Recorder:
             "a", encoding="utf-8", buffering=1
         )
         self.external_screenshots = bool(external_screenshots)
+        self.kit_profile = kit_profile or load_profile(KIT_VERSION)
         self.summary: dict[str, Any] = {
             "kit": {
                 "target": target,
-                "version": KIT_VERSION,
+                "version": self.kit_profile.name,
                 "require_full": require_full,
                 "external_screenshots": self.external_screenshots,
             },
@@ -172,7 +190,10 @@ class Recorder:
             "interrupted": False,
             "error": None,
             "duration_seconds": duration,
-            "core": {"tag": CORE_TAG, "commit": CORE_COMMIT},
+            "core": {
+                "tag": self.kit_profile.core_tag,
+                "commit": self.kit_profile.core_commit,
+            },
             "environment": {},
             "screens": {},
             "visibility": {},
@@ -312,7 +333,8 @@ class Recorder:
     def _write_report(self) -> None:
         s = self.summary
         lines = [
-            f"# Coinpaper Wayland · живая проверка W3 · {s['kit']['target']}",
+            f"# Coinpaper Wayland · живая проверка {s['kit']['version']} · "
+            f"{s['kit']['target']}",
             "",
             f"- **Результат:** {s['result']}",
             f"- **Полное покрытие:** {'да' if s['complete'] else 'нет'}",
@@ -620,37 +642,69 @@ def _query_compositor(target: str, detected: str) -> dict[str, Any]:
     return result
 
 
-def _verify_core_manifest(core_dir: Path) -> tuple[dict[str, Any], list[str]]:
-    manifest_path = core_dir / "core-manifest.json"
-    if not manifest_path.is_file():
-        raise LiveFailure(f"в комплекте нет core/core-manifest.json: {core_dir}")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("tag") != CORE_TAG or manifest.get("commit") != CORE_COMMIT:
-        raise LiveFailure(
-            f"манифест Core не совпадает: {manifest.get('tag')} "
-            f"{manifest.get('commit')}"
+def _kit_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def _resolve_kit_profile(
+    requested: str | None,
+    target: str,
+) -> KitProfile:
+    kit_root = _kit_root()
+    metadata_path = kit_root / KIT_METADATA_NAME
+    detected: str | None = None
+    if metadata_path.is_file():
+        try:
+            document = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise LiveFailure(f"не удалось прочитать kit.json: {error}") from error
+        if isinstance(document, dict) and isinstance(
+            document.get("kit_version"), str
+        ):
+            detected = document["kit_version"]
+        if detected is None:
+            raise LiveFailure("kit.json не содержит kit_version")
+    name = requested or detected or W3_KIT_VERSION
+    try:
+        profile = load_profile(name)
+        if metadata_path.is_file():
+            verify_live_kit_tree(
+                kit_root,
+                profile,
+                target=target,
+                allow_runtime_paths=True,
+            )
+        elif profile.require_manifest:
+            raise LiveKitError(
+                "для профиля W6.5 нужны kit.json и manifest.json комплекта"
+            )
+    except LiveKitError as error:
+        raise LiveFailure(f"проверка комплекта не пройдена: {error}") from error
+    return profile
+
+
+def _verify_core_manifest(
+    core_dir: Path,
+    *,
+    profile: KitProfile | None = None,
+    lock_path: Path | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    active = profile or load_profile(KIT_VERSION)
+    lock_file: Path | None = None
+    if active.require_manifest:
+        lock_file = (
+            Path(lock_path)
+            if lock_path is not None
+            else _kit_root() / CORE_LOCK_NAME
         )
-    files = manifest.get("files")
-    if not isinstance(files, dict) or not files:
-        raise LiveFailure("манифест Core не содержит списка файлов")
-    for name, expected in files.items():
-        path_part = Path(name)
-        if path_part.is_absolute() or ".." in path_part.parts:
-            raise LiveFailure(f"недопустимый путь в манифесте Core: {name}")
-        target = core_dir / name
-        if not target.is_file():
-            raise LiveFailure(f"в экспорте Core отсутствует файл: {name}")
-        digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        if digest != expected:
-            raise LiveFailure(f"файл Core повреждён: {name}")
-    actual = {
-        str(path.relative_to(core_dir))
-        for path in core_dir.rglob("*")
-        if path.is_file() and path.name != "core-manifest.json"
-    }
-    extra = sorted(actual - set(files))
-    if extra:
-        raise LiveFailure(f"в экспорте Core есть лишние файлы: {extra[:5]}")
+    try:
+        manifest = verify_core_export(
+            core_dir,
+            active,
+            lock_path=lock_file,
+        )
+    except LiveKitError as error:
+        raise LiveFailure(str(error)) from error
     return manifest, []
 
 
@@ -711,26 +765,153 @@ def parse_hyprland_layers(data: Any) -> dict[str, list[dict[str, Any]]]:
     outputs: dict[str, list[dict[str, Any]]] = {}
     if not isinstance(data, dict):
         return outputs
+
+    def malformed_entry(
+        *,
+        namespace: Any,
+        level: int | None,
+        level_name: str | None,
+        level_key: Any,
+        order: int | None,
+        item: Any,
+        missing: list[str],
+        reason: str,
+    ) -> dict[str, Any]:
+        entry: dict[str, Any] = {
+            "namespace": namespace if isinstance(namespace, str) else None,
+            "level": level,
+            "level_name": level_name,
+            "level_key": str(level_key),
+            "order": order,
+            "parse_incomplete": list(missing),
+            "reason": reason,
+        }
+        if isinstance(item, dict):
+            for field in ("address", "x", "y", "w", "h", "alpha", "pid"):
+                if field in item:
+                    entry[field] = item[field]
+        return entry
+
+    def level_items(value: Any) -> tuple[list[Any] | None, bool]:
+        if isinstance(value, dict):
+            value = value.get("layers", value.get("surfaces", []))
+        if not isinstance(value, list):
+            return None, False
+        return value, True
+
     for output, info in data.items():
-        if not isinstance(output, str) or not isinstance(info, dict):
+        if not isinstance(output, str):
+            continue
+        if not isinstance(info, dict):
+            outputs[output] = [
+                malformed_entry(
+                    namespace=None,
+                    level=None,
+                    level_name=None,
+                    level_key=None,
+                    order=None,
+                    item=info,
+                    missing=["levels"],
+                    reason="некорректная структура выхода в hyprctl layers",
+                )
+            ]
             continue
         levels = info.get("levels", info)
         if not isinstance(levels, dict):
+            outputs[output] = [
+                malformed_entry(
+                    namespace=None,
+                    level=None,
+                    level_name=None,
+                    level_key=None,
+                    order=None,
+                    item=info,
+                    missing=["levels"],
+                    reason="некорректная структура levels в hyprctl layers",
+                )
+            ]
             continue
         entries: list[dict[str, Any]] = []
         for key, value in levels.items():
             rank = _layer_rank(key)
+            items, valid_list = level_items(value)
             if rank is None:
+                if items:
+                    for order, item in enumerate(items):
+                        namespace = (
+                            item.get("namespace")
+                            if isinstance(item, dict)
+                            else None
+                        )
+                        entries.append(
+                            malformed_entry(
+                                namespace=namespace,
+                                level=None,
+                                level_name=None,
+                                level_key=key,
+                                order=order,
+                                item=item,
+                                missing=["level"],
+                                reason="неизвестный уровень слоя",
+                            )
+                        )
+                else:
+                    entries.append(
+                        malformed_entry(
+                            namespace=None,
+                            level=None,
+                            level_name=None,
+                            level_key=key,
+                            order=None,
+                            item=value,
+                            missing=["level"],
+                            reason="неизвестный уровень слоя",
+                        )
+                    )
                 continue
-            if isinstance(value, dict):
-                value = value.get("layers", value.get("surfaces", []))
-            if not isinstance(value, list):
+            if not valid_list or items is None:
+                entries.append(
+                    malformed_entry(
+                        namespace=None,
+                        level=rank,
+                        level_name=LAYER_NAMES[rank],
+                        level_key=key,
+                        order=None,
+                        item=value,
+                        missing=["layers"],
+                        reason="некорректный список слоёв",
+                    )
+                )
                 continue
-            for order, item in enumerate(value):
+            for order, item in enumerate(items):
                 if not isinstance(item, dict):
+                    entries.append(
+                        malformed_entry(
+                            namespace=None,
+                            level=rank,
+                            level_name=LAYER_NAMES[rank],
+                            level_key=key,
+                            order=order,
+                            item=item,
+                            missing=["entry"],
+                            reason="некорректная запись слоя",
+                        )
+                    )
                     continue
                 namespace = item.get("namespace")
-                if not isinstance(namespace, str):
+                if not isinstance(namespace, str) or not namespace:
+                    entries.append(
+                        malformed_entry(
+                            namespace=namespace,
+                            level=rank,
+                            level_name=LAYER_NAMES[rank],
+                            level_key=key,
+                            order=order,
+                            item=item,
+                            missing=["namespace"],
+                            reason="отсутствует или невалиден namespace",
+                        )
+                    )
                     continue
                 entry: dict[str, Any] = {
                     "namespace": namespace,
@@ -743,7 +924,23 @@ def parse_hyprland_layers(data: Any) -> dict[str, list[dict[str, Any]]]:
                     if field in item:
                         entry[field] = item[field]
                 entries.append(entry)
-        entries.sort(key=lambda entry: (entry["level"], entry["order"]))
+
+        def sort_key(entry: dict[str, Any]) -> tuple[int, int]:
+            level = entry.get("level")
+            order = entry.get("order")
+            level_rank = (
+                level
+                if isinstance(level, int) and not isinstance(level, bool)
+                else 4
+            )
+            sort_order = (
+                order
+                if isinstance(order, int) and not isinstance(order, bool)
+                else 10**9
+            )
+            return level_rank, sort_order
+
+        entries.sort(key=sort_key)
         outputs[output] = entries
     return outputs
 
@@ -752,71 +949,613 @@ def _layer_covers_output(
     entry: dict[str, Any],
     logical_size: tuple[int, int] | None,
 ) -> bool:
-    if not logical_size:
+    output_size = _layer_logical_size(logical_size)
+    alpha = _layer_alpha(entry)
+    if (
+        output_size is None
+        or alpha is None
+        or alpha < LAYER_OPAQUE_ALPHA
+    ):
         return False
-    try:
-        alpha = float(entry.get("alpha"))
-        width = float(entry.get("w"))
-        height = float(entry.get("h"))
-    except (TypeError, ValueError):
-        return False
-    target_width, target_height = logical_size
-    if alpha < 0.99 or target_width <= 0 or target_height <= 0:
-        return False
-    return (
-        width >= float(target_width) * 0.99
-        and height >= float(target_height) * 0.99
+    intersection = _layer_intersection(
+        entry, (0.0, 0.0, output_size[0], output_size[1])
     )
+    return bool(intersection and intersection["full"])
+
+
+def _layer_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    return number
+
+
+def _layer_level(entry: dict[str, Any]) -> int | None:
+    level = entry.get("level")
+    if isinstance(level, bool) or not isinstance(level, int):
+        return None
+    return level if level in LAYER_NAMES else None
+
+
+def _layer_order(entry: dict[str, Any]) -> int | None:
+    order = entry.get("order")
+    if (
+        isinstance(order, bool)
+        or not isinstance(order, int)
+        or order < 0
+    ):
+        return None
+    return order
+
+
+def _layer_alpha(entry: dict[str, Any]) -> float | None:
+    alpha = _layer_number(entry.get("alpha"))
+    if alpha is None or alpha < 0.0 or alpha > 1.0:
+        return None
+    return alpha
+
+
+def _layer_logical_size(
+    logical_size: tuple[int, int] | None,
+) -> tuple[float, float] | None:
+    if not isinstance(logical_size, (tuple, list)) or len(logical_size) != 2:
+        return None
+    width = _layer_number(logical_size[0])
+    height = _layer_number(logical_size[1])
+    if width is None or height is None or width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
+def _layer_output_geometry(
+    value: Any,
+) -> tuple[float, float, float, float] | None:
+    if not isinstance(value, (tuple, list)) or len(value) != 4:
+        return None
+    numbers = [_layer_number(item) for item in value]
+    if any(number is None for number in numbers):
+        return None
+    x, y, width, height = (float(number) for number in numbers if number is not None)
+    if width <= 0 or height <= 0:
+        return None
+    return x, y, width, height
+
+
+def _hyprland_output_geometry(
+    monitors: Any,
+    output_name: str,
+) -> tuple[float, float, float, float] | None:
+    if not isinstance(monitors, list):
+        return None
+    matches = [
+        monitor
+        for monitor in monitors
+        if isinstance(monitor, dict) and monitor.get("name") == output_name
+    ]
+    if len(matches) != 1:
+        return None
+    monitor = matches[0]
+    if monitor.get("disabled") is True:
+        return None
+    x = _layer_number(monitor.get("x"))
+    y = _layer_number(monitor.get("y"))
+    width = _layer_number(monitor.get("width"))
+    height = _layer_number(monitor.get("height"))
+    scale = _layer_number(monitor.get("scale"))
+    transform = monitor.get("transform")
+    if (
+        x is None
+        or y is None
+        or width is None
+        or height is None
+        or scale is None
+        or width <= 0
+        or height <= 0
+        or scale <= 0
+        or isinstance(transform, bool)
+        or not isinstance(transform, int)
+        or transform < 0
+        or transform > 7
+    ):
+        return None
+    if transform % 2 == 1:
+        logical_width = height / scale
+        logical_height = width / scale
+    else:
+        logical_width = width / scale
+        logical_height = height / scale
+    if logical_width <= 0 or logical_height <= 0:
+        return None
+    return x, y, logical_width, logical_height
+
+
+def _missing_geometry_fields(entry: dict[str, Any]) -> list[str]:
+    missing: list[str] = []
+    for field in ("x", "y", "w", "h"):
+        if _layer_number(entry.get(field)) is None:
+            missing.append(field)
+    if not missing:
+        width = _layer_number(entry.get("w"))
+        height = _layer_number(entry.get("h"))
+        if width is not None and width <= 0:
+            missing.append("w")
+        if height is not None and height <= 0:
+            missing.append("h")
+    return missing
+
+
+def _layer_intersection(
+    entry: dict[str, Any],
+    output_geometry: tuple[float, float, float, float],
+) -> dict[str, Any] | None:
+    x = _layer_number(entry.get("x"))
+    y = _layer_number(entry.get("y"))
+    width = _layer_number(entry.get("w"))
+    height = _layer_number(entry.get("h"))
+    if (
+        x is None
+        or y is None
+        or width is None
+        or height is None
+        or width <= 0
+        or height <= 0
+    ):
+        return None
+    output_x, output_y, output_width, output_height = output_geometry
+    left = max(output_x, x)
+    top = max(output_y, y)
+    right = min(output_x + output_width, x + width)
+    bottom = min(output_y + output_height, y + height)
+    intersection_width = max(0.0, right - left)
+    intersection_height = max(0.0, bottom - top)
+    area = intersection_width * intersection_height
+    coverage = area / (output_width * output_height)
+    tolerance = LAYER_FULL_COVERAGE_TOLERANCE
+    full = (
+        left <= output_x + tolerance
+        and top <= output_y + tolerance
+        and right >= output_x + output_width - tolerance
+        and bottom >= output_y + output_height - tolerance
+        and coverage >= LAYER_FULL_COVERAGE_RATIO
+    )
+    return {
+        "x": round(left, 3),
+        "y": round(top, 3),
+        "w": round(intersection_width, 3),
+        "h": round(intersection_height, 3),
+        "area": round(area, 3),
+        "coverage": round(coverage, 6),
+        "full": full,
+    }
 
 
 def evaluate_layer_visibility(
     layers: list[dict[str, Any]],
     namespace: str,
     logical_size: tuple[int, int] | None = None,
+    output_geometry: tuple[int, int, int, int] | None = None,
 ) -> dict[str, Any]:
-    """Determine whether a layer is above wallpaper-level occluders."""
+    """Classify Hyprland layer visibility without overclaiming occlusion."""
     matches = [
-        entry for entry in layers if entry.get("namespace") == namespace
+        entry
+        for entry in layers
+        if isinstance(entry, dict)
+        and entry.get("namespace") == namespace
     ]
     if not matches:
         return {
             "status": "unverified",
             "reason": f"слой {namespace} не найден в hyprctl layers",
             "namespace": namespace,
+            "blockers": [],
+            "confirmed_overlaps": [],
+            "potential_conflicts": [],
+            "incomplete": [],
             "layers": layers,
         }
-    ours = matches[-1]
+    if len(matches) != 1:
+        return {
+            "status": "unverified",
+            "reason": (
+                f"несколько поверхностей с namespace {namespace} "
+                "делают выбор собственной поверхности неоднозначным"
+            ),
+            "namespace": namespace,
+            "blockers": [],
+            "confirmed_overlaps": [],
+            "potential_conflicts": [],
+            "incomplete": [
+                {
+                    "reason": "несколько совпадений namespace",
+                    "matches": len(matches),
+                }
+            ],
+            "layers": layers,
+        }
+    ours = matches[0]
+    own_level = _layer_level(ours)
+    if own_level is None:
+        return {
+            "status": "unverified",
+            "reason": "неизвестен уровень собственной поверхности",
+            "namespace": namespace,
+            "ours": ours,
+            "blockers": [],
+            "confirmed_overlaps": [],
+            "potential_conflicts": [],
+            "incomplete": [
+                {
+                    "namespace": namespace,
+                    "reason": "неизвестный уровень",
+                    "missing": ["level"],
+                }
+            ],
+            "layers": layers,
+        }
+    def unverified(
+        reason: str,
+        missing: list[str],
+        detail: str,
+    ) -> dict[str, Any]:
+        return {
+            "status": "unverified",
+            "reason": reason,
+            "namespace": namespace,
+            "layer": LAYER_NAMES.get(own_level, str(own_level)),
+            "level": own_level,
+            "ours": ours,
+            "blockers": [],
+            "confirmed_overlaps": [],
+            "potential_conflicts": [],
+            "incomplete": [
+                {
+                    "namespace": namespace,
+                    "reason": detail,
+                    "missing": missing,
+                }
+            ],
+            "layers": layers,
+        }
+
+    logical = (
+        _layer_logical_size(logical_size)
+        if logical_size is not None
+        else None
+    )
+    explicit_output: tuple[float, float, float, float] | None = None
+    if output_geometry is not None:
+        explicit_output = _layer_output_geometry(output_geometry)
+        if explicit_output is None:
+            return unverified(
+                "некорректная геометрия выхода; проверить перекрытие нельзя",
+                ["output_geometry"],
+                "некорректная геометрия выхода",
+            )
+        if logical_size is not None:
+            if logical is None:
+                return unverified(
+                    "некорректный логический размер выхода",
+                    ["logical_size"],
+                    "некорректный логический размер выхода",
+                )
+            if (
+                abs(explicit_output[2] - logical[0])
+                > LAYER_FULL_COVERAGE_TOLERANCE
+                or abs(explicit_output[3] - logical[1])
+                > LAYER_FULL_COVERAGE_TOLERANCE
+            ):
+                return unverified(
+                    "логический размер выхода не совпадает с геометрией "
+                    "монитора; координаты неоднозначны",
+                    ["output_geometry"],
+                    "размер выхода не совпадает с монитором",
+                )
+        output_rect = explicit_output
+    elif logical is None:
+        return unverified(
+            "неизвестен корректный логический размер выхода; "
+            "геометрию перекрытия проверить нельзя",
+            ["logical_size"],
+            "неизвестный логический размер выхода",
+        )
+    else:
+        # Hyprland reports layer geometry in global logical coordinates.
+        # Legacy direct callers without monitor geometry use the (0,0)
+        # rectangle only after own-surface validation confirms it below.
+        output_rect = (0.0, 0.0, logical[0], logical[1])
+    own_missing = _missing_geometry_fields(ours)
+    if own_missing:
+        return unverified(
+            "геометрия собственной поверхности отсутствует или невалидна; "
+            "видимость не подтверждена",
+            own_missing,
+            "отсутствует или невалидна геометрия собственной поверхности",
+        )
+    own_alpha = _layer_alpha(ours)
+    if own_alpha is None:
+        return unverified(
+            "у собственной поверхности отсутствует или невалидна "
+            "прозрачность alpha; видимость не подтверждена",
+            ["alpha"],
+            "отсутствует или невалидна прозрачность alpha "
+            "собственной поверхности",
+        )
+    if own_alpha <= LAYER_TRANSPARENT_ALPHA:
+        return {
+            "status": "unverified",
+            "reason": (
+                "собственная поверхность полностью прозрачна "
+                "(alpha <= 0.01); видимость не подтверждена"
+            ),
+            "namespace": namespace,
+            "layer": LAYER_NAMES.get(own_level, str(own_level)),
+            "level": own_level,
+            "ours": ours,
+            "blockers": [],
+            "confirmed_overlaps": [],
+            "potential_conflicts": [],
+            "incomplete": [
+                {
+                    "namespace": namespace,
+                    "reason": "собственная поверхность полностью прозрачна",
+                    "missing": [],
+                    "alpha": own_alpha,
+                }
+            ],
+            "layers": layers,
+        }
+    own_intersection = _layer_intersection(ours, output_rect)
+    if (
+        own_intersection is None
+        or not own_intersection.get("full")
+    ):
+        return unverified(
+            "собственная поверхность не покрывает выход в проверяемой "
+            "системе координат; начало координат Hyprland не определено "
+            "однозначно",
+            ["output_geometry"],
+            "геометрия собственной поверхности не покрывает выход "
+            "при выбранном начале координат",
+        )
+    own_order = _layer_order(ours)
     blockers: list[dict[str, Any]] = []
+    confirmed_overlaps: list[dict[str, Any]] = []
+    potential_conflicts: list[dict[str, Any]] = []
+    incomplete: list[dict[str, Any]] = []
     for entry in layers:
-        if entry is ours:
-            continue
-        if entry["level"] < ours["level"]:
-            continue
-        if entry["level"] == ours["level"]:
-            if entry["order"] <= ours["order"]:
-                continue
-            blockers.append(
+        if not isinstance(entry, dict):
+            incomplete.append(
                 {
-                    **entry,
-                    "reason": "слой того же уровня расположен выше",
+                    "reason": "некорректная запись слоя",
+                    "missing": ["entry"],
                 }
             )
-        elif _layer_covers_output(entry, logical_size):
-            blockers.append(
+            continue
+        entry_namespace = entry.get("namespace")
+        if entry is ours or entry_namespace == namespace:
+            # Own surface (and all duplicate own-namespace entries) is never
+            # an occluder candidate.
+            continue
+        if not isinstance(entry_namespace, str) or not entry_namespace:
+            incomplete.append(
                 {
                     **entry,
-                    "reason": "непрозрачный полноэкранный слой выше обоев",
+                    "namespace": (
+                        entry_namespace
+                        if isinstance(entry_namespace, str)
+                        else None
+                    ),
+                    "reason": "отсутствует или невалиден namespace",
+                    "missing": ["namespace"],
                 }
             )
-    return {
-        "status": "blocked" if blockers else "verified",
+            continue
+        parse_incomplete = entry.get("parse_incomplete")
+        if isinstance(parse_incomplete, list) and parse_incomplete:
+            incomplete.append(
+                {
+                    **entry,
+                    "reason": str(
+                        entry.get("reason")
+                        or "некорректная запись hyprctl layers"
+                    ),
+                    "missing": list(parse_incomplete),
+                }
+            )
+            continue
+        foreign_level = _layer_level(entry)
+        if foreign_level is None:
+            incomplete.append(
+                {
+                    **entry,
+                    "reason": "неизвестный уровень слоя",
+                    "missing": ["level"],
+                }
+            )
+            continue
+        if foreign_level < own_level:
+            continue
+        alpha = _layer_alpha(entry)
+        if alpha is None:
+            incomplete.append(
+                {
+                    **entry,
+                    "reason": "отсутствует или невалидна прозрачность alpha",
+                    "missing": ["alpha"],
+                }
+            )
+            continue
+        if alpha <= LAYER_TRANSPARENT_ALPHA:
+            # Known fully transparent surface cannot visually cover anything.
+            continue
+        missing_geometry = _missing_geometry_fields(entry)
+        if missing_geometry:
+            incomplete.append(
+                {
+                    **entry,
+                    "reason": "отсутствуют или невалидны координаты/размеры",
+                    "missing": missing_geometry,
+                }
+            )
+            continue
+        intersection = _layer_intersection(entry, output_rect)
+        if intersection is None:
+            incomplete.append(
+                {
+                    **entry,
+                    "reason": "не удалось вычислить пересечение с выходом",
+                    "missing": ["x", "y", "w", "h"],
+                }
+            )
+            continue
+        if intersection["area"] <= 0:
+            continue
+        if foreign_level > own_level:
+            full = bool(intersection["full"])
+            opaque = alpha >= LAYER_OPAQUE_ALPHA
+            if not full:
+                reason = (
+                    "частичное полупрозрачное перекрытие слоем выше обоев"
+                    if not opaque
+                    else "частичное перекрытие слоем выше обоев"
+                )
+            elif not opaque:
+                reason = "полупрозрачное перекрытие слоем выше обоев"
+            else:
+                reason = "непрозрачный полноэкранный слой выше обоев"
+            evidence = {
+                **entry,
+                "reason": reason,
+                "z_relation": "above_protocol",
+                "intersection": intersection,
+                "coverage": intersection["coverage"],
+                "alpha": alpha,
+                "opaque": opaque,
+            }
+            if full and opaque:
+                blockers.append(evidence)
+                confirmed_overlaps.append({**evidence, "kind": "full"})
+            else:
+                confirmed_overlaps.append({**evidence, "kind": "partial"})
+            continue
+        foreign_order = _layer_order(entry)
+        if foreign_order is None:
+            incomplete.append(
+                {
+                    **entry,
+                    "reason": "отсутствует или невалиден порядок слоя того же уровня",
+                    "missing": ["order"],
+                }
+            )
+            continue
+        if own_order is None:
+            incomplete.append(
+                {
+                    **entry,
+                    "reason": (
+                        "у собственной поверхности отсутствует "
+                        "валидный порядок слоя"
+                    ),
+                    "missing": ["order"],
+                }
+            )
+            continue
+        if foreign_order == own_order:
+            incomplete.append(
+                {
+                    **entry,
+                    "reason": "неоднозначный порядок слоя того же уровня",
+                    "missing": ["order"],
+                }
+            )
+            continue
+        above = foreign_order > own_order
+        potential_conflicts.append(
+            {
+                **entry,
+                "reason": (
+                    "слой того же уровня расположен выше в снимке; "
+                    "порядок внутри уровня не гарантирован"
+                    if above
+                    else "слой того же уровня расположен ниже в снимке; "
+                    "порядок внутри уровня не гарантирован"
+                ),
+                "z_relation": (
+                    "same_level_after_snapshot"
+                    if above
+                    else "same_level_before_snapshot"
+                ),
+                "priority": "high" if above else "low",
+                "intersection": intersection,
+                "coverage": intersection["coverage"],
+                "alpha": alpha,
+            }
+        )
+    if blockers:
+        status = "blocked"
+    elif incomplete:
+        status = "unverified"
+    elif confirmed_overlaps:
+        status = "confirmed_partial_overlap"
+    elif potential_conflicts:
+        status = "potential_conflict"
+    else:
+        status = "verified"
+    result: dict[str, Any] = {
+        "status": status,
         "namespace": namespace,
-        "layer": ours["level_name"],
-        "level": ours["level"],
+        "layer": LAYER_NAMES.get(own_level, str(own_level)),
+        "level": own_level,
         "ours": ours,
         "blockers": blockers,
+        "confirmed_overlaps": confirmed_overlaps,
+        "potential_conflicts": potential_conflicts,
+        "incomplete": incomplete,
+        "coordinate_space": "global_logical",
+        "output_geometry": [
+            round(output_rect[0], 3),
+            round(output_rect[1], 3),
+            round(output_rect[2], 3),
+            round(output_rect[3], 3),
+        ],
         "layers": layers,
     }
+    if status == "unverified":
+        details: list[str] = []
+        for item in incomplete:
+            if not isinstance(item, dict):
+                details.append("некорректная запись")
+                continue
+            name = item.get("namespace", "?")
+            missing = item.get("missing")
+            if isinstance(missing, list) and missing:
+                details.append(
+                    f"{name}: отсутствуют/невалидны {', '.join(map(str, missing))}"
+                )
+            else:
+                details.append(f"{name}: {item.get('reason', 'неполные данные')}")
+        result["reason"] = (
+            "недостаточно данных для подтверждения видимости: "
+            + ("; ".join(details[:5]) if details else "нет данных")
+        )
+    elif status == "confirmed_partial_overlap":
+        names = ", ".join(
+            str(item.get("namespace")) for item in confirmed_overlaps
+        )
+        result["reason"] = (
+            "подтверждено частичное или полупрозрачное перекрытие: " + names
+        )
+    elif status == "potential_conflict":
+        names = ", ".join(
+            str(item.get("namespace")) for item in potential_conflicts
+        )
+        result["reason"] = (
+            "обнаружен потенциальный конфликт слоёв (без подтверждения "
+            "визуального перекрытия): " + names
+        )
+    return result
 
 
 def _hyprland_layer_visibility(
@@ -865,7 +1604,48 @@ def _hyprland_layer_visibility(
             "outputs": sorted(outputs),
             "raw": payload,
         }
-    evaluation = evaluate_layer_visibility(layers, namespace, logical_size)
+    monitors_result = query(["hyprctl", "-j", "monitors"])
+    if not isinstance(monitors_result, subprocess.CompletedProcess):
+        return {
+            **base,
+            "status": "unverified",
+            "reason": f"hyprctl monitors недоступен: {monitors_result}",
+        }
+    if monitors_result.returncode != 0:
+        return {
+            **base,
+            "status": "unverified",
+            "reason": f"hyprctl monitors rc={monitors_result.returncode}: "
+            f"{monitors_result.stderr.strip()[:300]}",
+        }
+    try:
+        monitors_payload = json.loads(monitors_result.stdout)
+    except (TypeError, ValueError) as error:
+        return {
+            **base,
+            "status": "unverified",
+            "reason": f"некорректный JSON hyprctl monitors: {error}",
+            "raw_monitors_stdout": monitors_result.stdout[:20000],
+        }
+    output_geometry = _hyprland_output_geometry(
+        monitors_payload, output_name
+    )
+    if output_geometry is None:
+        return {
+            **base,
+            "status": "unverified",
+            "reason": (
+                f"не удалось однозначно определить глобальную геометрию "
+                f"выхода {output_name} в hyprctl monitors"
+            ),
+            "raw_monitors": monitors_payload,
+        }
+    evaluation = evaluate_layer_visibility(
+        layers,
+        namespace,
+        logical_size,
+        output_geometry=output_geometry,
+    )
     return {**base, **evaluation, "raw": payload}
 
 
@@ -1177,6 +1957,29 @@ def _check_binding_visibility(
                     "status": "verified",
                     "layer": layer_result.get("layer"),
                 }
+            )
+        elif layer_status == "confirmed_partial_overlap":
+            names = ", ".join(
+                str(item.get("namespace"))
+                for item in layer_result.get("confirmed_overlaps", [])
+            )
+            unverified.append(
+                "подтверждено частичное/полупрозрачное перекрытие "
+                "Hyprland"
+                + (f": {names}" if names else "")
+                + ": "
+                + str(layer_result.get("reason", "нет данных"))
+            )
+        elif layer_status == "potential_conflict":
+            names = ", ".join(
+                str(item.get("namespace"))
+                for item in layer_result.get("potential_conflicts", [])
+            )
+            unverified.append(
+                "потенциальный конфликт слоёв Hyprland"
+                + (f": {names}" if names else "")
+                + ": "
+                + str(layer_result.get("reason", "нет данных"))
             )
         else:
             unverified.append(
@@ -1520,12 +2323,21 @@ def _run_live(args: argparse.Namespace) -> int:
     results_root = args.results_dir
     if results_root is None:
         results_root = Path(__file__).resolve().parents[1] / "results"
+    try:
+        kit_profile = _resolve_kit_profile(
+            getattr(args, "kit_profile", None),
+            args.target,
+        )
+    except LiveFailure as error:
+        print(f"LiveFailure: {error}", file=sys.stderr, flush=True)
+        return 1
     recorder = Recorder(
         results_root,
         args.target,
         args.duration,
         args.require_full,
         args.external_screenshots,
+        kit_profile=kit_profile,
     )
     _RECORDER = recorder
 
@@ -1542,12 +2354,17 @@ def _run_live(args: argparse.Namespace) -> int:
     try:
         if not os.environ.get("WAYLAND_DISPLAY"):
             raise LiveFailure("WAYLAND_DISPLAY не задан; запустите комплект в тестовом Wayland-сеансе")
-        core_manifest, _ = _verify_core_manifest(core_dir)
+        lock_path = _kit_root() / CORE_LOCK_NAME
+        core_manifest, _ = _verify_core_manifest(
+            core_dir,
+            profile=kit_profile,
+            lock_path=lock_path if lock_path.is_file() else None,
+        )
         fixture = _verify_fixture(fixture_path)
         recorder.check(
             "kit:core",
             True,
-            f"Core {CORE_TAG} {CORE_COMMIT}, "
+            f"Core {kit_profile.core_tag} {kit_profile.core_commit}, "
             f"{len(core_manifest['files'])} файлов проверено по манифесту",
         )
         recorder.check("kit:fixture", True, f"{fixture['symbol']}/{fixture['period']} {fixture['exchange']}")
@@ -2024,6 +2841,15 @@ def main(argv: list[str] | None = None) -> int:
         choices=("hyprland", "niri"),
         default="hyprland",
         help="compositor kit target (default: hyprland)",
+    )
+    parser.add_argument(
+        "--kit-profile",
+        choices=tuple(sorted(KIT_PROFILES)),
+        default=None,
+        help=(
+            "live kit profile (default: kit.json version, or "
+            f"{W3_KIT_VERSION} without kit.json)"
+        ),
     )
     parser.add_argument(
         "--core-dir",

@@ -243,19 +243,29 @@ class LiveCheckRegressionTests(unittest.TestCase):
         self.assertEqual(result["layer"], "bottom")
         self.assertEqual(result["blockers"], [])
 
-    def test_layer_visibility_flags_same_level_layer_mapped_above(self) -> None:
+    def test_layer_visibility_same_level_layer_above_is_potential(self) -> None:
         layers = [
             {
                 "namespace": "coinpaper-w3-live-hyprland-HDMI-A-1",
-                "level": 0,
-                "level_name": "background",
+                "level": 1,
+                "level_name": "bottom",
                 "order": 0,
+                "x": 0,
+                "y": 0,
+                "w": 1920,
+                "h": 1080,
+                "alpha": 1.0,
             },
             {
                 "namespace": "omarchy-background",
-                "level": 0,
-                "level_name": "background",
+                "level": 1,
+                "level_name": "bottom",
                 "order": 1,
+                "x": 0,
+                "y": 0,
+                "w": 1920,
+                "h": 1080,
+                "alpha": 1.0,
             },
         ]
         result = live.evaluate_layer_visibility(
@@ -263,10 +273,49 @@ class LiveCheckRegressionTests(unittest.TestCase):
             "coinpaper-w3-live-hyprland-HDMI-A-1",
             (1920, 1080),
         )
-        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["status"], "potential_conflict")
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(result["confirmed_overlaps"], [])
         self.assertEqual(
-            [entry["namespace"] for entry in result["blockers"]],
+            [entry["namespace"] for entry in result["potential_conflicts"]],
             ["omarchy-background"],
+        )
+        self.assertEqual(
+            result["potential_conflicts"][0]["priority"], "high"
+        )
+        self.assertEqual(result["potential_conflicts"][0]["coverage"], 1.0)
+
+    def test_layer_visibility_same_level_missing_fields_is_unverified(self) -> None:
+        layers = [
+            {
+                "namespace": "coinpaper",
+                "level": 1,
+                "level_name": "bottom",
+                "order": 0,
+                "x": 0,
+                "y": 0,
+                "w": 1920,
+                "h": 1080,
+                "alpha": 1.0,
+            },
+            {
+                "namespace": "other",
+                "level": 1,
+                "level_name": "bottom",
+                "order": 1,
+            },
+        ]
+        result = live.evaluate_layer_visibility(
+            layers,
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(result["potential_conflicts"], [])
+        self.assertIn("недостаточно данных", result["reason"])
+        self.assertEqual(
+            result["incomplete"][0]["namespace"], "other"
         )
 
     def test_layer_visibility_flags_opaque_full_output_upper_layer(self) -> None:
@@ -276,12 +325,19 @@ class LiveCheckRegressionTests(unittest.TestCase):
                 "level": 1,
                 "level_name": "bottom",
                 "order": 0,
+                "x": 0,
+                "y": 0,
+                "w": 1920,
+                "h": 1080,
+                "alpha": 1.0,
             },
             {
                 "namespace": "lockscreen",
                 "level": 3,
                 "level_name": "overlay",
                 "order": 0,
+                "x": 0,
+                "y": 0,
                 "w": 1920,
                 "h": 1080,
                 "alpha": 1.0,
@@ -289,15 +345,849 @@ class LiveCheckRegressionTests(unittest.TestCase):
         ]
         blocked = live.evaluate_layer_visibility(layers, "coinpaper", (1920, 1080))
         self.assertEqual(blocked["status"], "blocked")
+        self.assertEqual(
+            [entry["namespace"] for entry in blocked["blockers"]],
+            ["lockscreen"],
+        )
+        self.assertEqual(
+            [entry["kind"] for entry in blocked["confirmed_overlaps"]],
+            ["full"],
+        )
         layers[1]["alpha"] = 0.4
-        visible = live.evaluate_layer_visibility(layers, "coinpaper", (1920, 1080))
-        self.assertEqual(visible["status"], "verified")
-        layers[1]["alpha"] = 1.0
-        layers[1]["h"] = 26
-        visible_bar = live.evaluate_layer_visibility(
+        translucent = live.evaluate_layer_visibility(
             layers, "coinpaper", (1920, 1080)
         )
-        self.assertEqual(visible_bar["status"], "verified")
+        self.assertEqual(translucent["status"], "confirmed_partial_overlap")
+        self.assertEqual(translucent["blockers"], [])
+        self.assertEqual(
+            [entry["kind"] for entry in translucent["confirmed_overlaps"]],
+            ["partial"],
+        )
+        self.assertEqual(translucent["confirmed_overlaps"][0]["coverage"], 1.0)
+        self.assertFalse(translucent["confirmed_overlaps"][0]["opaque"])
+        layers[1]["alpha"] = 1.0
+        layers[1]["h"] = 26
+        partial_bar = live.evaluate_layer_visibility(
+            layers, "coinpaper", (1920, 1080)
+        )
+        self.assertEqual(partial_bar["status"], "confirmed_partial_overlap")
+        self.assertEqual(partial_bar["blockers"], [])
+        self.assertEqual(
+            [entry["namespace"] for entry in partial_bar["confirmed_overlaps"]],
+            ["lockscreen"],
+        )
+        self.assertLess(partial_bar["confirmed_overlaps"][0]["coverage"], 0.05)
+
+    def test_layer_visibility_panel_32px_same_and_upper_levels(self) -> None:
+        own = {
+            "namespace": "coinpaper",
+            "level": 1,
+            "level_name": "bottom",
+            "order": 0,
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "alpha": 1.0,
+        }
+        panel = {
+            "namespace": "panel",
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 32,
+            "alpha": 1.0,
+        }
+        same = live.evaluate_layer_visibility(
+            [
+                own,
+                {
+                    **panel,
+                    "level": 1,
+                    "level_name": "bottom",
+                    "order": 1,
+                },
+            ],
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(same["status"], "potential_conflict")
+        self.assertEqual(same["blockers"], [])
+        self.assertEqual(same["confirmed_overlaps"], [])
+        self.assertEqual(
+            [entry["namespace"] for entry in same["potential_conflicts"]],
+            ["panel"],
+        )
+        self.assertAlmostEqual(
+            same["potential_conflicts"][0]["coverage"], 32 / 1080, places=5
+        )
+        upper = live.evaluate_layer_visibility(
+            [
+                own,
+                {
+                    **panel,
+                    "level": 2,
+                    "level_name": "top",
+                    "order": 0,
+                },
+            ],
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(upper["status"], "confirmed_partial_overlap")
+        self.assertEqual(upper["blockers"], [])
+        self.assertEqual(
+            [entry["namespace"] for entry in upper["confirmed_overlaps"]],
+            ["panel"],
+        )
+        self.assertEqual(
+            upper["confirmed_overlaps"][0]["kind"], "partial"
+        )
+
+    def test_layer_visibility_transparent_fullscreens_are_ignored(self) -> None:
+        own = {
+            "namespace": "coinpaper",
+            "level": 1,
+            "level_name": "bottom",
+            "order": 0,
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "alpha": 1.0,
+        }
+        for level, level_name, order in (
+            (1, "bottom", 1),
+            (3, "overlay", 0),
+        ):
+            with self.subTest(level=level_name):
+                result = live.evaluate_layer_visibility(
+                    [
+                        own,
+                        {
+                            "namespace": "transparent",
+                            "level": level,
+                            "level_name": level_name,
+                            "order": order,
+                            "x": 0,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 0.0,
+                        },
+                    ],
+                    "coinpaper",
+                    (1920, 1080),
+                )
+                self.assertEqual(result["status"], "verified")
+                self.assertEqual(result["blockers"], [])
+                self.assertEqual(result["confirmed_overlaps"], [])
+                self.assertEqual(result["potential_conflicts"], [])
+                self.assertEqual(result["incomplete"], [])
+
+    def test_layer_visibility_same_level_full_opaque_is_not_blocked(self) -> None:
+        result = live.evaluate_layer_visibility(
+            [
+                {
+                    "namespace": "coinpaper",
+                    "level": 1,
+                    "level_name": "bottom",
+                    "order": 0,
+                    "x": 0,
+                    "y": 0,
+                    "w": 1920,
+                    "h": 1080,
+                    "alpha": 1.0,
+                },
+                {
+                    "namespace": "other-live",
+                    "level": 1,
+                    "level_name": "bottom",
+                    "order": 1,
+                    "x": 0,
+                    "y": 0,
+                    "w": 1920,
+                    "h": 1080,
+                    "alpha": 1.0,
+                },
+            ],
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(result["status"], "potential_conflict")
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(result["confirmed_overlaps"], [])
+        self.assertEqual(
+            result["potential_conflicts"][0]["priority"], "high"
+        )
+
+    def test_layer_visibility_same_level_below_snapshot_is_potential(self) -> None:
+        result = live.evaluate_layer_visibility(
+            [
+                {
+                    "namespace": "coinpaper",
+                    "level": 1,
+                    "level_name": "bottom",
+                    "order": 1,
+                    "x": 0,
+                    "y": 0,
+                    "w": 1920,
+                    "h": 1080,
+                    "alpha": 1.0,
+                },
+                {
+                    "namespace": "other-bottom",
+                    "level": 1,
+                    "level_name": "bottom",
+                    "order": 0,
+                    "x": 0,
+                    "y": 0,
+                    "w": 1920,
+                    "h": 32,
+                    "alpha": 1.0,
+                },
+            ],
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(result["status"], "potential_conflict")
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(
+            result["potential_conflicts"][0]["priority"], "low"
+        )
+
+    def test_layer_visibility_geometry_coordinates_and_offscreen(self) -> None:
+        own = {
+            "namespace": "coinpaper",
+            "level": 1,
+            "level_name": "bottom",
+            "order": 0,
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "alpha": 1.0,
+        }
+        offscreen = live.evaluate_layer_visibility(
+            [
+                own,
+                {
+                    "namespace": "offscreen",
+                    "level": 2,
+                    "level_name": "top",
+                    "order": 0,
+                    "x": 1920,
+                    "y": 0,
+                    "w": 1920,
+                    "h": 1080,
+                    "alpha": 1.0,
+                },
+            ],
+            "coinpaper",
+            (1920, 1080),
+            output_geometry=(0, 0, 1920, 1080),
+        )
+        self.assertEqual(offscreen["status"], "verified")
+        self.assertEqual(offscreen["blockers"], [])
+        shifted = live.evaluate_layer_visibility(
+            [
+                own,
+                {
+                    "namespace": "shifted",
+                    "level": 2,
+                    "level_name": "top",
+                    "order": 0,
+                    "x": 5,
+                    "y": 5,
+                    "w": 1920,
+                    "h": 1080,
+                    "alpha": 1.0,
+                },
+            ],
+            "coinpaper",
+            (1920, 1080),
+            output_geometry=(0, 0, 1920, 1080),
+        )
+        self.assertEqual(shifted["status"], "confirmed_partial_overlap")
+        self.assertEqual(shifted["blockers"], [])
+        self.assertLess(
+            shifted["confirmed_overlaps"][0]["coverage"], 0.995
+        )
+        oversized = live.evaluate_layer_visibility(
+            [
+                own,
+                {
+                    "namespace": "oversized",
+                    "level": 2,
+                    "level_name": "top",
+                    "order": 0,
+                    "x": -5,
+                    "y": -5,
+                    "w": 1930,
+                    "h": 1090,
+                    "alpha": 1.0,
+                },
+            ],
+            "coinpaper",
+            (1920, 1080),
+            output_geometry=(0, 0, 1920, 1080),
+        )
+        self.assertEqual(oversized["status"], "blocked")
+        self.assertEqual(
+            [entry["namespace"] for entry in oversized["blockers"]],
+            ["oversized"],
+        )
+
+    def test_layer_visibility_missing_metadata_stays_unverified(self) -> None:
+        own = {
+            "namespace": "coinpaper",
+            "level": 1,
+            "level_name": "bottom",
+            "order": 0,
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "alpha": 1.0,
+        }
+        base = {
+            "namespace": "overlay",
+            "level": 3,
+            "level_name": "overlay",
+            "order": 0,
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "alpha": 1.0,
+        }
+        mutations = [
+            ("missing-x", lambda e: e.pop("x")),
+            ("missing-y", lambda e: e.pop("y")),
+            ("missing-w", lambda e: e.pop("w")),
+            ("zero-w", lambda e: e.update(w=0)),
+            ("missing-alpha", lambda e: e.pop("alpha")),
+            ("string-alpha", lambda e: e.update(alpha="1.0")),
+            ("alpha-out-of-range", lambda e: e.update(alpha=1.2)),
+            ("nan-alpha", lambda e: e.update(alpha=float("nan"))),
+            ("missing-level", lambda e: e.pop("level")),
+        ]
+        for label, mutate in mutations:
+            with self.subTest(case=label):
+                entry = dict(base)
+                mutate(entry)
+                result = live.evaluate_layer_visibility(
+                    [own, entry],
+                    "coinpaper",
+                    (1920, 1080),
+                )
+                self.assertEqual(result["status"], "unverified")
+                self.assertEqual(result["blockers"], [])
+                self.assertIn("недостаточно данных", result["reason"])
+        same_missing_order = live.evaluate_layer_visibility(
+            [
+                own,
+                {
+                    "namespace": "panel",
+                    "level": 1,
+                    "level_name": "bottom",
+                    "x": 0,
+                    "y": 0,
+                    "w": 1920,
+                    "h": 32,
+                    "alpha": 1.0,
+                },
+            ],
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(same_missing_order["status"], "unverified")
+        self.assertEqual(same_missing_order["blockers"], [])
+        no_output_size = live.evaluate_layer_visibility(
+            [own, base],
+            "coinpaper",
+            None,
+        )
+        self.assertEqual(no_output_size["status"], "unverified")
+        self.assertEqual(no_output_size["blockers"], [])
+        own_missing_level = live.evaluate_layer_visibility(
+            [{"namespace": "coinpaper", "order": 0}, base],
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(own_missing_level["status"], "unverified")
+
+    def test_layer_visibility_excludes_own_surface_and_requires_unique_match(self) -> None:
+        own = {
+            "namespace": "coinpaper",
+            "level": 1,
+            "level_name": "bottom",
+            "order": 0,
+            "x": 0,
+            "y": 0,
+            "w": 1920,
+            "h": 1080,
+            "alpha": 1.0,
+        }
+        result = live.evaluate_layer_visibility(
+            [own],
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(result["status"], "verified")
+        for key in (
+            "blockers",
+            "confirmed_overlaps",
+            "potential_conflicts",
+            "incomplete",
+        ):
+            self.assertEqual(result[key], [])
+        self.assertIs(result["ours"], own)
+        duplicate = live.evaluate_layer_visibility(
+            [own, {**own, "order": 1}],
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(duplicate["status"], "unverified")
+        self.assertEqual(duplicate["blockers"], [])
+        self.assertIn("несколько поверхностей", duplicate["reason"])
+
+    def test_parse_then_evaluate_preserves_missing_namespace(self) -> None:
+        payload = {
+            "HDMI-A-1": {
+                "levels": {
+                    "1": [
+                        {
+                            "namespace": "coinpaper",
+                            "x": 0,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 1.0,
+                        },
+                        {
+                            "x": 0,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 1.0,
+                            "pid": 123,
+                        },
+                    ]
+                }
+            }
+        }
+        parsed = live.parse_hyprland_layers(payload)
+        layers = parsed["HDMI-A-1"]
+        self.assertEqual(len(layers), 2)
+        self.assertTrue(
+            any(
+                entry.get("parse_incomplete") == ["namespace"]
+                for entry in layers
+            )
+        )
+        result = live.evaluate_layer_visibility(
+            layers,
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["blockers"], [])
+        self.assertTrue(
+            any(
+                "namespace" in entry.get("missing", [])
+                for entry in result["incomplete"]
+            )
+        )
+
+    def test_parse_then_evaluate_preserves_unknown_level(self) -> None:
+        for level_key in ("9", "bogus"):
+            with self.subTest(level_key=level_key):
+                payload = {
+                    "HDMI-A-1": {
+                        "levels": {
+                            "1": [
+                                {
+                                    "namespace": "coinpaper",
+                                    "x": 0,
+                                    "y": 0,
+                                    "w": 1920,
+                                    "h": 1080,
+                                    "alpha": 1.0,
+                                }
+                            ],
+                            level_key: [
+                                {
+                                    "namespace": "mystery",
+                                    "x": 0,
+                                    "y": 0,
+                                    "w": 1920,
+                                    "h": 1080,
+                                    "alpha": 1.0,
+                                }
+                            ],
+                        }
+                    }
+                }
+                parsed = live.parse_hyprland_layers(payload)
+                layers = parsed["HDMI-A-1"]
+                self.assertEqual(len(layers), 2)
+                self.assertTrue(
+                    any(
+                        entry.get("parse_incomplete") == ["level"]
+                        for entry in layers
+                    )
+                )
+                result = live.evaluate_layer_visibility(
+                    layers,
+                    "coinpaper",
+                    (1920, 1080),
+                )
+                self.assertEqual(result["status"], "unverified")
+                self.assertEqual(result["blockers"], [])
+                self.assertTrue(result["incomplete"])
+
+    def test_parse_then_evaluate_preserves_panel_and_transparent(self) -> None:
+        payload = {
+            "HDMI-A-1": {
+                "levels": {
+                    "1": [
+                        {
+                            "namespace": "coinpaper",
+                            "x": 0,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 1.0,
+                        }
+                    ],
+                    "2": [
+                        {
+                            "namespace": "panel",
+                            "x": 0,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 32,
+                            "alpha": 1.0,
+                        }
+                    ],
+                    "3": [
+                        {
+                            "namespace": "transparent",
+                            "x": 0,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 0.0,
+                        }
+                    ],
+                }
+            }
+        }
+        parsed = live.parse_hyprland_layers(payload)
+        result = live.evaluate_layer_visibility(
+            parsed["HDMI-A-1"],
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(result["status"], "confirmed_partial_overlap")
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(
+            [entry["namespace"] for entry in result["confirmed_overlaps"]],
+            ["panel"],
+        )
+        self.assertEqual(result["potential_conflicts"], [])
+        self.assertEqual(result["incomplete"], [])
+
+    def test_parse_then_evaluate_global_coordinates_require_origin(self) -> None:
+        payload = {
+            "HDMI-A-1": {
+                "levels": {
+                    "1": [
+                        {
+                            "namespace": "coinpaper",
+                            "x": 1920,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 1.0,
+                        }
+                    ],
+                    "3": [
+                        {
+                            "namespace": "lockscreen",
+                            "x": 1920,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 1.0,
+                        }
+                    ],
+                }
+            }
+        }
+        parsed = live.parse_hyprland_layers(payload)
+        layers = parsed["HDMI-A-1"]
+        unknown = live.evaluate_layer_visibility(
+            layers,
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(unknown["status"], "unverified")
+        self.assertEqual(unknown["blockers"], [])
+        self.assertIn("начало координат", unknown["reason"])
+        known = live.evaluate_layer_visibility(
+            layers,
+            "coinpaper",
+            (1920, 1080),
+            output_geometry=(1920, 0, 1920, 1080),
+        )
+        self.assertEqual(known["status"], "blocked")
+        self.assertEqual(
+            [entry["namespace"] for entry in known["blockers"]],
+            ["lockscreen"],
+        )
+        wrong_origin = live.evaluate_layer_visibility(
+            layers,
+            "coinpaper",
+            (1920, 1080),
+            output_geometry=(0, 0, 1920, 1080),
+        )
+        self.assertEqual(wrong_origin["status"], "unverified")
+        self.assertEqual(wrong_origin["blockers"], [])
+
+    def test_parse_then_evaluate_global_coordinates_without_own_geometry(self) -> None:
+        payload = {
+            "HDMI-A-1": {
+                "levels": {
+                    "1": [{"namespace": "coinpaper"}],
+                    "3": [
+                        {
+                            "namespace": "lockscreen",
+                            "x": 1920,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 1.0,
+                        }
+                    ],
+                }
+            }
+        }
+        parsed = live.parse_hyprland_layers(payload)
+        layers = parsed["HDMI-A-1"]
+        unknown = live.evaluate_layer_visibility(
+            layers,
+            "coinpaper",
+            (1920, 1080),
+        )
+        self.assertEqual(unknown["status"], "unverified")
+        self.assertEqual(unknown["blockers"], [])
+        known = live.evaluate_layer_visibility(
+            layers,
+            "coinpaper",
+            (1920, 1080),
+            output_geometry=(1920, 0, 1920, 1080),
+        )
+        self.assertEqual(known["status"], "unverified")
+        self.assertEqual(known["blockers"], [])
+
+    def test_hyprland_layer_visibility_uses_monitor_geometry(self) -> None:
+        layers_payload = {
+            "HDMI-A-1": {
+                "levels": {
+                    "1": [
+                        {
+                            "namespace": "coinpaper",
+                            "x": 1920,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 1.0,
+                        }
+                    ],
+                    "3": [
+                        {
+                            "namespace": "lockscreen",
+                            "x": 1920,
+                            "y": 0,
+                            "w": 1920,
+                            "h": 1080,
+                            "alpha": 1.0,
+                        }
+                    ],
+                }
+            }
+        }
+        monitors_payload = [
+            {
+                "name": "HDMI-A-1",
+                "x": 1920,
+                "y": 0,
+                "width": 3840,
+                "height": 2160,
+                "scale": 2.0,
+                "transform": 0,
+                "disabled": False,
+            }
+        ]
+
+        def runner(cmd):
+            if cmd[-1] == "layers":
+                return subprocess.CompletedProcess(
+                    cmd, 0, json.dumps(layers_payload), ""
+                )
+            if cmd[-1] == "monitors":
+                return subprocess.CompletedProcess(
+                    cmd, 0, json.dumps(monitors_payload), ""
+                )
+            return subprocess.CompletedProcess(cmd, 1, "", "unexpected")
+
+        result = live._hyprland_layer_visibility(
+            "HDMI-A-1",
+            "coinpaper",
+            (1920, 1080),
+            runner=runner,
+        )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(
+            [entry["namespace"] for entry in result["blockers"]],
+            ["lockscreen"],
+        )
+        self.assertEqual(
+            result["output_geometry"], [1920.0, 0.0, 1920.0, 1080.0]
+        )
+
+        def no_monitor_runner(cmd):
+            if cmd[-1] == "layers":
+                return subprocess.CompletedProcess(
+                    cmd, 0, json.dumps(layers_payload), ""
+                )
+            return subprocess.CompletedProcess(cmd, 0, "[]", "")
+
+        missing = live._hyprland_layer_visibility(
+            "HDMI-A-1",
+            "coinpaper",
+            (1920, 1080),
+            runner=no_monitor_runner,
+        )
+        self.assertEqual(missing["status"], "unverified")
+
+    def _hyprland_visibility_from_payload(
+        self,
+        layers_payload: dict,
+    ) -> dict:
+        monitors_payload = [
+            {
+                "name": "HDMI-A-1",
+                "x": 0,
+                "y": 0,
+                "width": 1920,
+                "height": 1080,
+                "scale": 1.0,
+                "transform": 0,
+                "disabled": False,
+            }
+        ]
+
+        def runner(cmd):
+            if cmd[-1] == "layers":
+                return subprocess.CompletedProcess(
+                    cmd, 0, json.dumps(layers_payload), ""
+                )
+            if cmd[-1] == "monitors":
+                return subprocess.CompletedProcess(
+                    cmd, 0, json.dumps(monitors_payload), ""
+                )
+            return subprocess.CompletedProcess(cmd, 1, "", "unexpected")
+
+        return live._hyprland_layer_visibility(
+            "HDMI-A-1",
+            "coinpaper",
+            (1920, 1080),
+            runner=runner,
+        )
+
+    def test_hyprland_visibility_transparent_own_surface_is_unverified(self) -> None:
+        result = self._hyprland_visibility_from_payload(
+            {
+                "HDMI-A-1": {
+                    "levels": {
+                        "1": [
+                            {
+                                "namespace": "coinpaper",
+                                "x": 0,
+                                "y": 0,
+                                "w": 1920,
+                                "h": 1080,
+                                "alpha": 0.0,
+                            }
+                        ]
+                    }
+                }
+            }
+        )
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(result["confirmed_overlaps"], [])
+        self.assertEqual(result["potential_conflicts"], [])
+        self.assertIn("прозрач", result["reason"])
+
+    def test_hyprland_visibility_own_surface_missing_geometry_is_unverified(self) -> None:
+        result = self._hyprland_visibility_from_payload(
+            {
+                "HDMI-A-1": {
+                    "levels": {
+                        "1": [
+                            {
+                                "namespace": "coinpaper",
+                                "alpha": 1.0,
+                            }
+                        ]
+                    }
+                }
+            }
+        )
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(result["confirmed_overlaps"], [])
+        self.assertEqual(result["potential_conflicts"], [])
+        self.assertTrue(
+            any(
+                set(entry.get("missing", []))
+                >= {"x", "y", "w", "h"}
+                for entry in result["incomplete"]
+            )
+        )
+
+    def test_hyprland_visibility_own_surface_missing_alpha_is_unverified(self) -> None:
+        result = self._hyprland_visibility_from_payload(
+            {
+                "HDMI-A-1": {
+                    "levels": {
+                        "1": [
+                            {
+                                "namespace": "coinpaper",
+                                "x": 0,
+                                "y": 0,
+                                "w": 1920,
+                                "h": 1080,
+                            }
+                        ]
+                    }
+                }
+            }
+        )
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(result["confirmed_overlaps"], [])
+        self.assertEqual(result["potential_conflicts"], [])
+        self.assertTrue(
+            any(
+                "alpha" in entry.get("missing", [])
+                for entry in result["incomplete"]
+            )
+        )
 
     def test_layer_visibility_unverified_without_layer_or_output(self) -> None:
         self.assertEqual(
@@ -354,6 +1244,73 @@ class LiveCheckRegressionTests(unittest.TestCase):
             [],
         )
         self.assertEqual((status, check), ("blocked", "FAIL"))
+
+    def test_binding_visibility_new_statuses_are_unverified_not_failed(self) -> None:
+        cases = (
+            (
+                "potential_conflict",
+                "обнаружен потенциальный конфликт слоёв",
+                [{"namespace": "other-bottom"}],
+                [],
+            ),
+            (
+                "confirmed_partial_overlap",
+                "подтверждено частичное или полупрозрачное перекрытие",
+                [],
+                [{"namespace": "panel"}],
+            ),
+        )
+        for layer_status, reason, potential, confirmed in cases:
+            with (
+                self.subTest(status=layer_status),
+                tempfile.TemporaryDirectory() as temporary,
+                redirect_stdout(StringIO()),
+            ):
+                recorder = live.Recorder(
+                    Path(temporary), "hyprland", 5, True, False
+                )
+                binding = SimpleNamespace(
+                    name="HDMI-A-1",
+                    scope="coinpaper-test",
+                    screen=object(),
+                )
+                layer_result = {
+                    "status": layer_status,
+                    "layer": "bottom",
+                    "reason": reason,
+                    "blockers": [],
+                    "confirmed_overlaps": confirmed,
+                    "potential_conflicts": potential,
+                    "incomplete": [],
+                }
+                with patch.object(
+                    live,
+                    "_hyprland_layer_visibility",
+                    return_value=layer_result,
+                ), patch.object(
+                    live.shiboken6, "isValid", return_value=False
+                ):
+                    ok, dimensions = live._check_binding_visibility(
+                        recorder,
+                        binding,
+                        "initial",
+                        target="hyprland",
+                        detected="hyprland",
+                    )
+                self.assertTrue(ok)
+                self.assertIsNone(dimensions)
+                self.assertFalse(recorder.failed)
+                self.assertEqual(
+                    recorder.summary["visibility"]["HDMI-A-1"]["status"],
+                    "unverified",
+                )
+                record = recorder.summary["checks"][-1]
+                self.assertEqual(record["status"], "UNVERIFIED")
+                self.assertIn("Hyprland", record["detail"])
+                self.assertEqual(
+                    record["data"]["layer_order"]["status"], layer_status
+                )
+                recorder.finish()
 
     def test_recorder_marks_visibility_unverified_not_failed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, redirect_stdout(

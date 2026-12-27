@@ -1,107 +1,164 @@
 # Coinpaper Wayland compatibility matrix
 
-Alpha release `0.1.0-alpha.2` (updated 2026-12-26). This matrix records only
-checks that were actually performed; isolated checks use the repository's
-temporary XDG profiles and never touch the active desktop. It separates the
-previous hardware runs, the hardware check with the new Core and the isolated
-verification of the final installation kit.
+Beta release `0.1.0-beta.1` (updated 2026-12-27), bundled with Coinpaper Core
+`v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`). This matrix records
+only checks that were actually performed and separates the installed
+application from the `live_check` stand, physical sessions from nested
+sessions, and automated results from owner visual confirmation.
 
-## Tested environment
+## Approved beta.1 support matrix
+
+| Platform | Status | Scope |
+|---|---|---|
+| **Omarchy / Arch Linux `x86_64`** | **Primary environment** | Supported for beta.1 with Hyprland as the primary compositor and the verified Qt/PySide6 6.12/LayerShellQt stack; build `07d1a36` passed active Hyprland and clean Arch container checks. |
+| **Hyprland** | **Primary compositor** | Primary platform: active Omarchy/Hyprland check of build `07d1a36`, W6.5 M1/M2/M3 and earlier physical W3.1/W5.x evidence. Limitations below apply. |
+| **Sway** | **Preliminary support** | W6.5 M4 installed app in nested Sway 1.12 and earlier isolated headless Sway checks; not a claim of physical DRM/desktop support. |
+| **Niri** | **Experimental support** | W6.5 M5 fixed-fixture stand in nested Niri 26.04 only; installed application and automatic visibility are not verified. |
+| **Fedora 45, openSUSE Tumbleweed** | **Deferred to separate checks** | Not claimed as supported in beta.1; package/ABI compatibility audit W6.3 exists, but the clean-VM/preflight checks for beta.1 remain separate work. |
+| **Fedora 44, Debian 13, Ubuntu 24.04/26.04 (stock), GNOME Workstation, ARM64, mixed pip PySide6/system LayerShellQt** | **Not supported by this binary kit** | Require separate helper/runtime builds or a different adapter; see the binary requirements below. |
+
+## Tested software environment
 
 | Component | Tested environment |
 |---|---|
+| Primary OS/session | Omarchy 4.6.3 / Arch Linux `x86_64`, Hyprland on Intel i915 |
 | Python / PySide6 / Qt | Python 3.14.10, PySide6/Qt 6.12.1 |
-| Layer Shell Qt | layer-shell-qt 6.8.3 (`libLayerShellQtInterface.so.6`) |
-| Graphics in isolation | Mesa 26.3.1 `llvmpipe`, OpenGL 4.6 (software) |
-| Compositor in isolation | Sway 1.12 headless/pixman, Qt QPA `wayland` |
-| Core | `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`) |
+| Layer Shell Qt | layer-shell-qt 6.8.3 (W6.5/Omarchy); layer-shell-qt 6.8.4 (clean Arch container) (`libLayerShellQtInterface.so.6`) |
+| Graphics in isolation | Mesa 26.3.1 `llvmpipe`, OpenGL 4.6 (software, earlier isolated checks); Mesa 26.3.3 `llvmpipe` via Xvfb/xcb, OpenGL window API (clean Arch container) |
+| Nested compositor checks | Hyprland 0.57.2 / Aquamarine 0.16.0, Sway 1.12, Niri 26.04, with `renderD128` where applicable |
+| Core | `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`), 27 runtime files |
 
-## Hardware verification (Hyprland, Intel i915)
+## Beta.1 build verification (commit 07d1a36)
 
-Previous hardware runs:
+The `0.1.0-beta.1` build from commit `07d1a36` (Core `v0.1.3`, including the
+settings-window fix `5249824`) was verified by:
 
-- W3.1 on Core `v0.1.0` kits: two physical displays, HDMI
-  disconnect/reconnect, 125/150/200% scaling, sleep/wake, `bottom` layer order
-  and visibility via `hyprctl`.
-- W5.8 / alpha1-01 on the Core `v0.1.1` candidate kit (`c0d0a22`): Hyprland on
-  Intel i915, eDP-1 1920×1080 at 125% and HDMI-A-1 3840×2160 at 200%;
-  independent scenes, assets and periods; real exchange quotes; a working
-  StatusNotifierItem system tray icon and menu; saving settings for a paused
-  monitor and applying them after resume; the autostart toggle was checked in
-  an isolated `hyprland.lua` without a real login. After an HDMI reconnect the
-  stored settings were restored, but the Coinpaper Omarchy layer covered
-  Coinpaper Wayland on HDMI.
+- **Active Omarchy/Hyprland:** eDP-1 1920×1080 at 125%, one screen, separate
+  profile; real BTC/USD 24H quote, Aurora, tray, language switch from automatic
+  to Russian, Close/Cancel button states, absence of a false monitor override,
+  pause/resume, quit and return of the wallpaper.
+- **Clean Arch `x86_64` container:** rootless Podman, Python 3.14.10, Qt/PySide6
+  6.12.1, Layer Shell Qt 6.8.4, Mesa 26.3.3 llvmpipe via Xvfb/xcb, window API
+  OpenGL; clean installation, update from `0.1.0-alpha.2` preserving settings,
+  uninstallation and preflight refusal without
+  `libLayerShellQtInterface.so.6`. This is not a live Wayland session in the
+  container; live output was checked separately in the active Hyprland profile.
+- **Release checks:** reproducible build, manifest/SHA-256/Core provenance and
+  isolated clean install/update/rollback/uninstall.
 
-Hardware check with the new Core (Core commit `af48175` / stable `v0.1.2`,
-Wayland commit `4af350c` runtime from Git, temporary profile, without
-installation or the tray):
+## W6.5 hardware and runtime verification (separate historical basis)
 
-- Hyprland on Intel i915; laptop eDP-1 1920×1080 at 125% showing Blueprint
-  ETH 7D and external HDMI-A-1 3840×2160 at 200% showing Landscape SOL 1H
-  Moscow; independent scenes, currencies/assets and periods; real exchange
-  quotes; compact floating settings
-  window 369×253 on eDP-1 (Russian interface); saving a paused monitor showed
-  the pause notice and the setting applied after resume; the Landscape 4K
-  optimization produced 610 successful IPC requests without timeouts across
-  the initial and final measurements, with a maximum registered latency of
-  339.64 ms in the last run (median 0.94 ms, 95th percentile 1.44 ms after
-  resume; 2 s pause, resume reply 4.28 ms, first ping 63.83 ms). These are IPC
-  request timings, not frame-presentation latency.
+The W6.5 installed candidate was built from `a38d462` (`0.1.0-alpha.2`, Core
+`v0.1.3`); stands were built from W6.5.1 `bc01b66` (`w6.5-live-1`). These runs
+predate the settings-window fix `5249824` and remain a separate historical
+basis, not verification of the `07d1a36` build.
 
-Final installation kit and current release:
+- **M1 — installed candidate on Hyprland/Omarchy (physical active session).**
+  Aurora BTC/USD 24H with a real quote, graph, glow motion and tray; settings
+  window opened via IPC, language changed to `en` and confirmed after reopening;
+  pause/resume verified; after `quit` the layer disappeared and the owner
+  confirmed return of Coinpaper Live. The `hyprctl -j layers` snapshot showed
+  `coinpaper-live` and `coinpaper-wayland-eDP-1` together on the same `bottom`
+  level; this is the documented one-live-engine coexistence limitation, not a
+  guarantee of conflict-free simultaneous operation. Visibility was confirmed
+  visually by the owner; no external screenshots were saved.
+- **M2 — stand on nested Hyprland 0.57.2 (175%).** The `w6.5-live-1` stand
+  created its own surfaces with the fixed offline fixture; nested output
+  `WAYLAND-1` (1344×756) was changed with `hl.monitor` and reload to scale
+  1.75. Compose scale 1.75, Qt DPR 2.0, logical engine/surface size 768×432,
+  frame 1344×756, `output_scale == 1.0`, motion 1.96–2.48% and Hyprland
+  layer-order visibility PASS (`visibility_confirmed=true`); the owner
+  confirmed no clipping or double scaling. Result PASS, exit code 0,
+  `complete=false` (targeted check only); restored to 100%, layers empty,
+  profile hashes matched. This is a **nested synthetic output**, not a
+  physical DRM monitor test.
+- **M3 — autostart on nested Hyprland.** The installed candidate added only
+  the managed Lua block (`sha256=df20e285...`), preserved user lines; after a
+  nested Hyprland restart with a fresh `XDG_RUNTIME_DIR`, one process and the
+  `coinpaper-wayland-WAYLAND-1` layer started automatically with
+  `ready`/`has_quote=true`. Disabling restored `hyprland.lua` byte-for-byte
+  (`e33fd57c...`); the third restart had no layer, process or socket, and the
+  candidate was uninstalled cleanly. This validates nested-compositor
+  restarts, not a real display-manager login/reboot; no visual confirmation
+  after autostart was recorded.
+- **M4 — installed candidate on nested Sway 1.12.** The owner confirmed
+  Aurora/real quote/graph, motion, no distortion, input check (terminal
+  output not saved separately), Blueprint and Aurora settings applied with
+  `displayed_scene`/`has_quote` status, pause/resume and quit with wallpaper
+  disappearing inside Sway. Sway was started with `--no-tray`; `live_check`
+  does not support Sway and Sway IPC has no layer-surface inventory, so there
+  are no Sway visibility automation results or screenshots. The settings
+  window UX issue found here led to fix `5249824`.
+- **M5 — stand on nested Niri 26.04 (winit/experimental).** Only the
+  `w6.5-live-1` stand with fixed fixture was run, not the installed
+  application. First `--duration 90` run: PASS, code 0, `complete=false`; after
+  unlock the owner saw an empty window. Second `--duration 600` run was
+  stopped early (`interrupted=true`) for visual confirmation; PASS, code 0,
+  `complete=false`; the owner confirmed Aurora, graph and glow motion;
+  `input-check` PASS; layer `coinpaper-w3-live-niri-winit` on `Bottom` was
+  present during the runs and layers were empty before/after; resource release
+  PASS; profile hashes matched. Automatic visibility in `live_check` for Niri
+  is **`UNVERIFIED`** (`visibility_confirmed=false`;
+  `visibility_unverified_observed=true`) because Niri layer order/geometry are
+  not queried and external screenshots were disabled. The first empty-window
+  observation was not root-caused, and the run is a nested winit output, not
+  a physical DRM monitor.
+- **W6.5.1 kit integrity.** Stands `w6.5-live-1` were checked for Core
+  `v0.1.3`, manifests, SHA-256, `core.lock` and Git objects; historical W3
+  kits stay on Core `v0.1.0` and were verified unchanged.
 
-- The published `0.1.0-alpha.1` kit (`9f70608`) uses Core `v0.1.2` and was
-  verified in isolation earlier. The `0.1.0-alpha.2` release uses Core
-  `v0.1.3` and was verified only in isolation: Core provenance (27 files),
-  earlier full automated test suite, isolated W4.2 Sway checks, southern
-  Landscape sky engine test, reproducible kit build/verification, clean
-  install, update from `0.1.0-alpha.1` with settings preserved, rollback and
-  uninstallation. No separate hardware run was performed with Core `v0.1.3` or
-  the new kit; the hardware results above apply to the previously tested
-  runtime tree.
+Earlier hardware history still matters as background, not as re-verification
+of the beta.1 artifact: W3.1 on Core `v0.1.0` covered two physical displays,
+HDMI reconnect, 125/150/200%, sleep/wake and layer order; W5.8/alpha1-01 on
+Core `v0.1.1` and the Core `v0.1.2` hardware check covered independent
+scenes/assets/periods, real quotes, tray, compact settings, paused-monitor
+settings and Landscape 4K IPC. Those runs used earlier artifacts.
 
 ## Binary kit requirements
 
 The prebuilt binary kit targets Linux `x86_64`. Its native Layer Shell helper
 requires the system `libQt6Core.so.6` to export the versioned symbol
-`Qt_6.12` (Qt 6.12 ABI) and requires the system Layer Shell Qt library
-`libLayerShellQtInterface.so.6`; W5.5 preflight rejects an incompatible system
-before installation or update. These requirements do not replace the matrix
-below, which records compositor checks.
+`Qt_6.12` (Qt 6.12 ABI) and requires `libLayerShellQtInterface.so.6`.
+W5.5 preflight rejects an incompatible system before changing files. Core
+`v0.1.3` imports `QtQuick.Shapes` and `QtQuick.Effects`; Qt >= 6.5 is needed
+for the latter, and LayerShellQt >= 6.6 is required by the helper calls.
+GNOME Workstation and compositors without `wlr-layer-shell` are outside this
+adapter.
 
-## Hyprland, Sway and Niri
+## Remaining limitations
 
-| Compositor | Hardware / real desktop checks | Isolated checks | Not performed / limitations |
-|---|---|---|---|
-| **Hyprland** | Previous runs: W3.1 on Core `v0.1.0` (two physical displays, HDMI reconnect, 125/150/200%, sleep/wake, layer order) and alpha1-01 on Core `v0.1.1` (Intel i915, eDP 1920×1080 @125%, HDMI 3840×2160 @200%, independent scenes/assets/periods, real quotes, tray, paused-monitor settings). New-Core check on `af48175`/`v0.1.2` with Wayland `4af350c`: Intel i915, laptop eDP 1920×1080 @125%, external HDMI 3840×2160 @200%, independent Blueprint ETH 7D / Landscape SOL 1H Moscow, real quotes, compact floating settings window, paused-monitor save applied after resume, 610 IPC requests without timeouts and maximum 339.64 ms in the last run. The final kit was not hardware-tested. | Unit tests for compositor detection, autostart config format, layer visibility parsing and reconnect accounting. No Hyprland runtime in the sandbox (no `/dev/dri`; Aquamarine `CBackend::create()` fails). | 175% scaling; simultaneous operation with Coinpaper Omarchy (wallpaper layers may overlap — use one wallpaper service at a time); real login/reboot with autostart; clean-machine/other-distribution checks; long-duration GPU/thermal/battery and IPC behavior beyond short runs; live tray panel was confirmed only in the previous hardware run, not with the new Core or final kit. |
-| **Sway** | Not performed on physical hardware or a live desktop. | W2 Layer Shell output and click-through; W3 Sway 1.12 headless/pixman with 125/150/175% scaling, two virtual `1280x720` outputs, mixed scales, hotplug, simulated sleep, synthetic background coexistence; W4.1 scenes, W4.2 quotes/cache/clock, W4.4 app/settings/IPC, W4.6 autostart config, W4 load measurements in isolation; W5.2–W5.7 install/update/uninstall (historical pins), W5.11 Sway data/display checks with Core `v0.1.2` and current Core `v0.1.3` W4.2 Sway and southern-sky engine checks in isolated profiles. | Hardware check on physical displays/GPU, real suspend, real `swaybg`/other wallpaper daemon coexistence, real tray panel, live login autostart, full live W4/W5 desktop session. |
-| **Niri** | Not performed. Niri is not installed on the test machine. | Only unit-level compositor detection, autostart format (`//` markers) and shared adapter-independent engine logic; no Niri session was run. | All runtime checks on Niri: Layer Shell output, scaling, hotplug, sleep/wake, W4 settings/tray/quotes, W5 install/update/uninstall, autostart. Treat Niri support as unverified in this alpha. |
+- Use one live wallpaper engine per screen. Simultaneous Coinpaper Wayland and
+  Coinpaper Live/Omarchy or other `bottom`/`top`/`overlay` wallpaper services
+  may overlap; no automatic stop or reconfiguration of foreign services is
+  performed.
+- Niri is experimental: stand-only, fixed fixture, automatic visibility
+  `UNVERIFIED`/visual confirmation only, first-run empty-window observation
+  unresolved, `complete=false`; no installed-app, settings/tray/autostart,
+  physical DRM/hotplug/sleep verification.
+- Sway is preliminary: nested runtime only; no physical DRM/KMS, hotplug,
+  sleep, tray, real login-autostart or automatic layer visibility; M4 input
+  and visual results are owner attestations without saved terminal output or
+  screenshots.
+- Hyprland primary evidence has limits: the beta.1 build was checked in an
+  active Omarchy/Hyprland profile on eDP-1 at 125% (single screen); 175% was
+  tested on nested Hyprland, not physical DRM, and real display-manager
+  login/reboot autostart and physical dual-monitor reconnect/sleep were not
+  re-run on the beta.1 build.
+- M2/M5 are targeted `complete=false` runs; owner visual confirmation does not
+  equal `visibility_confirmed` where automated visibility is unavailable.
+- Fedora 45 and openSUSE Tumbleweed are deferred to separate checks; stock
+  Fedora 44, Debian 13, Ubuntu 24.04/26.04, GNOME Workstation, ARM64 and mixed
+  pip PySide6/system LayerShellQt setups are unsupported by this binary kit.
+- Long-duration GPU/thermal/battery soak and real long network degradation
+  were not repeated in W6.5 (W6.1/W6.2 isolated baselines remain); cumulative
+  transparency, Niri `Request::Layers` diagnostics and third-party service
+  detectors are not implemented.
+- The beta.1 build from `07d1a36` was verified by the active Hyprland/Omarchy
+  and clean Arch container checks above, plus isolated build/provenance and
+  install/update-from-alpha.2/rollback/uninstall checks. The clean Arch
+  container uses software OpenGL via Xvfb/xcb and is not a live Wayland
+  session; documentation-only rebuilds keep application code, Core and version
+  unchanged.
 
-## Other limitations relevant to compatibility
-
-- Risk of mutual wallpaper overlap when Coinpaper Wayland and Coinpaper Omarchy
-  run at the same time; use one wallpaper service at a time.
-- No hardware verification of Niri or Sway; Sway is covered only by isolated
-  headless/pixman checks and Niri only by unit/config logic.
-- 175% scaling on Hyprland has not been verified on hardware (only in isolated
-  Sway).
-- A real login/reboot with autostart enabled has not been verified; only
-  configuration writes and the settings-window toggle were checked in isolated
-  profiles.
-- The prebuilt native Layer Shell helper and Qt compatibility are limited to
-  Linux `x86_64`, the `Qt_6.12` symbol in `libQt6Core.so.6` and
-  `libLayerShellQtInterface.so.6`; W5.5 preflight loads the helper but does not
-  create a Wayland surface or call its configure entry point, and other
-  distributions or Qt/LayerShellQt versions remain unverified.
-- The current release and previously published kit were verified only in
-  isolation; clean-machine and other-distribution installation, long-running
-  network recovery and long-duration desktop performance remain future work.
-- The clock-skew hint appears in the no-quotes overlay only when no valid
-  snapshot is shown; an already displayed quote keeps its graph and stale
-  indication. Core detects skew only from HTTP `Date`/`Age` of received
-  responses (HTTP 4xx/5xx and TLS failures provide no samples; missing `Age`
-  counts as zero; concurrent waiters get the generic failure), without extra
-  network requests.
-
-See [README.md](README.md) for the full W1–W5 history and
+See [README.md](README.md) for the full W1–W6 history and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency notices.

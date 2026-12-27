@@ -2,6 +2,96 @@
 
 Each release lists its bundled Core version.
 
+## 0.1.0-beta.1 - 2026-12-27
+
+First beta candidate of Coinpaper Wayland, built on the unchanged stable
+Coinpaper Core `v0.1.3`
+(`342db601c44a591bc9317e9e8f745d26db7d3727`). The earlier `0.1.0-alpha.1`
+(`9f70608`, Core `v0.1.2`) and `0.1.0-alpha.2` archives remain unchanged.
+
+### Added
+
+- W6.5 hardware verification basis and the approved beta.1 support matrix:
+  Omarchy/Arch Linux `x86_64` as the primary environment, Hyprland as the
+  primary compositor, Sway with preliminary support and Niri as experimental;
+  Fedora 45 and openSUSE Tumbleweed are deferred until separate checks.
+- W6.5.1 standalone Hyprland and Niri live-check kits (`w6.5-live-1`, Core
+  `v0.1.3`, W6.4.1 fixes) as separate verification artifacts; historical W3
+  kits stay pinned to Core `v0.1.0`.
+
+### Changed
+
+- The application and installation-kit version is `0.1.0-beta.1` in
+  `delivery.KIT_VERSION` and `coinpaper_wayland.__version__`; the archive is
+  `coinpaper-wayland-install-0.1.0-beta.1.zip` with a separate `.sha256`
+  and archive root `coinpaper-wayland-0.1.0-beta.1/`. Core `v0.1.3`,
+  `core.lock`, runtime dependencies and configuration formats are unchanged.
+- README, QUICKSTART, COMPATIBILITY, RELEASE_NOTES and release metadata on
+  both languages now describe the W6.5 verification levels, the approved
+  support matrix and remaining limitations.
+
+### Fixed
+
+- Hyprland layer visibility (W6.4.1): preserve incomplete layer records and
+  report them as `UNVERIFIED`; use global logical coordinates with monitor
+  geometry from `hyprctl -j monitors`; require complete geometry,
+  non-transparent `alpha > 0.01` and full coverage for the own surface;
+  ignore fully transparent layers; classify opaque full-output upper layers
+  as `blocked`, same-level overlaps as `potential_conflict` and
+  partial/translucent upper overlaps as `confirmed_partial_overlap` without
+  FAIL.
+- Settings window (`5249824`): toggle the exit button between Cancel/Close and
+  Отмена/Закрыть based on unsaved changes, show Close after a successful save,
+  and avoid creating an explicit monitor override when merely viewing a
+  monitor that inherits defaults while preserving existing explicit overrides.
+
+### Verified
+
+- Separate historical W6.5 M1–M5 basis (installed candidate `a38d462` and
+  stands `bc01b66`, not the `07d1a36` build): installed candidate M1 (`a38d462`, installed application in
+  active Omarchy/Hyprland, settings, language, tray, pause/resume, quit) and
+  M4 (installed application in nested Sway 1.12); stands M2 (`w6.5-live-1`
+  Hyprland nested 0.57.2 at 175%, `complete=false`) and M5 (`w6.5-live-1` Niri
+  nested 26.04, visual confirmation in the second run, `UNVERIFIED` automatic
+  visibility, `complete=false`); M3 autostart enable/disable with full nested
+  Hyprland restarts and byte-exact config restoration. Nested sessions are not
+  equivalent to physical DRM sessions.
+- `0.1.0-beta.1` build from commit `07d1a36`: verified in an active
+  Omarchy/Hyprland session (eDP-1 1920×1080 at 125%, one screen, separate
+  profile: real BTC/USD 24H quote, Aurora, tray, auto-to-Russian language
+  switch, Close/Cancel button states, no false monitor override, pause/resume,
+  quit and wallpaper return) and in a clean Arch `x86_64` rootless Podman
+  container (Python 3.14.10, Qt/PySide6 6.12.1, Layer Shell Qt 6.8.4, Mesa
+  26.3.3 llvmpipe via Xvfb/xcb, window API OpenGL: clean install, update from
+  `0.1.0-alpha.2` preserving settings, uninstall and preflight refusal without
+  `libLayerShellQtInterface.so.6`; not a live Wayland session).
+- Isolated release checks: reproducible build, manifest/SHA-256/Core
+  provenance, clean installation, update from `0.1.0-alpha.2`, rollback and
+  uninstallation, plus settings tests on the repository
+  (`tests/test_settings.py`).
+
+### Limitations
+
+- Niri is experimental: only the fixed-fixture stand was tested; the installed
+  application, settings, tray, autostart and real quotes were not verified;
+  automatic visibility is `UNVERIFIED`, the first visual run showed an empty
+  window before the second-run confirmation, and physical DRM/hotplug/sleep
+  remain untested.
+- Sway is preliminary: nested runtime only; physical DRM/KMS, hotplug, sleep,
+  tray, real login autostart and automatic Sway layer visibility remain
+  unverified.
+- Hyprland is primary, but physical 175% on DRM, real display-manager
+  login/reboot with autostart, and physical dual-monitor reconnect/sleep on the
+  beta.1 artifact were not re-run; prior W3.1/W5.x results belong to earlier
+  artifacts. M1 observed same-level `coinpaper-live` coexistence; use one
+  wallpaper engine per screen.
+- Fedora 45 and openSUSE Tumbleweed are deferred; stock Fedora 44, Debian 13,
+  Ubuntu 24.04/26.04, GNOME Workstation, ARM64 and mixed pip
+  PySide6/system LayerShellQt setups are not supported by this binary kit.
+- Long-duration GPU/thermal/battery soak and real long network degradation
+  were not repeated; cumulative transparency, Niri `Request::Layers`
+  diagnostics and third-party service detectors are not implemented.
+
 ## 0.1.0-alpha.2 - 2026-12-26
 
 Alpha release of Coinpaper Wayland with stable Core v0.1.3. The earlier

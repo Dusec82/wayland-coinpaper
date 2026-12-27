@@ -259,6 +259,232 @@ class SettingsTests(unittest.TestCase):
             window.close()
             self.app.processEvents()
 
+    def test_settings_window_action_button_tracks_unsaved_changes(self) -> None:
+        store = self.store("window-action-label")
+        store.save(
+            Settings(
+                defaults=MonitorSettings(),
+                monitors={"eDP-1": MonitorSettings()},
+                language="ru",
+            )
+        )
+        session = RecordingSession(["eDP-1"])
+        controller = SettingsController(store, session)
+        window = SettingsWindow(store, controller=controller)
+        try:
+            self.assertEqual(window.cancel_button.objectName(), "cancelButton")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.scene_combo.setCurrentText("Zen")
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            window.scene_combo.setCurrentText("Aurora")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+
+            window.select_monitor("eDP-1")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.scene_combo.setCurrentText("Zen")
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            window.select_monitor(None)
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            self.assertEqual(
+                store.load().monitors["eDP-1"].scene, "Zen"
+            )
+
+            window.city_edit.setText("No Such City")
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            window.city_edit.setText("moscow")
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            window.city_edit.setText("Moscow")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+
+            window.language_combo.setCurrentIndex(
+                window.language_combo.findData("en")
+            )
+            self.assertEqual(window.cancel_button.text(), "Cancel")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(window.cancel_button.text(), "Close")
+            self.assertEqual(store.load().language, "en")
+
+            window.autostart_check.setChecked(
+                not window.autostart_check.isChecked()
+            )
+            self.assertEqual(window.cancel_button.text(), "Cancel")
+            window.autostart_check.setChecked(
+                not window.autostart_check.isChecked()
+            )
+            self.assertEqual(window.cancel_button.text(), "Close")
+        finally:
+            window.close()
+            self.app.processEvents()
+
+    def test_settings_window_action_button_failed_save_and_pause(
+        self,
+    ) -> None:
+        class PauseRuntime:
+            default_paused = False
+
+            def __init__(self) -> None:
+                self.paused: set[str] = set()
+
+            def is_paused(self, name: str) -> bool:
+                return self.default_paused or name in self.paused
+
+            def set_paused(self, name: str, paused: bool) -> None:
+                if paused:
+                    self.paused.add(name)
+                else:
+                    self.paused.discard(name)
+
+            def pause_all(self) -> None:
+                self.default_paused = True
+
+            def resume_all(self) -> None:
+                self.default_paused = False
+
+            def add_state_listener(self, callback) -> None:
+                pass
+
+            def remove_state_listener(self, callback) -> None:
+                pass
+
+        store = self.store("window-action-failed")
+        store.save(Settings(language="ru"))
+        session = RecordingSession(["eDP-1"])
+        controller = SettingsController(store, session)
+        runtime = PauseRuntime()
+        window = SettingsWindow(
+            store, controller=controller, runtime=runtime
+        )
+        try:
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.pause_all_check.setChecked(True)
+            self.assertTrue(runtime.default_paused)
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.pause_all_check.setChecked(False)
+            self.assertFalse(runtime.default_paused)
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+
+            window.scene_combo.setCurrentText("Zen")
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            before = store.path.read_bytes()
+            with patch.object(
+                controller, "save", side_effect=OSError("disk full")
+            ):
+                self.assertFalse(window.save_settings())
+            self.assertIn("disk full", window.status_label.text())
+            self.assertEqual(store.path.read_bytes(), before)
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            window.scene_combo.setCurrentText("Aurora")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+        finally:
+            window.close()
+            self.app.processEvents()
+
+    def test_settings_window_viewing_inherited_monitor_creates_no_override(
+        self,
+    ) -> None:
+        store = self.store("window-monitor-view")
+        store.save(Settings(language="ru"))
+        session = RecordingSession(["eDP-1"])
+        controller = SettingsController(store, session)
+        window = SettingsWindow(store, controller=controller)
+        try:
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            edp_index = window.monitor_combo.findData("eDP-1")
+            self.assertGreaterEqual(edp_index, 0)
+            window.monitor_combo.setCurrentIndex(edp_index)
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.monitor_combo.setCurrentIndex(0)
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+
+            window.select_monitor("HDMI-A-1")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.select_monitor(None)
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(store.load().monitors, {})
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+        finally:
+            window.close()
+            self.app.processEvents()
+
+    def test_settings_window_inherited_monitor_change_and_revert(
+        self,
+    ) -> None:
+        store = self.store("window-monitor-revert")
+        store.save(Settings(defaults=MonitorSettings(), language="ru"))
+        session = RecordingSession(["eDP-1"])
+        controller = SettingsController(store, session)
+        window = SettingsWindow(store, controller=controller)
+        try:
+            window.select_monitor("eDP-1")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.scene_combo.setCurrentText("Zen")
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            window.select_monitor(None)
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            window.select_monitor("eDP-1")
+            self.assertEqual(window.scene_combo.currentText(), "Zen")
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+
+            window.scene_combo.setCurrentText("Aurora")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.select_monitor(None)
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            self.assertTrue(window.save_settings())
+            self.assertEqual(store.load().monitors, {})
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+        finally:
+            window.close()
+            self.app.processEvents()
+
+    def test_settings_window_existing_override_is_preserved(self) -> None:
+        store = self.store("window-explicit-override")
+        store.save(
+            Settings(
+                defaults=MonitorSettings(),
+                monitors={
+                    "eDP-1": MonitorSettings(scene="Zen"),
+                },
+                language="ru",
+            )
+        )
+        session = RecordingSession(["eDP-1"])
+        controller = SettingsController(store, session)
+        window = SettingsWindow(store, controller=controller)
+        try:
+            window.select_monitor("eDP-1")
+            self.assertEqual(window.scene_combo.currentText(), "Zen")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.select_monitor(None)
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            self.assertTrue(window.save_settings())
+            saved = store.load()
+            self.assertIn("eDP-1", saved.monitors)
+            self.assertEqual(saved.monitors["eDP-1"].scene, "Zen")
+
+            window.select_monitor("eDP-1")
+            window.scene_combo.setCurrentText("Aurora")
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            window.select_monitor(None)
+            self.assertEqual(window.cancel_button.text(), "Отмена")
+            self.assertTrue(window.save_settings())
+            saved = store.load()
+            self.assertIn("eDP-1", saved.monitors)
+            self.assertEqual(saved.monitors["eDP-1"].scene, "Aurora")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+
+            window.select_monitor("eDP-1")
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            window.select_monitor(None)
+            self.assertEqual(window.cancel_button.text(), "Закрыть")
+            self.assertTrue(window.save_settings())
+            self.assertIn("eDP-1", store.load().monitors)
+        finally:
+            window.close()
+            self.app.processEvents()
+
     def test_settings_window_compact_floating_and_paused_notice(
         self,
     ) -> None:

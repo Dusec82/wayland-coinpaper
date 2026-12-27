@@ -1,48 +1,61 @@
 # Coinpaper Wayland quick start
 
-This is a short guide for the `0.1.0-alpha.2` alpha release: see [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
+This is a short guide for the `0.1.0-beta.1` beta candidate: see
+[COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 
-## Requirements
+## Requirements and approved scope
 
-- Linux with a Wayland compositor (Hyprland, Sway or Niri; see the
-  compatibility matrix for what was actually verified).
-- **Binary kit architecture:** Linux `x86_64` (the prebuilt native Layer
-  Shell helper and archive target this architecture).
+- Linux `x86_64` with a Wayland compositor. Approved beta.1 scope:
+  Omarchy / Arch Linux is the primary environment, Hyprland the primary
+  compositor, Sway preliminary and Niri experimental. Fedora 45 and openSUSE
+  Tumbleweed are deferred until separate checks.
 - **Qt ABI symbol:** the system `libQt6Core.so.6` must provide the versioned
   symbol `Qt_6.12` (Qt 6.12 ABI); the system Layer Shell Qt library
   (`libLayerShellQtInterface.so.6`) must also be present. The installer
-  preflight rejects an incompatible system before changing any files.
+  preflight rejects an incompatible system before changing files.
 - Python 3 with PySide6/Qt 6 (tested with Python 3.14.10 and PySide6/Qt
-  6.12.1); Layer Shell Qt was tested with 6.8.3.
+  6.12.1); Layer Shell Qt was tested with 6.8.3 (W6.5) and 6.8.4 (clean Arch
+  container).
 - A working OpenGL/Wayland stack (Mesa or a vendor GPU driver).
 - No root, system package modification or network connection is required for
   installation, update or uninstallation.
 
-The `0.1.0-alpha.2` release bundles Coinpaper Core `v0.1.3`
-(`342db601c44a591bc9317e9e8f745d26db7d3727`); the published `0.1.0-alpha.1`
-release remains on Core `v0.1.2`. Hardware checks on Hyprland with
-Intel i915 covered laptop eDP-1 1920×1080 at 125% and external HDMI-A-1 3840×2160
-at 200%, independent scenes/currencies/assets/periods, real quotes, the system tray in the previous
-run, a compact floating settings window, saving settings for a paused monitor
-and applying them after resume, and Landscape 4K IPC (610 successful requests
-without timeouts, maximum 339.64 ms in the last run). The `0.1.0-alpha.2` release was verified only in isolation.
+The `0.1.0-beta.1` release bundles Coinpaper Core `v0.1.3`
+(`342db601c44a591bc9317e9e8f745d26db7d3727`); `core.lock` is unchanged. It
+includes the W6.4.1 Hyprland visibility fixes and the settings-window fix
+`5249824`: the exit button shows Close/Закрыть after a successful save and
+Cancel/Отмена when new changes appear; viewing a monitor that inherits defaults
+does not create an override.
+
+The `0.1.0-beta.1` build from commit `07d1a36` was verified in an active
+Omarchy/Hyprland session (eDP-1 1920×1080 at 125%, one screen, separate
+profile): real BTC/USD 24H quote, Aurora, tray, language switch from automatic
+to Russian, Close/Cancel button states, no false monitor override, pause,
+resume, quit and return of the wallpaper. It was also verified in a clean Arch
+`x86_64` rootless Podman container (Python 3.14.10, Qt/PySide6 6.12.1,
+Layer Shell Qt 6.8.4, Mesa 26.3.3 llvmpipe via Xvfb/xcb, window API OpenGL):
+clean installation, update from `0.1.0-alpha.2` preserving settings,
+uninstallation, and preflight refusal without `libLayerShellQtInterface.so.6`.
+The container check is not a live Wayland session. W6.5 M1–M5 on candidate
+`a38d462` and stands `bc01b66` remains a separate historical basis. Niri is
+experimental and only stand-verified; the installed application on Niri was not
+tested. Sway is preliminary (nested runtime only).
+
 When no valid quote is available and Core exits with code 3 (at least two
 exchange HTTP clocks agree within a minute and indicate a system-time offset of
-at least five minutes), the
-overlay messages and hint are localized (`LOADING QUOTES...` / `ЗАГРУЗКА
-КОТИРОВОК...`, `NO QUOTES AVAILABLE` / `НЕТ КОТИРОВОК`, `CHECK THE SYSTEM
-DATE AND TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`); correct the system date/time and
-the next refresh recovers normally. Cache and retry behavior are preserved;
-an already displayed quote keeps its graph.
+at least five minutes), the overlay messages and hint are localized (`LOADING
+QUOTES...` / `ЗАГРУЗКА КОТИРОВОК...`, `NO QUOTES AVAILABLE` / `НЕТ КОТИРОВОК`,
+`CHECK THE SYSTEM DATE AND TIME` / `ПРОВЕРЬТЕ ДАТУ И ВРЕМЯ НА КОМПЬЮТЕРЕ`);
+correct the system date/time and the next refresh recovers normally.
 
 ## Verify and install
 
 ```sh
 set -eu
 kit=$(mktemp -d)
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh"
+sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh"
 ```
 
 With `set -eu`, a failed `sha256sum -c` or `unzip` stops the commands
@@ -53,95 +66,156 @@ By default the application is installed into
 `$XDG_DATA_HOME/coinpaper-wayland` (`~/.local/share/coinpaper-wayland`) and a
 launcher symlink is created at `~/.local/bin/coinpaper-wayland`. Select another
 Python interpreter with
-`"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh" --python /path/to/python`;
-print the version with `"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh"
+`"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh" --python /path/to/python`;
+print the version with `"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh"
 --version`. The installer verifies the kit, checks the selected
 Python/PySide6/Qt and loads the kit's native Layer Shell helper before making
 changes.
 
 ## Run and control
 
+`run` uses the Layer Shell adapter and bundled Core by default and stays in
+the foreground, occupying its terminal until the application exits. Start it
+in a first terminal:
+
 ```sh
-coinpaper-wayland run
-coinpaper-wayland status
-coinpaper-wayland settings
-coinpaper-wayland pause
-coinpaper-wayland resume
-coinpaper-wayland quit
+"$HOME/.local/bin/coinpaper-wayland" run
 ```
 
-`run` uses the Layer Shell adapter and the bundled Core by default. If
-`~/.local/bin` is not in `PATH`, invoke `~/.local/bin/coinpaper-wayland`
-directly or add that directory to `PATH`.
+While it is running, use a second terminal for independent control commands.
+The explicit `"$HOME/.local/bin/coinpaper-wayland"` path works even when
+`~/.local/bin` is not in `PATH`; if the directory is in `PATH`, plain
+`coinpaper-wayland` is equivalent.
+
+```sh
+"$HOME/.local/bin/coinpaper-wayland" status
+"$HOME/.local/bin/coinpaper-wayland" settings
+"$HOME/.local/bin/coinpaper-wayland" pause
+"$HOME/.local/bin/coinpaper-wayland" resume
+"$HOME/.local/bin/coinpaper-wayland" quit
+```
 
 Settings are stored in `$XDG_CONFIG_HOME/coinpaper-wayland/settings.json`;
 quotes are cached in `$XDG_CACHE_HOME/coinpaper-wayland`. The optional tray
 appears when a StatusNotifierItem watcher is available; `--no-tray` disables
-it. Autostart is off by default and can be enabled in the settings window
-only for the detected compositor.
+it. Autostart is off by default and can be enabled in the settings window only
+for the detected compositor.
 
 ## Update
 
-Quit the running application, verify and extract the new kit, then run:
+First verify and extract the new kit; this block does not stop or update the
+application yet:
 
 ```sh
 set -eu
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
 kit=$(mktemp -d)
-unzip coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
-coinpaper-wayland quit || true
-"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh" --update
+sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
 ```
 
-The checksum and extraction must succeed before the application is quit or
-the update starts; any error stops the script because of `set -eu`.
+If the application is running, stop it from another terminal and wait until
+the process has exited before continuing. If it is not running, skip the quit
+command:
 
-The update checks ownership and runtime compatibility before changing files,
-preserves settings, cache, compositor configuration and foreign files, and
-rolls back on failure. The previous installation is reused unless `--python`
-selects another interpreter.
+```sh
+"$HOME/.local/bin/coinpaper-wayland" quit
+```
+
+Only after the application has exited, run the update from the extraction
+terminal. Both update and uninstallation use the same installation lock and
+must not run concurrently:
+
+```sh
+set -eu
+"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh" --update
+```
+
+The checksum and extraction must succeed before the application is stopped or
+the update starts; `set -eu` stops either block on a failure.
+
+The update checks kit integrity, installation ownership and runtime
+compatibility before replacing installed application files. A preflight
+failure leaves the current installation untouched. If a failure happens after
+file replacement begins, the installer attempts automatic rollback, but
+rollback can be incomplete in exceptional cases (for example an I/O error or
+concurrent modification); restoration is not unconditional. The previous
+installation is reused unless `--python` selects another interpreter. Updating
+from `0.1.0-alpha.2` preserves settings and is covered by the release checks. If
+the update or rollback reports an error, preserve the complete diagnostic
+output and do not manually delete installation or user data.
 
 ## Uninstall
 
-From the extracted kit:
+First verify and extract the kit without stopping the application in the same
+block:
 
 ```sh
 set -eu
 kit=$(mktemp -d)
-sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.2/uninstall.sh"
-# or: "$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh" --uninstall
+sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
 ```
 
-Only files owned by the Coinpaper manifest and matching their hashes are
+If the application is running, stop it from another terminal and wait until
+the process has exited:
+
+```sh
+"$HOME/.local/bin/coinpaper-wayland" quit
+```
+
+Only after it has exited, remove the installation from the extracted kit:
+
+```sh
+set -eu
+"$kit/coinpaper-wayland-0.1.0-beta.1/uninstall.sh"
+# or: "$kit/coinpaper-wayland-0.1.0-beta.1/install.sh" --uninstall
+```
+
+Uninstallation uses the same lock as update and must not run concurrently with
+it. Only files owned by the Coinpaper manifest and matching their hashes are
 removed. Managed autostart blocks in Hyprland/Sway/Niri configs are removed
 without changing user lines or unrelated files. Settings, quote cache,
 modified or foreign files are preserved and reported; a repeated run is safe.
+A preflight failure leaves the installation untouched; if a later uninstall or
+rollback reports an error, preserve the complete diagnostics and do not delete
+installation or user data manually.
 
 ## Limitations and troubleshooting
 
-- Risk of mutual wallpaper overlap when Coinpaper Wayland and Coinpaper Omarchy
-  run at the same time; use one wallpaper service at a time.
-- Niri and Sway have no hardware verification: Sway was verified only in
-  isolated headless sessions, and Niri has no runtime session checks. Hyprland
-  was hardware-checked on Intel i915 at 125% and 200%, but 175% scaling, real
-  login/reboot with autostart, clean-machine installation and long-duration
-  desktop load remain unverified.
+- Use one live wallpaper engine per screen. Coinpaper Wayland and
+  Coinpaper Live/Omarchy or another `bottom`/`top`/`overlay` wallpaper service
+  may overlap if run together; Coinpaper does not stop or reconfigure foreign
+  services.
+- Hyprland is primary; the beta.1 build was checked in an active
+  Omarchy/Hyprland profile on eDP-1 at 125% (single screen). Physical 175% on
+  DRM, real display-manager login/reboot with autostart and physical
+  dual-monitor reconnect/sleep were not re-run; nested M2/M3 and earlier
+  physical runs cover narrower scopes.
+- Sway is preliminary: nested runtime only; no physical DRM/hotplug/sleep,
+  tray, real login autostart or automatic layer visibility.
+- Niri is experimental: only the fixed-fixture stand was tested; the installed
+  application, settings, tray, autostart and real quotes were not verified.
+  Automatic visibility is `UNVERIFIED`, the first visual run showed an empty
+  window before the second-run owner confirmation, and `complete=false`.
+- M2/M5 were targeted `complete=false` runs; some results rely on owner visual
+  confirmation rather than automated captures.
+- The clean Arch container check uses software OpenGL via Xvfb/xcb and is not a
+  live Wayland session; live output was verified separately in the active
+  Omarchy/Hyprland profile.
+- Fedora 45 and openSUSE Tumbleweed are deferred to separate checks; stock
+  Fedora 44, Debian 13, Ubuntu 24.04/26.04, GNOME Workstation, ARM64 and mixed
+  pip PySide6/system LayerShellQt setups are unsupported by this binary kit.
 - Native Layer Shell helper compatibility is limited to Linux `x86_64`, the
   `Qt_6.12` symbol in `libQt6Core.so.6` and
   `libLayerShellQtInterface.so.6`; preflight loads the helper but does not
   create a live Wayland surface. See [COMPATIBILITY.md](COMPATIBILITY.md).
-- The clock hint is shown only in the no-quotes overlay and only when Core can
-  read at least two agreeing HTTP `Date`/`Age` clocks from received responses
-  (all usable samples must agree within 60 seconds and differ by at least five
-  minutes); HTTP 4xx/5xx and TLS failures provide no samples, missing `Age`
-  counts as zero, and concurrent waiters keep the generic error. The earlier
-  `0.1.0-alpha.1` release remains on Core `v0.1.2`.
-- If installation or update fails, read the diagnostic: it names the selected
-  Python, PySide6/Qt versions and the missing library, symbol or helper path.
-  The previous installation remains untouched on a failed preflight/update.
+- If installation, update or uninstallation fails, read the diagnostic: it
+  names the selected Python, PySide6/Qt versions and the missing library,
+  symbol or helper path. A preflight failure leaves the current installation
+  untouched; if a later stage fails, automatic rollback is attempted but can
+  be incomplete in exceptional cases, so preserve the full diagnostic output
+  and do not delete data manually.
 - Licensing and dependency notices: [LICENSE](LICENSE),
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Changes and known limitations: [CHANGELOG.md](CHANGELOG.md),
-[RELEASE_NOTES.md](RELEASE_NOTES.md).
+  [RELEASE_NOTES.md](RELEASE_NOTES.md).

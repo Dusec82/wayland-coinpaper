@@ -1,10 +1,65 @@
 # Coinpaper Wayland
 
-[По-русски](README.ru.md) · [Design and milestones](PLAN.md) · [Quick start](QUICKSTART.md) · [Compatibility](COMPATIBILITY.md) · [Changelog](CHANGELOG.md) · [Release notes](RELEASE_NOTES.md)
+[По-русски](README.ru.md) · Design and milestones (PLAN.md, in repository) · [Quick start](QUICKSTART.md) · [Compatibility](COMPATIBILITY.md) · [Changelog](CHANGELOG.md) · [Release notes](RELEASE_NOTES.md)
 
-Live wallpapers for Hyprland, Sway and Niri. W1 offscreen rendering, W2 isolated Layer Shell output, W3 Sway scaling/monitor checks, W3.1 hardware-verified Hyprland reconnect/dual-monitor/125–200% scaling/sleep–wake results, W4.1 five-scene per-monitor selection, W4.2 shared quote channels with XDG cache, W4.3 persistent per-monitor settings with a settings window, W4.4 single-process application with live settings, pause/resume and IPC control, W4.5 optional StatusNotifierItem system tray, W4.6 opt-in compositor autostart, W5.1 `core.lock` with exported Core runtime provenance verification, W5.2 reproducible standalone installation kit with clean isolated install, W5.3 transactional update with automatic rollback, W5.4 safe uninstallation, W5.5 preliminary Layer Shell runtime dependency compatibility check, W5.6 MIT license with third-party notices included in the kit, W5.7 local release candidate `0.1.0-alpha.1`, W5.10 compact floating settings window with paused-monitor save notice and distinct IPC timeout diagnostics, and W5.11 integration of stable Coinpaper Core `v0.1.2` with hardware-results documentation and isolated verification of the rebuilt kit are implemented; W4 motion/pause/two-screen load was measured in isolation with software OpenGL. Hardware checks on Hyprland (Intel i915) covered laptop eDP-1 1920×1080 at 125% and external HDMI-A-1 3840×2160 at 200%, real quotes, the tray in the previous run, the compact settings window, paused-monitor settings and Landscape 4K IPC. Niri and Sway hardware checks, 175% scaling on Hyprland, real login autostart, simultaneous Omarchy coexistence, clean-machine validation and production desktop integration remain open.
+Live wallpapers for Hyprland, Sway and Niri. The current beta candidate is `0.1.0-beta.1` on Coinpaper Core `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`), with the unchanged `core.lock`, W6.4.1 Hyprland visibility fixes and the settings-window fix `5249824` (Close/Закрыть after saving, Cancel/Отмена for new changes, no false monitor override on simple viewing). The approved beta.1 scope is Omarchy/Arch Linux `x86_64` as the primary environment, Hyprland as the primary compositor, Sway with preliminary support, Niri as experimental, and Fedora 45/openSUSE Tumbleweed deferred until separate checks. The separate historical W6.5 basis verified M1 (installed app in active Omarchy/Hyprland), M2 (nested Hyprland 175% stand), M3 (autostart across nested Hyprland restarts), M4 (installed app in nested Sway) and M5 (Niri stand, visual confirmation in the second run). See COMPATIBILITY.md (and W6.5-REPORT.md in the repository) for evidence boundaries: nested sessions are not physical DRM, Niri is stand-only with `UNVERIFIED` automatic visibility and no installed-app check, and physical Sway/Niri, physical 175%, real login autostart, long GPU soak and simultaneous wallpaper-service coexistence remain limitations. The `0.1.0-beta.1` build from commit `07d1a36` was additionally verified in active Omarchy/Hyprland and in a clean Arch container (see W6.7 below).
 
-The prototype uses Coinpaper Core v0.1.3, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The published `0.1.0-alpha.1` archive remains pinned to Core `v0.1.2`; the `0.1.0-alpha.2` release is built on Core `v0.1.3`; the accepted W3 live kits stay pinned to Core `v0.1.0`.
+The prototype uses Coinpaper Core v0.1.3, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The `0.1.0-beta.1` candidate is built from commit `07d1a36` and verified by the release checks below (active Omarchy/Hyprland and a clean Arch container); the published `0.1.0-alpha.1` archive remains pinned to Core `v0.1.2`, `0.1.0-alpha.2` remains on Core `v0.1.3`, and accepted W3 live kits stay pinned to Core `v0.1.0`.
+
+## W6.7 0.1.0-beta.1 release candidate
+
+The current beta candidate is `0.1.0-beta.1`, built on Coinpaper Core `v0.1.3`
+(`342db601c44a591bc9317e9e8f745d26db7d3727`) with the unchanged `core.lock`.
+It includes the W6.4.1 Hyprland layer-visibility corrections and the settings
+window fix `5249824`: the exit button shows Close (Закрыть) when there are no
+unsaved changes (including after a successful save) and Cancel (Отмена) when
+new changes appear; viewing a monitor that inherits defaults does not create an
+override, while existing explicit overrides are preserved.
+
+Approved beta.1 scope: **Omarchy/Arch Linux `x86_64` — primary environment;
+Hyprland — primary compositor; Sway — preliminary support; Niri — experimental
+support; Fedora 45 and openSUSE Tumbleweed — deferred until separate checks**.
+Separate historical W6.5 hardware/runtime basis (installed candidate `a38d462`
+and stands `bc01b66`, not the `07d1a36` build): M1 installed application in
+active Omarchy/Hyprland (Aurora/real quotes, tray, settings, language,
+pause/resume, quit and background return); M2 175% on a nested Hyprland 0.57.2
+stand (`complete=false`); M3 autostart across full nested Hyprland restarts with
+byte-exact config restoration; M4 installed application in nested Sway 1.12
+(owner visual/input confirmation, no tray or Sway layer inventory); M5 Niri
+26.04 stand only (owner visual confirmation in the second run, automatic
+visibility `UNVERIFIED`, `complete=false`, first-run empty-window observation
+not root-caused, installed application not tested). M2/M3/M4/M5 are nested
+sessions, not physical DRM tests; previous W3.1/W5.x physical results belong to
+earlier artifacts.
+
+The `0.1.0-beta.1` build from commit `07d1a36` was verified in an active
+Omarchy/Hyprland session (eDP-1 1920×1080 at 125%, one screen, separate
+profile): real BTC/USD 24H quote, Aurora, tray, language switch from automatic
+to Russian, Close/Cancel button states, absence of a false monitor override,
+pause/resume, quit and return of the wallpaper. A clean Arch `x86_64` rootless
+Podman check (Python 3.14.10, Qt/PySide6 6.12.1, Layer Shell Qt 6.8.4, Mesa
+26.3.3 llvmpipe via Xvfb/xcb, window API OpenGL) covered clean installation,
+update from `0.1.0-alpha.2` with settings preserved, uninstallation and preflight
+refusal without `libLayerShellQtInterface.so.6`; it is not a live Wayland session
+in the container. Release checks additionally cover reproducible build,
+manifest/SHA-256/Core provenance and isolated clean
+install/update/rollback/uninstall.
+
+Release artifacts are built in a separate ignored directory:
+
+```sh
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.1
+python3 -B tools/check-release-kit.py \
+  --archive dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip
+```
+
+The beta.1 build is verified for reproducible build, manifest/SHA-256/Core
+provenance, the active Omarchy/Hyprland and clean Arch container checks above,
+and isolated clean install, update from `0.1.0-alpha.2`, rollback and uninstall.
+Earlier alpha and W3 archives are unchanged. W6.5-REPORT.md and W6.6-REPORT.md
+(in repository; not included in the ZIP) are repository-only documents; see
+[COMPATIBILITY.md](COMPATIBILITY.md), [RELEASE_NOTES.md](RELEASE_NOTES.md) and
+[QUICKSTART.md](QUICKSTART.md).
 
 ## W1 offscreen prototype
 
@@ -106,7 +161,7 @@ Fix:
 
 - the adapter and native helper use the `bottom` level (`LayerShellQt::Window::LayerBottom`), matching Coinpaper Omarchy (`WlrLayer.Bottom`); background surface creation order no longer affects wallpaper visibility, and the engine and Core are unchanged;
 - the live check separates internal rendering (`grabWindow`) from actual visibility: `render`/`render:motion` verify the in-process frame and animation, while `visibility` verifies compositor visibility;
-- on Hyprland the layer order is read with `hyprctl -j layers`; occlusion by a same-level layer or an opaque full-output upper layer yields FAIL `visibility`, while missing data or an unsupported compositor yields an explicit `UNVERIFIED` status that is not counted as PASS;
+- on Hyprland layers are read with `hyprctl -j layers`; the own surface is excluded from occluder candidates, and geometry, coordinates, sizes and alpha are validated against the monitor's global logical rectangle from `hyprctl -j monitors` (layer geometry is in global logical coordinates; if the monitor rectangle cannot be determined unambiguously, the check returns `UNVERIFIED`). The own surface must have complete geometry and non-transparent alpha (`alpha > 0.01`), otherwise it does not confirm visibility and yields `UNVERIFIED`. FAIL `visibility` is reserved for a confirmed opaque full-output upper-layer cover (or external visual evidence); same-level order never proves full occlusion and is reported as a potential conflict, partial/translucent upper covers are confirmed partial overlaps without FAIL, transparent surfaces are ignored, and missing/invalid data yields an explicit `UNVERIFIED` status that is not counted as PASS;
 - external `grim` captures remain opt-in via `--external-screenshots`; when enabled, they additionally confirm actual visibility and animation;
 - full hardware acceptance (`--require-full`, `complete`) requires confirmed visibility (`visibility_confirmed`) and is not granted from `grabWindow()` alone.
 
@@ -281,7 +336,7 @@ Limitations: this verifies runtime export from the local Core Git repository and
 
 ## W5.2 standalone installation kit and clean install
 
-`tools/build-install-kit.py` builds a reproducible self-contained archive `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip` and `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256`. It verifies and exports Core `v0.1.3` from Git objects according to `core.lock` (27 runtime files plus licenses and attribution), includes the Wayland package, the native Layer Shell helper prebuilt for the current Qt 6 ABI, `core.lock`, `install.py`, `install.sh`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, both READMEs, release notes, changelog, quick-start and compatibility documents and a deterministic schema 1 `manifest.json` with per-file mode, size and SHA-256. Archive entries are sorted and use fixed timestamps; repeated builds from the same tree are byte-identical.
+`tools/build-install-kit.py` builds a reproducible self-contained archive; for `0.1.0-beta.1` it is built with `--output-dir dist/0.1.0-beta.1` as `dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip` with `dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip.sha256`. It verifies and exports Core `v0.1.3` from Git objects according to `core.lock` (27 runtime files plus licenses and attribution), includes the Wayland package, the native Layer Shell helper prebuilt for the current Qt 6 ABI, `core.lock`, `install.py`, `install.sh`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, both READMEs, release notes, changelog, quick-start and compatibility documents and a deterministic schema 1 `manifest.json` with per-file mode, size and SHA-256. Archive entries are sorted and use fixed timestamps; repeated builds from the same tree are byte-identical.
 
 The prebuilt binary kit targets Linux `x86_64`; its native helper requires the
 system `libQt6Core.so.6` to provide the versioned symbol `Qt_6.12` (Qt 6.12
@@ -292,11 +347,11 @@ network and no system package changes:
 
 ```sh
 set -eu
-python3 -B tools/build-install-kit.py
-(cd dist && sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256)
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.1
+(cd dist/0.1.0-beta.1 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256)
 kit=$(mktemp -d)
-unzip dist/coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh"
+unzip dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh"
 ```
 
 The archive SHA-256 is verified against the separate `.sha256` file before extraction; `set -eu` stops the sequence on a checksum or extraction error, and `mktemp -d` creates a unique temporary directory for the extracted kit. The build helper uses exclusive temporary files and atomic replacement so existing symlinked archive/checksum paths are replaced without touching their targets. The installer can also be called as `python3 -B .../install.py [--python PATH]`; `--version` prints the kit version and `--python` selects an interpreter that already has PySide6/Qt 6. The default installation is `$XDG_DATA_HOME/coinpaper-wayland` (`~/.local/share/coinpaper-wayland` if unset) with a launcher symlink at `~/.local/bin/coinpaper-wayland`. The installed tree contains the package, bundled `core/` runtime, `core.lock`, `manifest.json`, `install.json`, a generated shell wrapper and the prebuilt native helper. Existing installation directories, launchers or path collisions are refused for clean install; use `--update` from W5.3 below to update an owned Coinpaper installation. Paths containing `..` are rejected before normalization for environment paths and for an explicit bundled `--core-dir`. The installer never modifies compositor configuration files, autostart entries, settings or cache, and autostart stays opt-in in the settings window.
@@ -313,11 +368,11 @@ The verified kit updates an existing owned Coinpaper Wayland installation in pla
 
 ```sh
 set -eu
-python3 -B tools/build-install-kit.py
-(cd dist && sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256)
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.1
+(cd dist/0.1.0-beta.1 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256)
 kit=$(mktemp -d)
-unzip dist/coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh" --update
+unzip dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh" --update
 ```
 
 `install.py --update` (or `install.sh --update`) first verifies the downloaded kit with its standard-library pre-check and full delivery/Core verification. Before changing anything it checks that the target directory is a real owned Coinpaper installation: `install.json` matches `manifest.json` (kit name, version, Core pin and manifest SHA-256), every file listed by the existing manifest matches its mode, size and SHA-256, the bundled Core matches `core.lock` and `verify_exported_runtime()`, the launcher wrapper matches the recorded Python interpreter, and `~/.local/bin/coinpaper-wayland` is the expected symlink. A foreign directory, missing or changed owned file, invalid metadata or foreign launcher is refused without changes. Existing foreign files inside the installation directory are allowed and preserved; a new managed path that collides with a foreign path is refused before writes.
@@ -334,12 +389,12 @@ The verified kit removes an owned installation, its launcher and its managed aut
 
 ```sh
 set -eu
-python3 -B tools/build-install-kit.py
-(cd dist && sha256sum -c coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256)
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.1
+(cd dist/0.1.0-beta.1 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256)
 kit=$(mktemp -d)
-unzip dist/coinpaper-wayland-install-0.1.0-alpha.2.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-alpha.2/uninstall.sh"
-# or: "$kit/coinpaper-wayland-0.1.0-alpha.2/install.sh" --uninstall
+unzip dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-beta.1/uninstall.sh"
+# or: "$kit/coinpaper-wayland-0.1.0-beta.1/install.sh" --uninstall
 ```
 
 `uninstall.sh` and `install.py --uninstall` verify the kit with the standard-library pre-check and full delivery/Core verification, then acquire the same exclusive single-instance lock as the application for the whole uninstall, including ownership checks, autostart cleanup and file removal. While held, neither the application nor an update/uninstall can start; if the application is running or an update/uninstall holds the lock, uninstallation refuses before changes. The lock is released on success, refusal and every failure.
@@ -375,9 +430,9 @@ Coinpaper Wayland is distributed under the MIT License (`LICENSE`, Copyright (c)
 
 Verification: `tests/test_install.py` checks that the archive contains `LICENSE`, `THIRD_PARTY_NOTICES.md`, all four Core license/attribution files and `uninstall.sh`; compares the top-level license and notices byte-for-byte with the repository; verifies every Core license/attribution SHA-256 against `core.lock`; confirms `LICENSE` and `THIRD_PARTY_NOTICES.md` appear in a clean installed tree; and rejects a verified kit whose license/notice files are missing before any installation change. The reproducible-build test still requires byte-identical repeated archives with sorted entries and fixed timestamps. Verified in isolation in `bwrap` on 21 December 2026: all 15 tests in `tests/test_install.py`, all 10 in `tests/test_update.py` and all 8 in `tests/test_uninstall.py` passed (33 total). Limitations: dependency license statements reflect the tested environment metadata (Python 3.14.10, PySide6/Qt 6.12.1, layer-shell-qt 6.8.3); other distributions may ship different versions and license files. No third-party binaries other than the bundled Core/data files are redistributed; GitHub, CI and release automation remain out of scope.
 
-## W5.7 release candidate and 0.1.0-alpha.2
+## W5.7 release candidate history (0.1.0-alpha.2)
 
-The release version is `0.1.0-alpha.2` in both `delivery.KIT_VERSION` (manifest, `install.json`, installer `--version`, archive name and root directory) and `coinpaper_wayland.__version__`. The archive is `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip` with `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256`; the archive root is `coinpaper-wayland-0.1.0-alpha.2/`. The bundled Core is pinned to `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); accepted W3 live kits remain on `v0.1.0`. The published `0.1.0-alpha.1` release (`9f70608`) remains pinned to Core `v0.1.2`; the `0.1.0-alpha.2` release preserves that earlier kit and updates the bundled Core and overlay localization.
+The W5.7/W5.11 alpha release version was `0.1.0-alpha.2` in both `delivery.KIT_VERSION` (manifest, `install.json`, installer `--version`, archive name and root directory) and `coinpaper_wayland.__version__`. The archive is `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip` with `dist/coinpaper-wayland-install-0.1.0-alpha.2.zip.sha256`; the archive root is `coinpaper-wayland-0.1.0-alpha.2/`. The bundled Core is pinned to `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); accepted W3 live kits remain on `v0.1.0`. The published `0.1.0-alpha.1` release (`9f70608`) remains pinned to Core `v0.1.2`; the `0.1.0-alpha.2` release preserves that earlier kit and updates the bundled Core and overlay localization.
 
 The ready binary kit targets Linux `x86_64`; the system `libQt6Core.so.6` must provide the versioned symbol `Qt_6.12` (Qt 6.12 ABI), and `libLayerShellQtInterface.so.6` must be present. Installation/update instructions use a unique `mktemp -d` directory and `set -eu`, so a failed checksum or extraction stops before installation.
 
@@ -387,15 +442,15 @@ Verification: deterministic rebuild remains byte-identical with sorted entries a
 
 ## W5.10 compact floating settings window and IPC diagnostics
 
-`SettingsWindow` now opens as a compact fixed-size dialog adapted to tiling compositors: it uses `Qt.WindowType.Dialog` with title/close hints, fixed horizontal/vertical size policies and `QLayout.SizeConstraint.SetFixedSize`, reduced layout margins (8 px) and spacing, right-aligned Save/Cancel buttons, and a word-wrapped status line that is hidden while empty (no blank reserved row). The application and standalone settings window use the stable Wayland desktop-file/app id `coinpaper-wayland`. In an isolated headless Sway session the actual window opened as a floating `floating_con` with app id `coinpaper-wayland` and outer size about 260×255 (content 256×253 in English; Russian labels about 303×253). Hyprland/Niri compositor window-rule behavior was not tested; because `xdg_toplevel` has no standard floating hint, those compositors may still need a float/open-floating window rule.
+`SettingsWindow` now opens as a compact fixed-size dialog adapted to tiling compositors: it uses `Qt.WindowType.Dialog` with title/close hints, fixed horizontal/vertical size policies and `QLayout.SizeConstraint.SetFixedSize`, reduced layout margins (8 px) and spacing, right-aligned Save/Cancel buttons, and a word-wrapped status line that is hidden while empty (no blank reserved row). The exit button is labelled Close (Закрыть) when there are no unsaved changes, including immediately after a successful save, and Cancel (Отмена) when new unsaved changes appear in the form. Viewing a monitor that inherits defaults does not create an individual override; existing explicit overrides are preserved. The application and standalone settings window use the stable Wayland desktop-file/app id `coinpaper-wayland`. In an isolated headless Sway session the actual window opened as a floating `floating_con` with app id `coinpaper-wayland` and outer size about 260×255 (content 256×253 in English; Russian labels about 303×253). Hyprland/Niri compositor window-rule behavior was not tested; because `xdg_toplevel` has no standard floating hint, those compositors may still need a float/open-floating window rule.
 
 Saving settings while an affected monitor is paused (per-monitor pause, pause-all, or global default pause) now shows the localized message `Settings saved; changes for a paused monitor will take effect after resume.` / `Настройки сохранены; изменения для приостановленного монитора вступят в силу после возобновления.` instead of the plain saved message. Affected monitors are those whose effective `for_monitor()` settings differ between the last successfully saved state and the normalized settings being saved, including edits accumulated on several monitors before one save; an unchanged paused monitor does not trigger the warning, and language-only/autostart-only saves or standalone runs keep `Settings saved`. Changing the language re-renders any visible status message in the new language.
 
 `send_command()` now separates IPC failure modes instead of reporting every `OSError` as a missing application: connection failures after the retry window raise `Coinpaper Wayland is not running (...)`, request/connect timeouts raise `InstanceTimeoutError` with `Coinpaper Wayland IPC timeout: timed out after ...`, and an accepted connection closed without a response has its own error. After a connection is established commands are not retried, avoiding duplicate IPC actions; the default 2 s request timeout and 0.5 s connect retry are unchanged. The CLI exits with status 2 for IPC timeouts and 1 for a missing application. Core, the rendering engine, the 250-ms clock timer and the `0.1.0-alpha.1` version were not changed.
 
-Verification: all 13 tests in `tests/test_settings.py` passed in isolated `bwrap` after the affected-monitor refinement (including dialog flags/fixed size, hidden empty status line, compact dimensions, bilingual paused-monitor save notice for per-monitor and global pause, the regression where a paused HDMI-A-1 is untouched while active eDP-1 changes, and multi-monitor edits before one save); the 19 settings/IPC tests had also passed in the preceding revision, and the compact window was confirmed as a floating window in isolated headless Sway. Only targeted settings checks were run; the kit ZIP was not rebuilt in this task.
+Verification: all 13 tests in `tests/test_settings.py` passed in isolated `bwrap` after the affected-monitor refinement (including dialog flags/fixed size, hidden empty status line, compact dimensions, bilingual paused-monitor save notice for per-monitor and global pause, the regression where a paused HDMI-A-1 is untouched while active eDP-1 changes, and multi-monitor edits before one save); the 19 settings/IPC tests had also passed in the preceding revision, and the compact window was confirmed as a floating window in isolated headless Sway. Targeted tests cover the Cancel/Close and Отмена/Закрыть label switching based on unsaved changes, including successful save, failed save, language change and autostart, as well as browsing a monitor without creating an override, a real change with return to original values, and preservation of existing explicit overrides. Only targeted settings checks were run; the kit ZIP was not rebuilt in this task.
 
-## W5.11 Core v0.1.2 integration and public alpha readiness
+## W5.11 Core v0.1.2 integration and public alpha readiness (historical)
 
 The runtime pin is stable Coinpaper Core `v0.1.2`: annotated tag `v0.1.2`
 resolves to commit `af48175f0d02fae0867d53dc2e4ab3c4b021fa3d`. `core.lock`
@@ -472,7 +527,7 @@ Known limitations:
 
 ## Core v0.1.3 integration: clock hint and southern sky
 
-The `0.1.0-alpha.2` release is pinned to stable Coinpaper Core
+The W5.11 `0.1.0-alpha.2` release was pinned to stable Coinpaper Core
 `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`). `core.lock` records all
 27 runtime files and four license/attribution files; only runtime `Sky.js` and
 `scripts/quotes.py` differ from `v0.1.2`. Core sources were not modified.
@@ -511,7 +566,7 @@ Core 0.1.3 adds a clock-skew hint and southern-hemisphere sky orientation:
 
 Verification: Core v0.1.3 provenance and composition (27 files), the prior
 full automated test suite, isolated W4.2 Sway checks, localized overlay tests,
-reproducible build of the autonomous `0.1.0-alpha.2` kit, and isolated clean
+reproducible build of the historical `0.1.0-alpha.2` kit, and isolated clean
 install, update from `0.1.0-alpha.1`, rollback and uninstall checks. No new
 hardware or live exchange run was performed for this release.
 
@@ -557,6 +612,18 @@ Minimal future boundary (requires coordinator approval for the refactor, not imp
 
 ## Standalone live-verification kits (Hyprland and Niri)
 
+### W6.5 verification kits (Core v0.1.3, W6.4.1 fixes)
+
+Separate W6.5 stands are built with `python3 tools/build-w6.5-kits.py`:
+
+- `dist/coinpaper-wayland-w6.5-hyprland-kit.zip`;
+- `dist/coinpaper-wayland-w6.5-niri-kit.zip`;
+- `dist/coinpaper-wayland-w6.5-kits.sha256`.
+
+They use the current Core `v0.1.3` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.3`. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
+
+### Historical W3 kits (Core v0.1.0)
+
 Ready-to-run archives for coordinated hardware testing can be built from this repository:
 
 ```sh
@@ -577,6 +644,6 @@ Extract the needed kit into a writable directory in the agreed test session, the
 ./run-live-check.sh --duration 300
 ```
 
-Useful options: `--duration 0` until `Ctrl+C`; `--results-dir DIR`; `--require-full` (exit code 2 if required W3 coverage is incomplete, including interruption by `Ctrl+C` or unconfirmed visibility); `--external-screenshots` (explicit opt-in for `grim` compositor captures, which may contain other windows; by default only internal `QQuickView::grabWindow()` frames are saved). Internal rendering and actual visibility are separate: on Hyprland visibility is checked with `hyprctl -j layers` (occlusion yields FAIL, missing data yields `UNVERIFIED`), and with `--external-screenshots` additionally from two external `grim` captures; on Niri without `--external-screenshots` visibility stays `UNVERIFIED`. Full `--require-full` coverage requires confirmed visibility (`visibility_confirmed`) and is not granted from `grabWindow()` alone. The kit refuses to start on a foreign or ambiguous compositor environment: the active compositor is taken from a unique `XDG_CURRENT_DESKTOP` together with its own runtime marker (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK` or `NIRI_SOCKET`), while inherited markers from an outer nested session are ignored; conflicting or insufficient evidence yields `unknown` and a failed check instead of a false PASS. Reconnect coverage counts only the return of an output with the same name, not adding a different output. While it runs, the tester verifies that Aurora is visible on every monitor, temporarily changes output scale through compositor settings/commands to 125%, 150% and 175% with pauses, connects/disconnects/reconnects a second monitor, and puts the system to sleep and wakes it. The kit automatically saves results in `results/run-YYYYMMDD-HHMMSS-PID/`: `summary.json`, `report.md`, `events.jsonl`, `run.log`, `screenshots/` and `layers/` with `hyprctl -j layers` diagnostics (internal `grabWindow` frames by default; external `grim` only with `--external-screenshots`). It watches `QScreen` changes, recreates adapters after dismissal/hotplug, releases resources on monitor removal, detects sleep/wake by wall-clock versus monotonic time jump, and checks no double scaling (`output_scale == 1.0`, logical size equals `QScreen`).
+Useful options: `--duration 0` until `Ctrl+C`; `--results-dir DIR`; `--require-full` (exit code 2 if required W3 coverage is incomplete, including interruption by `Ctrl+C` or unconfirmed visibility); `--external-screenshots` (explicit opt-in for `grim` compositor captures, which may contain other windows; by default only internal `QQuickView::grabWindow()` frames are saved). Internal rendering and actual visibility are separate: on Hyprland visibility is checked with `hyprctl -j layers` (a confirmed opaque full-output cover above the wallpaper yields FAIL; same-level or partial/translucent overlap is reported as a potential conflict or confirmed partial overlap without FAIL; missing or incomplete data yields `UNVERIFIED`), and with `--external-screenshots` additionally from two external `grim` captures; on Niri without `--external-screenshots` visibility stays `UNVERIFIED`. Full `--require-full` coverage requires confirmed visibility (`visibility_confirmed`) and is not granted from `grabWindow()` alone. The kit refuses to start on a foreign or ambiguous compositor environment: the active compositor is taken from a unique `XDG_CURRENT_DESKTOP` together with its own runtime marker (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK` or `NIRI_SOCKET`), while inherited markers from an outer nested session are ignored; conflicting or insufficient evidence yields `unknown` and a failed check instead of a false PASS. Reconnect coverage counts only the return of an output with the same name, not adding a different output. While it runs, the tester verifies that Aurora is visible on every monitor, temporarily changes output scale through compositor settings/commands to 125%, 150% and 175% with pauses, connects/disconnects/reconnects a second monitor, and puts the system to sleep and wakes it. The kit automatically saves results in `results/run-YYYYMMDD-HHMMSS-PID/`: `summary.json`, `report.md`, `events.jsonl`, `run.log`, `screenshots/` and `layers/` with `hyprctl -j layers` diagnostics (internal `grabWindow` frames by default; external `grim` only with `--external-screenshots`). It watches `QScreen` changes, recreates adapters after dismissal/hotplug, releases resources on monitor removal, detects sleep/wake by wall-clock versus monotonic time jump, and checks no double scaling (`output_scale == 1.0`, logical size equals `QScreen`).
 
 Regression tests cover nested-session and conflicting compositor environments for Hyprland, Sway and Niri, strict same-name reconnect accounting, strict `--require-full` exit codes on interruption, opt-in external screenshots, `hyprctl -j layers` parsing, layer occlusion and the `UNVERIFIED` status (`python3 -m unittest discover -s tests -v`). The kit runner was validated under isolated Sway without touching the active desktop: Core manifest verification, separate internal render and visibility checks (`UNVERIFIED` without external captures and `PASS` with `--external-screenshots`), initial frame/motion checks, runtime 125/150/175% changes, adding/removing/reconnecting an output, resource release and result files all passed; actual sleep/wake detection requires a real suspend cycle and was not exercised in the isolated session. Live Hyprland/Niri runs remain for the coordinator and user.

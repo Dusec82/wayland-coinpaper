@@ -91,10 +91,19 @@ def make_rows(
 
 def fake_request_json(quotes, control: dict, symbol: str, period: str, now: int):
     exchanges = control.get("exchanges", {})
+    clock_skew = bool(control.get("clock_skew"))
+    clock_offset = float(control.get("clock_offset", -360.0))
 
-    # Core 0.1.3+ may pass offsets for HTTP clock evidence; simulated
-    # responses carry no HTTP headers, so there is nothing to record.
+    # Core 0.1.3+ may pass offsets for HTTP clock evidence. Normal simulated
+    # responses carry no headers; the clock_skew control simulates agreeing
+    # samples while all exchange requests still fail.
     def request(url: str, timeout: int = 5, offsets=None):
+        if clock_skew:
+            if offsets is not None:
+                offsets.append(clock_offset)
+            raise TimeoutError(
+                "simulated exchange outage with clock skew sample"
+            )
         if "api.exchange.coinbase.com" in url:
             exchange = "Coinbase"
             parsed = urlparse(url)
@@ -228,11 +237,16 @@ def main() -> int:
         try:
             output = quotes.refresh(args.cache_dir, args.symbol, args.period)
         except (OSError, ValueError, KeyError, OverflowError) as error:
-            print(
-                "Coinpaper feed unavailable: " + type(error).__name__,
-                file=sys.stderr,
-            )
-            code = 1
+            clock_error = getattr(quotes, "ClockSkewError", None)
+            if clock_error is not None and isinstance(error, clock_error):
+                print(f"Coinpaper: {error}", file=sys.stderr)
+                code = getattr(quotes, "CLOCK_EXIT", 3)
+            else:
+                print(
+                    "Coinpaper feed unavailable: " + type(error).__name__,
+                    file=sys.stderr,
+                )
+                code = 1
         else:
             print(json.dumps(output, separators=(",", ":")))
     finally:

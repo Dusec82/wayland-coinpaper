@@ -70,6 +70,7 @@ TEXT = {
         "language_en": "English",
         "save": "Save",
         "cancel": "Cancel",
+        "close": "Close",
         "saved": "Settings saved",
         "saved_paused": (
             "Settings saved; changes for a paused monitor will take "
@@ -97,6 +98,7 @@ TEXT = {
         "language_en": "English",
         "save": "Сохранить",
         "cancel": "Отмена",
+        "close": "Закрыть",
         "saved": "Настройки сохранены",
         "saved_paused": (
             "Настройки сохранены; изменения для приостановленного "
@@ -132,6 +134,8 @@ class SettingsWindow(QWidget):
         self._monitor_provider = monitor_provider
         self._runtime = runtime
         self._autostart = autostart
+        self._autostart_baseline = False
+        self._extra_monitors: set[str] = set()
         self._runtime_listener = self._on_runtime_state_changed
         self._labels: dict[str, QLabel] = {}
         self._current_monitor: Any = _NO_MONITOR
@@ -231,6 +235,10 @@ class SettingsWindow(QWidget):
         layout.addWidget(self.status_label)
 
         self.scene_combo.currentTextChanged.connect(self._update_city_enabled)
+        self.scene_combo.currentTextChanged.connect(self._on_form_changed)
+        self.symbol_combo.currentTextChanged.connect(self._on_form_changed)
+        self.period_combo.currentTextChanged.connect(self._on_form_changed)
+        self.city_edit.textChanged.connect(self._on_form_changed)
         self.monitor_combo.currentIndexChanged.connect(
             self._on_monitor_changed
         )
@@ -239,6 +247,7 @@ class SettingsWindow(QWidget):
         )
         self.pause_check.toggled.connect(self._on_pause_toggled)
         self.pause_all_check.toggled.connect(self._on_pause_all_toggled)
+        self.autostart_check.toggled.connect(self._on_form_changed)
         self.save_button.clicked.connect(self.save_settings)
         self.cancel_button.clicked.connect(self.close)
 
@@ -291,18 +300,63 @@ class SettingsWindow(QWidget):
         self.autostart_check.blockSignals(True)
         self.autostart_check.setChecked(enabled)
         self.autostart_check.blockSignals(False)
+        self._autostart_baseline = bool(self.autostart_check.isChecked())
 
     def _refresh_language_texts(self) -> None:
         self.setWindowTitle(self._t("title"))
         for key, label in self._labels.items():
             label.setText(self._t(key))
         self.save_button.setText(self._t("save"))
-        self.cancel_button.setText(self._t("cancel"))
+        self._update_action_button_text()
         for index, value in enumerate(LANGUAGES):
             self.language_combo.setItemText(index, self._t(f"language_{value}"))
         self._refresh_monitor_labels()
         self._update_city_enabled()
         self._render_status()
+
+    def _form_monitor_settings(self) -> MonitorSettings:
+        return MonitorSettings(
+            scene=self.scene_combo.currentText(),
+            symbol=self.symbol_combo.currentText(),
+            period=self.period_combo.currentText(),
+            city=self.city_edit.text().strip(),
+        )
+
+    def _draft_settings(self) -> Settings:
+        draft = copy.deepcopy(self._working)
+        if self._current_monitor is not _NO_MONITOR:
+            monitor = self._form_monitor_settings()
+            if self._current_monitor is None:
+                draft.defaults = monitor
+            else:
+                name = str(self._current_monitor)
+                if name in self._settings.monitors:
+                    draft.monitors[name] = monitor
+                elif monitor != draft.defaults:
+                    draft.monitors[name] = monitor
+                else:
+                    draft.monitors.pop(name, None)
+        for name in list(draft.monitors):
+            if (
+                name not in self._settings.monitors
+                and draft.monitors[name] == draft.defaults
+            ):
+                del draft.monitors[name]
+        draft.language = self.language_combo.currentData() or "auto"
+        draft.autostart = bool(self.autostart_check.isChecked())
+        return draft
+
+    def _has_unsaved_changes(self) -> bool:
+        baseline = copy.deepcopy(self._settings)
+        baseline.autostart = self._autostart_baseline
+        return self._draft_settings() != baseline
+
+    def _update_action_button_text(self) -> None:
+        key = "cancel" if self._has_unsaved_changes() else "close"
+        self.cancel_button.setText(self._t(key))
+
+    def _on_form_changed(self, *_args) -> None:
+        self._update_action_button_text()
 
     def _set_status(self, kind: str | None, detail: str = "") -> None:
         self._status_kind = kind
@@ -392,6 +446,7 @@ class SettingsWindow(QWidget):
         self.monitor_combo.clear()
         self.monitor_combo.addItem(self._t("default_monitor"), None)
         names = set(self._working.monitors)
+        names.update(self._extra_monitors)
         if self._controller is not None:
             names.update(self._controller.active_monitors())
         if self._monitor_provider is not None:
@@ -524,30 +579,40 @@ class SettingsWindow(QWidget):
             index = combo.findText(value)
             combo.setCurrentIndex(max(0, index))
             combo.blockSignals(False)
+        self.city_edit.blockSignals(True)
         self.city_edit.setText(monitor.city)
+        self.city_edit.blockSignals(False)
         self._update_city_enabled()
         self._update_pause_enabled()
+        self._update_action_button_text()
 
     def _commit_fields(self) -> None:
         if self._current_monitor is _NO_MONITOR:
             return
-        monitor = MonitorSettings(
-            scene=self.scene_combo.currentText(),
-            symbol=self.symbol_combo.currentText(),
-            period=self.period_combo.currentText(),
-            city=self.city_edit.text().strip(),
-        )
+        monitor = self._form_monitor_settings()
         if self._current_monitor is None:
             self._working.defaults = monitor
+            for name in list(self._working.monitors):
+                if (
+                    name not in self._settings.monitors
+                    and self._working.monitors[name] == monitor
+                ):
+                    del self._working.monitors[name]
         else:
-            self._working.monitors[str(self._current_monitor)] = monitor
+            name = str(self._current_monitor)
+            if name in self._settings.monitors:
+                self._working.monitors[name] = monitor
+            elif monitor != self._working.defaults:
+                self._working.monitors[name] = monitor
+            else:
+                self._working.monitors.pop(name, None)
 
     def select_monitor(self, name: str | None) -> None:
         index = self._monitor_index(name)
         if name is not None and index == 0:
             found = self.monitor_combo.findData(name)
             if found < 0:
-                self._working.monitors[str(name)] = self._working.defaults
+                self._extra_monitors.add(str(name))
                 self._refresh_monitors(str(name))
                 return
         self.monitor_combo.setCurrentIndex(index)
@@ -561,6 +626,7 @@ class SettingsWindow(QWidget):
             self._store.normalize(self._working)
         except SettingsError as error:
             self._set_status("error", str(error))
+            self._update_action_button_text()
             return False
         autostart_change = None
         try:
@@ -572,6 +638,7 @@ class SettingsWindow(QWidget):
         except (AutostartError, OSError, ValueError) as error:
             self._set_status("error", str(error))
             self._sync_autostart_checkbox()
+            self._update_action_button_text()
             return False
         try:
             if self._controller is not None:
@@ -593,6 +660,7 @@ class SettingsWindow(QWidget):
                 )
             self._set_status("error", message)
             self._sync_autostart_checkbox()
+            self._update_action_button_text()
             return False
         affected_monitors = self._affected_monitors(
             self._settings, normalized
@@ -614,6 +682,7 @@ class SettingsWindow(QWidget):
             if paused_affected
             else "saved"
         )
+        self._update_action_button_text()
         self.saved.emit(normalized)
         return True
 
