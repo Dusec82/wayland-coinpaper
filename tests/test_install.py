@@ -127,7 +127,7 @@ class InstallKitTests(unittest.TestCase):
         )
 
     def test_build_is_reproducible_and_manifest_matches_archive(self) -> None:
-        self.assertEqual(KIT_VERSION, "0.1.0-beta.1")
+        self.assertEqual(KIT_VERSION, "0.1.0-beta.2")
         self.assertEqual(__version__, KIT_VERSION)
         second_output = self.root / "dist-second"
         result = subprocess.run(
@@ -231,7 +231,7 @@ class InstallKitTests(unittest.TestCase):
                 name,
             )
         self.assertEqual(
-            manifest["kit_version"], "0.1.0-beta.1"
+            manifest["kit_version"], "0.1.0-beta.2"
         )
         self.assertEqual(
             self.archive.name,

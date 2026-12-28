@@ -2,93 +2,80 @@
 
 [По-русски](README.ru.md) · Design and milestones (PLAN.md, in repository) · [Quick start](QUICKSTART.md) · [Compatibility](COMPATIBILITY.md) · [Changelog](CHANGELOG.md) · [Release notes](RELEASE_NOTES.md)
 
-**Public beta.1 tag `v0.1.0-beta.1` (`09a7d1d`) ships with Core `v0.1.3`. The current develop candidate keeps version `0.1.0-beta.1` pending the next version decision and integrates stable Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`).**
+**Candidate `0.1.0-beta.2` is built on stable Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). The public beta.1 release `v0.1.0-beta.1` (`09a7d1d`) remains unchanged on Core `v0.1.3`.**
 
-Live wallpapers for Hyprland, Sway and Niri. The public `0.1.0-beta.1` release (`09a7d1d`) is built on Coinpaper Core `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`) with the W6.4.1 Hyprland visibility fixes and the settings-window fix `5249824` (Close/Закрыть after saving, Cancel/Отмена for new changes, no false monitor override on simple viewing). The approved beta.1 scope is Omarchy/Arch Linux `x86_64` as the primary environment, Hyprland as the primary compositor, Sway with preliminary support, Niri as experimental, and Fedora 45/openSUSE Tumbleweed deferred until separate checks. The separate historical W6.5 basis verified M1 (installed app in active Omarchy/Hyprland), M2 (nested Hyprland 175% stand), M3 (autostart across nested Hyprland restarts), M4 (installed app in nested Sway) and M5 (Niri stand, visual confirmation in the second run). See COMPATIBILITY.md (and W6.5-REPORT.md in the repository) for evidence boundaries: nested sessions are not physical DRM, Niri is stand-only with `UNVERIFIED` automatic visibility and no installed-app check, and physical Sway/Niri, physical 175%, real login autostart, long GPU soak and simultaneous wallpaper-service coexistence remain limitations. The `0.1.0-beta.1` build from commit `07d1a36` was additionally verified in active Omarchy/Hyprland and in a clean Arch container (see W6.7 below). The current develop candidate keeps version `0.1.0-beta.1` and integrates Core `v0.1.5` (see the integration section below).
+Live wallpapers for Hyprland, Sway and Niri. The `0.1.0-beta.2` release candidate
+builds on public beta.1 (`09a7d1d`) and updates the bundled Core from `v0.1.3`
+to `v0.1.5`; it adds no new application features. It retains the W6.4.1 Hyprland
+visibility fixes and the settings-window fix `5249824` (Close/Закрыть after
+saving, Cancel/Отмена for new changes, no false monitor override on simple
+viewing). The public beta.1 archive, its hardware evidence and the earlier
+alpha/W3/W6.5 archives remain unchanged.
 
-The current develop candidate uses Coinpaper Core v0.1.5, offline market fixtures and the five Core scenes. The same renderer must support offscreen output and a Layer Shell adapter. A future GNOME Shell adapter should reuse it unchanged. The public `0.1.0-beta.1` release build `07d1a36` remains on Core `v0.1.3` and was verified by the release checks described in W6.7 and the compatibility matrix; the published `0.1.0-alpha.1` archive remains pinned to Core `v0.1.2`, `0.1.0-alpha.2` remains on Core `v0.1.3`, and accepted W3 live kits stay pinned to Core `v0.1.0`.
+## 0.1.0-beta.2 release candidate
 
-## Core v0.1.5 integration (unreleased, version 0.1.0-beta.1)
-
-The current develop tree pins stable Coinpaper Core `v0.1.5`
-(`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). `core.lock` records all 27 runtime
-files with Git path, mode, size and SHA-256; relative to `v0.1.4` only
-`Aurora.qml` and `scripts/quotes.py` changed, while the runtime file list,
-shader binaries, public interfaces and license/attribution files are unchanged.
-`scripts/quotes.py` identifies itself as `Coinpaper-Core/0.1.5`. Core 0.1.5
-restores crisp edges on both sides of the Aurora chart fill and keeps the halo
-around the latest price point; the two EdgeFade Canvas items and the
-`Screen.devicePixelRatio` strip snapping are removed, eliminating the
-fractional-scale vertical seam seen in 0.1.4. The other four scenes keep their
-0.1.4 appearance.
-
-Integration checks cover Core provenance/export for all 27 files, all five scene
-switches, pause/resume, pause color snap, and a regression test that verifies
-Aurora's single full-width Shape fill without EdgeFade Canvas or DPR helper
-properties. Independent W-R2 acceptance verified the nested Hyprland
-175% -> 100% -> 175% sequence: deviation at the former strip boundaries was 0
-on both 175% passes and up to 0.5 at the left boundary at 100%, with no visible
-seam in any case; physical 175% confirmation remains with the coordinator.
-Core 0.1.5 removes the
-Canvas-based overhead measured in 0.1.4, but no new hardware 4K CPU/DRM
-measurement was made in W-R2. Historical W6.5.1 hardware evidence and R2/R3
-checks in this repository were performed on Core `v0.1.3`; public beta.1
-archives remain pinned to Core `v0.1.3`.
-
-## W6.7 0.1.0-beta.1 release candidate
-
-The public beta.1 build from commit `07d1a36` was built on Coinpaper Core `v0.1.3`
-(`342db601c44a591bc9317e9e8f745d26db7d3727`) with the unchanged `core.lock`.
-It includes the W6.4.1 Hyprland layer-visibility corrections and the settings
-window fix `5249824`: the exit button shows Close (Закрыть) when there are no
-unsaved changes (including after a successful save) and Cancel (Отмена) when
-new changes appear; viewing a monitor that inherits defaults does not create an
-override, while existing explicit overrides are preserved.
-
-Approved beta.1 scope: **Omarchy/Arch Linux `x86_64` — primary environment;
-Hyprland — primary compositor; Sway — preliminary support; Niri — experimental
-support; Fedora 45 and openSUSE Tumbleweed — deferred until separate checks**.
-Separate historical W6.5 hardware/runtime basis (installed candidate `a38d462`
-and stands `bc01b66`, not the `07d1a36` build): M1 installed application in
-active Omarchy/Hyprland (Aurora/real quotes, tray, settings, language,
-pause/resume, quit and background return); M2 175% on a nested Hyprland 0.57.2
-stand (`complete=false`); M3 autostart across full nested Hyprland restarts with
-byte-exact config restoration; M4 installed application in nested Sway 1.12
-(owner visual/input confirmation, no tray or Sway layer inventory); M5 Niri
-26.04 stand only (owner visual confirmation in the second run, automatic
-visibility `UNVERIFIED`, `complete=false`, first-run empty-window observation
-not root-caused, installed application not tested). M2/M3/M4/M5 are nested
-sessions, not physical DRM tests; previous W3.1/W5.x physical results belong to
-earlier artifacts.
-
-The `0.1.0-beta.1` build from commit `07d1a36` was verified in an active
-Omarchy/Hyprland session (eDP-1 1920×1080 at 125%, one screen, separate
-profile): real BTC/USD 24H quote, Aurora, tray, language switch from automatic
-to Russian, Close/Cancel button states, absence of a false monitor override,
-pause/resume, quit and return of the wallpaper. A clean Arch `x86_64` rootless
-Podman check (Python 3.14.10, Qt/PySide6 6.12.1, Layer Shell Qt 6.8.4, Mesa
-26.3.3 llvmpipe via Xvfb/xcb, window API OpenGL) covered clean installation,
-update from `0.1.0-alpha.2` with settings preserved, uninstallation and preflight
-refusal without `libLayerShellQtInterface.so.6`; it is not a live Wayland session
-in the container. Release checks additionally cover reproducible build,
-manifest/SHA-256/Core provenance and isolated clean
-install/update/rollback/uninstall.
+- **Version:** `0.1.0-beta.2` in the package and installation kit; the archive is
+  `coinpaper-wayland-install-0.1.0-beta.2.zip` with a separate `.sha256` and
+  root `coinpaper-wayland-0.1.0-beta.2/`.
+- **Core:** stable `v0.1.5`, commit
+  `b0f9228a10c15879c3fe5f92e7ddf21a30913277`; `core.lock` records all 27 runtime
+  files with Git path, mode, size and SHA-256. Relative to Core `v0.1.4` only
+  `Aurora.qml` and `scripts/quotes.py` changed (`User-Agent:
+  Coinpaper-Core/0.1.5`); the runtime list, both shader binaries, public
+  interfaces and license/attribution files are unchanged. Relative to beta.1
+  (Core `v0.1.3`) beta.2 includes the Core 0.1.4 visual updates (endpoint halo,
+  Blueprint HIGH/LOW labels clear of the reticle, Terminal current-price line,
+  price scale and update highlight, Landscape Sun/Moon lighting, variable
+  stars, earthshine and time-of-day beacon, revised typography and immediate
+  chart color snap on pause) and Core 0.1.5's restored crisp Aurora fill edges.
+  The two EdgeFade Canvas items and `Screen.devicePixelRatio` strip snapping are
+  removed, eliminating the fractional-scale vertical seam; Zen is unchanged.
+- **Checks on the current beta.2 candidate:** Core provenance/export for all 27
+  files, all five scene switches, pause/resume, pause color snap, the crisp-fill
+  Aurora regression test without EdgeFade Canvas/DPR helpers, one full isolated
+  test-suite run, deterministic kit build/verification, and update from public
+  beta.1 with settings preserved plus uninstall in isolation. Independent W-R2
+  acceptance of Core 0.1.5 verified the nested Hyprland 175% -> 100% -> 175%
+  sequence: deviation at the former strip boundaries was 0 on both 175% passes
+  and up to 0.5 at the left boundary at 100%, with no visible seam in any case.
+  Core 0.1.5 removes the Canvas-based Aurora overhead measured in 0.1.4, but no
+  new hardware 4K CPU/DRM measurement was made in W-R2.
+- **Hardware verification status:** the beta.2 candidate has **not** been tested
+  on physical DRM hardware yet; physical checks (including 175%) remain with the
+  coordinator before publication. Historical beta.1/W6.5 hardware results and
+  earlier artifact checks were collected on Core `v0.1.3` and do not certify
+  beta.2 hardware compatibility.
 
 Release artifacts are built in a separate ignored directory:
 
 ```sh
-python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.1
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.2
 python3 -B tools/check-release-kit.py \
-  --archive dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip
+  --archive dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip
 ```
 
-The beta.1 build is verified for reproducible build, manifest/SHA-256/Core
-provenance, the active Omarchy/Hyprland and clean Arch container checks above,
-and isolated clean install, update from `0.1.0-alpha.2`, rollback and uninstall.
-Earlier alpha and W3 archives are unchanged. W6.5-REPORT.md and W6.6-REPORT.md
-(in repository; not included in the ZIP) are repository-only documents; see
-[COMPATIBILITY.md](COMPATIBILITY.md), [RELEASE_NOTES.md](RELEASE_NOTES.md) and
-[QUICKSTART.md](QUICKSTART.md).
+## Historical beta.1 verification (Core v0.1.3, not beta.2 qualification)
+
+The public `0.1.0-beta.1` build from commit `07d1a36` (release commit `09a7d1d`)
+was built on Coinpaper Core `v0.1.3`
+(`342db601c44a591bc9317e9e8f745d26db7d3727`) with the W6.4.1 Hyprland
+visibility fixes and the settings-window fix `5249824`. Approved beta.1 scope:
+Omarchy/Arch Linux `x86_64` — primary environment; Hyprland — primary
+compositor; Sway — preliminary support; Niri — experimental support; Fedora 45
+and openSUSE Tumbleweed — deferred until separate checks. Separate historical
+W6.5 hardware/runtime basis (installed candidate `a38d462` and stands
+`bc01b66`, not the `07d1a36` build): M1 installed application in active
+Omarchy/Hyprland; M2 175% on a nested Hyprland 0.57.2 stand; M3 autostart across
+nested Hyprland restarts; M4 installed application in nested Sway 1.12; M5 Niri
+26.04 stand only. The `0.1.0-beta.1` build from `07d1a36` was additionally
+verified in an active Omarchy/Hyprland session (eDP-1 1920×1080 at 125%, one
+screen, separate profile) and in a clean Arch `x86_64` rootless Podman
+container (software OpenGL via Xvfb/xcb, not a live Wayland session). See
+[COMPATIBILITY.md](COMPATIBILITY.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md)
+for evidence boundaries: nested sessions are not physical DRM, Niri is
+stand-only with `UNVERIFIED` automatic visibility and no installed-app check,
+and physical Sway/Niri, physical 175%, real login autostart, long GPU soak and
+simultaneous wallpaper-service coexistence remain limitations.
 
 ## W1 offscreen prototype
 
@@ -365,7 +352,7 @@ Limitations: this verifies runtime export from the local Core Git repository and
 
 ## W5.2 standalone installation kit and clean install
 
-`tools/build-install-kit.py` builds a reproducible self-contained archive; for `0.1.0-beta.1` it is built with `--output-dir dist/0.1.0-beta.1` as `dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip` with `dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip.sha256`. It verifies and exports Core `v0.1.5` from Git objects according to `core.lock` (27 runtime files plus licenses and attribution), includes the Wayland package, the native Layer Shell helper prebuilt for the current Qt 6 ABI, `core.lock`, `install.py`, `install.sh`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, both READMEs, release notes, changelog, quick-start and compatibility documents and a deterministic schema 1 `manifest.json` with per-file mode, size and SHA-256. Archive entries are sorted and use fixed timestamps; repeated builds from the same tree are byte-identical.
+`tools/build-install-kit.py` builds a reproducible self-contained archive; for `0.1.0-beta.2` it is built with `--output-dir dist/0.1.0-beta.2` as `dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip` with `dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip.sha256`. It verifies and exports Core `v0.1.5` from Git objects according to `core.lock` (27 runtime files plus licenses and attribution), includes the Wayland package, the native Layer Shell helper prebuilt for the current Qt 6 ABI, `core.lock`, `install.py`, `install.sh`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, both READMEs, release notes, changelog, quick-start and compatibility documents and a deterministic schema 1 `manifest.json` with per-file mode, size and SHA-256. Archive entries are sorted and use fixed timestamps; repeated builds from the same tree are byte-identical.
 
 The prebuilt binary kit targets Linux `x86_64`; its native helper requires the
 system `libQt6Core.so.6` to provide the versioned symbol `Qt_6.12` (Qt 6.12
@@ -376,11 +363,11 @@ network and no system package changes:
 
 ```sh
 set -eu
-python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.1
-(cd dist/0.1.0-beta.1 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256)
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.2
+(cd dist/0.1.0-beta.2 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.2.zip.sha256)
 kit=$(mktemp -d)
-unzip dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh"
+unzip dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-beta.2/install.sh"
 ```
 
 The archive SHA-256 is verified against the separate `.sha256` file before extraction; `set -eu` stops the sequence on a checksum or extraction error, and `mktemp -d` creates a unique temporary directory for the extracted kit. The build helper uses exclusive temporary files and atomic replacement so existing symlinked archive/checksum paths are replaced without touching their targets. The installer can also be called as `python3 -B .../install.py [--python PATH]`; `--version` prints the kit version and `--python` selects an interpreter that already has PySide6/Qt 6. The default installation is `$XDG_DATA_HOME/coinpaper-wayland` (`~/.local/share/coinpaper-wayland` if unset) with a launcher symlink at `~/.local/bin/coinpaper-wayland`. The installed tree contains the package, bundled `core/` runtime, `core.lock`, `manifest.json`, `install.json`, a generated shell wrapper and the prebuilt native helper. Existing installation directories, launchers or path collisions are refused for clean install; use `--update` from W5.3 below to update an owned Coinpaper installation. Paths containing `..` are rejected before normalization for environment paths and for an explicit bundled `--core-dir`. The installer never modifies compositor configuration files, autostart entries, settings or cache, and autostart stays opt-in in the settings window.
@@ -397,11 +384,11 @@ The verified kit updates an existing owned Coinpaper Wayland installation in pla
 
 ```sh
 set -eu
-python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.1
-(cd dist/0.1.0-beta.1 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256)
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.2
+(cd dist/0.1.0-beta.2 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.2.zip.sha256)
 kit=$(mktemp -d)
-unzip dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh" --update
+unzip dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-beta.2/install.sh" --update
 ```
 
 `install.py --update` (or `install.sh --update`) first verifies the downloaded kit with its standard-library pre-check and full delivery/Core verification. Before changing anything it checks that the target directory is a real owned Coinpaper installation: `install.json` matches `manifest.json` (kit name, version, Core pin and manifest SHA-256), every file listed by the existing manifest matches its mode, size and SHA-256, the bundled Core matches `core.lock` and `verify_exported_runtime()`, the launcher wrapper matches the recorded Python interpreter, and `~/.local/bin/coinpaper-wayland` is the expected symlink. A foreign directory, missing or changed owned file, invalid metadata or foreign launcher is refused without changes. Existing foreign files inside the installation directory are allowed and preserved; a new managed path that collides with a foreign path is refused before writes.
@@ -418,12 +405,12 @@ The verified kit removes an owned installation, its launcher and its managed aut
 
 ```sh
 set -eu
-python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.1
-(cd dist/0.1.0-beta.1 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256)
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.2
+(cd dist/0.1.0-beta.2 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.2.zip.sha256)
 kit=$(mktemp -d)
-unzip dist/0.1.0-beta.1/coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-beta.1/uninstall.sh"
-# or: "$kit/coinpaper-wayland-0.1.0-beta.1/install.sh" --uninstall
+unzip dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-beta.2/uninstall.sh"
+# or: "$kit/coinpaper-wayland-0.1.0-beta.2/install.sh" --uninstall
 ```
 
 `uninstall.sh` and `install.py --uninstall` verify the kit with the standard-library pre-check and full delivery/Core verification, then acquire the same exclusive single-instance lock as the application for the whole uninstall, including ownership checks, autostart cleanup and file removal. While held, neither the application nor an update/uninstall can start; if the application is running or an update/uninstall holds the lock, uninstallation refuses before changes. The lock is released on success, refusal and every failure.
@@ -649,7 +636,7 @@ Separate W6.5 stands are built with `python3 tools/build-w6.5-kits.py`:
 - `dist/coinpaper-wayland-w6.5-niri-kit.zip`;
 - `dist/coinpaper-wayland-w6.5-kits.sha256`.
 
-They use the current Core `v0.1.5` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.5`. The W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
+They use the current Core `v0.1.5` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.5`. No physical hardware run of the beta.2 candidate has been performed yet; the W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
 
 ### Historical W3 kits (Core v0.1.0)
 

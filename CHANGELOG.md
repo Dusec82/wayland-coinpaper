@@ -2,47 +2,70 @@
 
 Each release lists its bundled Core version.
 
-## Unreleased - Core v0.1.5 integration (version remains 0.1.0-beta.1)
+## 0.1.0-beta.2 - 2026-12-28
 
-The current develop tree pins stable Coinpaper Core `v0.1.5`
-(`b0f9228a10c15879c3fe5f92e7ddf21a30913277`) while the public
-`0.1.0-beta.1` release remains on Core `v0.1.3`. `core.lock` records all 27
-runtime files with Git mode, size and SHA-256; relative to `v0.1.4` only
-`Aurora.qml` and `scripts/quotes.py` changed, `scripts/quotes.py` identifies as
-`Coinpaper-Core/0.1.5`, and `runtime.txt`, both shader binaries and
-license/attribution files are unchanged.
+Second public beta candidate of Coinpaper Wayland, built on stable Coinpaper
+Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). The public beta.1
+archive (`09a7d1d`, Core `v0.1.3`) and earlier alpha archives remain unchanged;
+no new application features were added.
 
 ### Changed
 
-- Core 0.1.5 restores crisp edges on both sides of the Aurora chart fill,
-  retains the endpoint halo, removes the EdgeFade Canvas items and
-  `Screen.devicePixelRatio` strip snapping, and eliminates the fractional-scale
-  vertical seam. Blueprint, Terminal, Landscape and Zen are unchanged.
-- CI checkout refs, `THIRD_PARTY_NOTICES.md`, `PLAN.md`/`PLAN.ru.md`, W6.5 kit
-  documentation and Core pin checks now use `v0.1.5`. The application version
-  remains `0.1.0-beta.1`; no runtime dependency, runtime file name or
-  configuration format changed.
+- The application and installation-kit version is `0.1.0-beta.2` in
+  `delivery.KIT_VERSION` and `coinpaper_wayland.__version__`; the archive is
+  `coinpaper-wayland-install-0.1.0-beta.2.zip` with a separate `.sha256` and
+  archive root `coinpaper-wayland-0.1.0-beta.2/`.
+- The bundled Core moves from `v0.1.3` (public beta.1) to stable `v0.1.5`.
+  Relative to `v0.1.4` only `Aurora.qml` and `scripts/quotes.py` changed
+  (`User-Agent: Coinpaper-Core/0.1.5`); `runtime.txt`, both shader binaries,
+  public interfaces and license/attribution files are unchanged. Beta.2
+  includes the Core 0.1.4 visual updates (endpoint halo, Blueprint HIGH/LOW
+  labels clear of the reticle, Terminal current-price line/price
+  scale/update highlight, Landscape Sun/Moon lighting, variable stars,
+  earthshine and time-of-day beacon, revised typography and pause color snap)
+  and Core 0.1.5's restored crisp Aurora fill edges. The EdgeFade Canvas items
+  and `Screen.devicePixelRatio` strip snapping are removed, eliminating the
+  fractional-scale vertical seam; the halo remains and Zen is unchanged.
+- README, COMPATIBILITY, RELEASE_NOTES, QUICKSTART, CHANGELOG, CI references,
+  tests, PLAN, THIRD_PARTY_NOTICES and W6.5 kit documentation were updated for
+  Core 0.1.5/beta.2, with explicit separation between current-candidate checks
+  and historical beta.1 hardware evidence. Obsolete EdgeFade/P3-6 limitations
+  were removed from current sections.
 
 ### Verified
 
-- Core v0.1.5 annotated tag and commit verified against Git objects;
-  `core.lock` covers all 27 runtime files, four license/attribution files, the
-  unchanged W3 `v0.1.0` compatibility pin and lazy `check_core` isolation.
-- Engine checks with Core v0.1.5 cover all five scene switches, pause/resume,
-  pause color snap and the new Aurora regression test for the single full-width
-  Shape fill without EdgeFade Canvas/DPR helper properties. W-R2 independently
-  accepted the candidate; in the nested Hyprland 175% -> 100% -> 175% sequence
-  the former strip boundaries showed 0 deviation on both 175% passes and up to
-  0.5 at the left boundary at 100%, with no visible seam in any case.
+- Core v0.1.5 annotated tag and commit verified against Git objects; `core.lock`
+  covers all 27 runtime files, four license/attribution files, unchanged W3
+  `v0.1.0` compatibility and lazy `check_core` isolation.
+- One full isolated test-suite run of the final beta.2 candidate with the
+  software/offscreen backend passed (170 tests), including all five scene
+  switches, pause/resume, pause color snap for Terminal/Aurora and the new
+  crisp-fill Aurora regression test (single full-width Shape fill without
+  EdgeFade Canvas/DPR helpers).
+- The beta.2 installation ZIP is deterministic and verified by
+  `check-release-kit.py` (archive composition, manifest, SHA-256 and Core
+  provenance). Updating from public beta.1 with settings preserved and the
+  subsequent uninstall were verified in isolated temporary directories.
+- Independent W-R2 acceptance of Core 0.1.5 verified the nested Hyprland
+  175% -> 100% -> 175% sequence: deviation at the former strip boundaries was 0
+  on both 175% passes and up to 0.5 at the left boundary at 100%, with no visible
+  seam in any case (nested virtual output, not physical DRM).
 
 ### Limitations
 
-- Physical 175% hardware verification with Core v0.1.5 remains with the
-  coordinator; the W-R2 seam verification used a nested Hyprland output. No new
-  hardware 4K CPU/DRM measurement for Core 0.1.5 is available; Canvas removal is
-  expected to reduce the 0.1.4 Aurora overhead, but this is not yet
-  hardware-confirmed. Public beta.1 and the R2/R3/W6.5 hardware evidence remain
-  on Core `v0.1.3`.
+- Physical hardware verification of the `0.1.0-beta.2` candidate, including
+  physical 175%, has not been performed and remains with the coordinator before
+  publication. Historical beta.1 build `07d1a36`, W6.5 M1–M5 and earlier
+  hardware checks were collected on Core `v0.1.3`/earlier artifacts and do not
+  qualify beta.2.
+- No new hardware 4K CPU/DRM measurement for Core 0.1.5 is available; removing
+  the EdgeFade Canvas is expected to reduce the 0.1.4 Aurora overhead, but this
+  is not yet hardware-confirmed.
+- Historical beta.1 limitations remain applicable where relevant: Niri is
+  experimental/stand-only, Sway is preliminary/nested-only, Fedora 45/openSUSE
+  Tumbleweed are deferred, one wallpaper engine per screen is recommended, and
+  real login/reboot autostart, physical dual-monitor reconnect/sleep and
+  long-duration soak were not re-run.
 
 ## 0.1.0-beta.1 - 2026-12-27
 

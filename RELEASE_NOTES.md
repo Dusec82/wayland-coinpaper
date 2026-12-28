@@ -1,55 +1,72 @@
-# Coinpaper Wayland 0.1.0-beta.1
+# Coinpaper Wayland 0.1.0-beta.2
 
-**Public tag `v0.1.0-beta.1` (`09a7d1d`) ships with Core `v0.1.3`. The current develop candidate keeps version `0.1.0-beta.1` pending the next version decision and integrates stable Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`).**
+**Release candidate `0.1.0-beta.2` is built on stable Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). The public `0.1.0-beta.1` release (`09a7d1d`) remains unchanged on Core `v0.1.3`.**
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
-compositors built on Coinpaper Core `v0.1.5`
-(`b0f9228a10c15879c3fe5f92e7ddf21a30913277`) in the current develop tree; the
-public `0.1.0-beta.1` tag remains on Core `v0.1.3`. This first beta candidate
-packages the renderer, five Core scenes, per-monitor settings, shared quote
-channels, localized system-clock hint, optional tray, compositor autostart and
-the reproducible user-level installation/update/rollback/uninstallation
-workflow. It builds on `0.1.0-alpha.2` with the W6.4.1 Hyprland visibility
-corrections and the settings-window UX fix from commit `5249824`. The earlier
-`0.1.0-alpha.1` (`9f70608`, Core `v0.1.2`) and `0.1.0-alpha.2` archives remain
-unchanged. The current develop tree keeps version `0.1.0-beta.1` and updates the
-bundled Core to `v0.1.5` (crisp Aurora fill edges, halo retained, other scenes
-unchanged) as described below.
+compositors. The `0.1.0-beta.2` candidate builds on public beta.1 (`09a7d1d`)
+and updates the bundled Core from `v0.1.3` to stable `v0.1.5`; it adds no new
+application features. It retains the W6.4.1 Hyprland visibility corrections and
+the settings-window UX fix from commit `5249824`. The earlier `0.1.0-alpha.1`
+(`9f70608`, Core `v0.1.2`), `0.1.0-alpha.2` (Core `v0.1.3`) and public
+`0.1.0-beta.1` archives remain unchanged.
 
-## Core 0.1.5 integration (unreleased)
+## What changed in 0.1.0-beta.2
 
-`core.lock` pins stable Core `v0.1.5`
-(`b0f9228a10c15879c3fe5f92e7ddf21a30913277`) with all 27 runtime files, Git
-modes, sizes and SHA-256; relative to `v0.1.4` only `Aurora.qml` and
-`scripts/quotes.py` changed, and `scripts/quotes.py` identifies as
-`Coinpaper-Core/0.1.5`. `runtime.txt`, both shader binaries, public interfaces
-and license/attribution files are unchanged. Core 0.1.5 restores crisp edges on
-both sides of the Aurora chart fill and keeps the halo around the latest price
-point; it removes the two EdgeFade Canvas items and the
-`Screen.devicePixelRatio` strip snapping, eliminating the fractional-scale
-vertical seam. Blueprint, Terminal, Landscape and Zen keep their 0.1.4
-appearance.
+- The bundled Core moves from `v0.1.3` (public beta.1) to stable `v0.1.5`
+  (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`): it includes the Core 0.1.4
+  visual updates (endpoint halo, Blueprint HIGH/LOW labels clear of the
+  reticle, Terminal current-price line/price scale/update highlight, Landscape
+  Sun/Moon mountain lighting, variable stars, earthshine and time-of-day
+  beacon, revised typography and immediate chart color snap on pause) and Core
+  0.1.5's restored crisp edges on both sides of the Aurora chart fill. The two
+  EdgeFade Canvas items and `Screen.devicePixelRatio` strip snapping are
+  removed, eliminating the fractional-scale vertical seam; the latest-price
+  halo is kept and Zen is unchanged. `runtime.txt`, both shader binaries,
+  public interfaces and license/attribution files are unchanged; relative to
+  `v0.1.4` only `Aurora.qml` and `scripts/quotes.py` changed
+  (`User-Agent: Coinpaper-Core/0.1.5`).
+- The application and installation-kit version is `0.1.0-beta.2`; the archive
+  is `coinpaper-wayland-install-0.1.0-beta.2.zip` with a separate `.sha256`
+  and archive root `coinpaper-wayland-0.1.0-beta.2/`.
+- Bilingual release documentation, CI checkout references, tests and W6.5 kit
+  documentation are updated for Core 0.1.5 and beta.2, with explicit separation
+  between current-candidate checks and historical beta.1 hardware evidence.
 
-Current-tree verification covers Core provenance/export, all five scene
-switches, pause/resume, pause color snap and a regression test that verifies the
-single full-width Aurora Shape fill without EdgeFade Canvas or DPR helper
-properties. Independent W-R2 acceptance verified the nested Hyprland
-175% -> 100% -> 175% sequence: deviation at the former strip boundaries was 0
-on both 175% passes and up to 0.5 at the left boundary at 100%, with no visible
-seam in any case; physical 175% confirmation remains with the coordinator.
-Core 0.1.5
-removes the Canvas-based Aurora overhead measured in 0.1.4, but no new hardware
-4K CPU/DRM measurement was made in W-R2.
+## Current candidate verification (0.1.0-beta.2, Core v0.1.5)
+
+- Core provenance/export for all 27 runtime files, four license/attribution
+  files, annotated tag/full commit verification, W3 `v0.1.0` compatibility and
+  lazy `check_core` isolation passed.
+- One full isolated test-suite run of the final beta.2 candidate passed with
+  the software/offscreen backend (170 tests), including all five scene switches,
+  pause/resume, pause color snap for Terminal/Aurora and the crisp-fill Aurora
+  regression test (single full-width Shape fill without EdgeFade Canvas/DPR
+  helpers).
+- The beta.2 installation kit is deterministic and passes
+  `check-release-kit.py` (archive composition, manifest, SHA-256 and Core
+  provenance). Updating from public beta.1 with settings preserved and the
+  subsequent uninstall were verified in isolated temporary directories.
+- Independent W-R2 acceptance of Core 0.1.5 verified the nested Hyprland
+  175% -> 100% -> 175% sequence: deviation at the former strip boundaries was 0
+  on both 175% passes and up to 0.5 at the left boundary at 100%, with no visible
+  seam in any case. This was a nested virtual output, not physical DRM. Core
+  0.1.5 removes the Canvas-based Aurora overhead measured in 0.1.4, but no new
+  hardware 4K CPU/DRM measurement was made in W-R2.
+- **Hardware verification of the beta.2 candidate has not yet been performed.**
+  Physical hardware checks, including physical fractional-scaling checks, remain
+  with the coordinator before publication. The historical beta.1/W6.5 results
+  below were collected on earlier artifacts and Core `v0.1.3`; they do not
+  certify beta.2 hardware compatibility.
 
 ## Release artifacts
 
-- `coinpaper-wayland-install-0.1.0-beta.1.zip`
-- `coinpaper-wayland-install-0.1.0-beta.1.zip.sha256`
+- `coinpaper-wayland-install-0.1.0-beta.2.zip`
+- `coinpaper-wayland-install-0.1.0-beta.2.zip.sha256`
 
 Verify the downloaded archive before extracting:
 
 ```sh
-sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256
+sha256sum -c coinpaper-wayland-install-0.1.0-beta.2.zip.sha256
 ```
 
 The archive contains the application package, the bundled Coinpaper Core
@@ -72,9 +89,9 @@ See [QUICKSTART.md](QUICKSTART.md) (English) or
 ```sh
 set -eu
 kit=$(mktemp -d)
-sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-beta.1.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-beta.1/install.sh"
+sha256sum -c coinpaper-wayland-install-0.1.0-beta.2.zip.sha256
+unzip coinpaper-wayland-install-0.1.0-beta.2.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0-beta.2/install.sh"
 "$HOME/.local/bin/coinpaper-wayland" run
 ```
 
@@ -88,13 +105,17 @@ The installer requires Python 3 with PySide6/Qt 6 and the system Layer Shell
 Qt library; it performs a runtime compatibility check before changing any
 files. Settings, cache and foreign files survive update and uninstall.
 
-## Approved support matrix
+## Compatibility and hardware verification scope
 
 See [COMPATIBILITY.md](COMPATIBILITY.md) and
-[COMPATIBILITY.ru.md](COMPATIBILITY.ru.md) for the full matrix. The approved
-beta.1 scope is:
+[COMPATIBILITY.ru.md](COMPATIBILITY.ru.md) for the full matrix. The current
+beta.2 candidate adds no new application features and keeps the beta.1 binary
+requirements, but it has not yet passed physical hardware verification; no
+hardware support claim for beta.2 is made before coordinator acceptance.
 
-| Platform | Status |
+### Historical beta.1 support matrix (Core v0.1.3; not beta.2 qualification)
+
+| Platform | Status (beta.1 evidence) |
 |---|---|
 | Omarchy / Arch Linux `x86_64` | Primary environment |
 | Hyprland | Primary compositor |
@@ -102,9 +123,10 @@ beta.1 scope is:
 | Niri | Experimental support |
 | Fedora 45, openSUSE Tumbleweed | Deferred until separate checks |
 
-Separate historical W6.5 hardware/runtime basis (installed candidate
-`a38d462` and W6.5.1 stands `bc01b66`, Core `v0.1.3`; not the `07d1a36`
-build):
+### Historical W6.5 hardware/runtime basis (Core v0.1.3)
+
+Installed candidate `a38d462` and W6.5.1 stands `bc01b66` (Core `v0.1.3`; not
+the `07d1a36` build and not beta.2):
 
 - **Hyprland (primary):** M1 — installed application in the active
   Omarchy/Hyprland session on eDP-1: Aurora with real quotes, tray, settings,
@@ -127,6 +149,8 @@ build):
   `complete=false`, and the first run showed an empty window after unlock
   before the second visual confirmation.
 
+### Historical beta.1 build verification (commit 07d1a36, Core v0.1.3)
+
 The public `0.1.0-beta.1` build from commit `07d1a36` (Core `v0.1.3`) includes
 the settings-window fix `5249824` and was verified by:
 
@@ -144,11 +168,11 @@ the settings-window fix `5249824` and was verified by:
 
 W6.5 hardware/runtime results above (installed candidate `a38d462` and stands
 `bc01b66`) are a separate historical basis and are not attributed to the
-`07d1a36` build. The current develop tree with Core `v0.1.5` was verified by the
-integration checks above in isolation; no physical hardware 175% run on Core
-`v0.1.5` was performed yet.
+`07d1a36` build. The beta.2 candidate with Core `v0.1.5` was verified by the
+isolation checks above; no physical hardware or physical 175% run on beta.2 or
+Core `v0.1.5` was performed yet.
 
-## Settings and visibility fixes since 0.1.0-alpha.2
+## Settings and visibility fixes inherited since 0.1.0-alpha.2
 
 - Hyprland layer visibility (W6.4.1): incomplete layer records are preserved
   and reported as `UNVERIFIED`; global logical coordinates are checked against
@@ -162,23 +186,27 @@ integration checks above in isolation; no physical hardware 175% run on Core
   (Отмена) when new changes appear; viewing a monitor that inherits defaults
   does not create an explicit override, while existing explicit overrides are
   preserved.
-- At the beta.1 release Core was `v0.1.3` and `core.lock` was unchanged; the
-  current develop tree integrates Core `v0.1.5` with the same 27-file runtime
-  layout. No new runtime dependencies were added.
+- At the beta.1 release Core was `v0.1.3`; the beta.2 candidate integrates
+  Core `v0.1.5` with the same 27-file runtime layout. No new runtime
+  dependencies were added.
 
 ## Known limitations
 
+- The current `0.1.0-beta.2` candidate has not yet passed physical hardware
+  verification (including physical 175%); this remains with the coordinator
+  before publication. Historical beta.1/W6.5 hardware results were collected on
+  earlier artifacts and Core `v0.1.3` and do not certify beta.2.
 - Risk of mutual wallpaper overlap when Coinpaper Wayland and Coinpaper Live
   (Omarchy) or another bottom/top/overlay wallpaper service run at the same
   time; use one live wallpaper engine per screen. W6.5 M1 observed the
   same-level `coinpaper-live` and `coinpaper-wayland-eDP-1` layers together;
   the owner confirmed Aurora and the return of Coinpaper Live after quit, but
   simultaneous operation is not guaranteed conflict-free.
-- Hyprland is the primary supported compositor; 175% was checked on a nested
-  Hyprland output rather than a physical DRM monitor. Real display-manager
-  login/reboot with autostart, physical dual-monitor reconnect/sleep and
-  physical 175% on the beta.1 artifact were not re-run; prior W3.1/W5.x results
-  belong to earlier artifacts.
+- Hyprland is the primary compositor for beta.1 evidence; 175% was checked on a
+  nested Hyprland output rather than a physical DRM monitor. Real
+  display-manager login/reboot with autostart, physical dual-monitor
+  reconnect/sleep and physical 175% on the beta.1 artifact were not re-run;
+  prior W3.1/W5.x results belong to earlier artifacts.
 - Sway is preliminary: nested runtime only; physical DRM/KMS, hotplug, sleep,
   tray, real login autostart and automatic layer visibility remain unverified.
 - Niri is experimental: stand-only verification, automatic visibility
@@ -195,12 +223,12 @@ integration checks above in isolation; no physical hardware 175% run on Core
   were not repeated in W6.5 (W6.1/W6.2 isolated baselines remain); cumulative
   transparency, Niri `Request::Layers` diagnostics and third-party service
   detectors are not implemented.
-- Current Core `v0.1.5` integration: physical 175% hardware verification is
-  pending with the coordinator, and the W-R2 seam check used a nested Hyprland
-  output. No new hardware 4K CPU/DRM measurement for Core 0.1.5 is available;
-  removing the EdgeFade Canvas is expected to reduce the 0.1.4 Aurora overhead,
-  but this is not yet hardware-confirmed. Public beta.1 artifacts and the
-  R2/R3/W6.5 hardware evidence remain on Core `v0.1.3`.
+- Current beta.2 candidate with Core `v0.1.5`: physical hardware verification
+  is pending with the coordinator, and the W-R2 seam check used a nested
+  Hyprland output. No new hardware 4K CPU/DRM measurement for Core 0.1.5 is
+  available; removing the EdgeFade Canvas is expected to reduce the 0.1.4
+  Aurora overhead, but this is not yet hardware-confirmed. Public beta.1
+  artifacts and the R2/R3/W6.5 hardware evidence remain on Core `v0.1.3`.
 
 ## Clock hint and licensing
 

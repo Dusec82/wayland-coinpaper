@@ -1,40 +1,68 @@
 # Coinpaper Wayland compatibility matrix
 
-Public beta release `0.1.0-beta.1` (`09a7d1d`, updated 2026-12-27) was built
-with Coinpaper Core `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`). The
-current develop tree keeps version `0.1.0-beta.1` pending the next version
-decision and integrates stable Core `v0.1.5`
-(`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); public beta.1 archives remain on
-Core `v0.1.3`. This matrix records only checks that were actually performed and
-separates the installed
-application from the `live_check` stand, physical sessions from nested
-sessions, and automated results from owner visual confirmation.
+# Coinpaper Wayland compatibility matrix
 
-## Approved beta.1 support matrix
+The current release candidate is `0.1.0-beta.2`, built on stable Coinpaper Core
+`v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). Public beta release
+`0.1.0-beta.1` (`09a7d1d`, updated 2026-12-27) remains unchanged on Core
+`v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`). This matrix records only
+checks that were actually performed and separates the current beta.2 candidate
+from historical beta.1/earlier hardware evidence, the installed application from
+the `live_check` stand, physical sessions from nested sessions, and automated
+results from owner visual confirmation.
+
+## Current candidate 0.1.0-beta.2 — verification status
+
+- **Core and software isolation:** `core.lock` pins Core `v0.1.5`
+  (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`) with all 27 runtime files, Git
+  modes, sizes and SHA-256; relative to `v0.1.4` only `Aurora.qml` and
+  `scripts/quotes.py` changed (`User-Agent: Coinpaper-Core/0.1.5`), while
+  `runtime.txt`, both shader binaries, public interfaces and license/attribution
+  files are unchanged. Core provenance/export for all 27 files, all five scene
+  switches, pause/resume, pause color snap and the crisp-fill Aurora regression
+  test without EdgeFade Canvas/DPR helpers passed; one full isolated test-suite
+  run of the final beta.2 candidate passed with the software/offscreen backend.
+- **Kit and migration:** the beta.2 installation kit is deterministic and
+  verified by `check-release-kit.py`; an isolated update from public beta.1 with
+  settings preserved and the subsequent uninstall were also verified. These
+  checks used temporary directories and did not touch a live desktop session.
+- **Core 0.1.5 independent acceptance (W-R2):** W-R2 accepted the Core candidate
+  and verified the nested Hyprland 175% -> 100% -> 175% sequence: deviation at
+  the former strip boundaries was 0 on both 175% passes and up to 0.5 at the
+  left boundary at 100%, with no visible seam in any case. This was a nested
+  virtual output, not physical DRM. Core 0.1.5 removed the EdgeFade Canvas, but
+  no new hardware 4K CPU/DRM measurement is available.
+- **Hardware status of beta.2:** physical hardware verification of the beta.2
+  candidate has **not** been performed yet; it remains with the coordinator
+  before publication. Beta.2 adds no new application features over beta.1 and
+  keeps the same binary kit requirements. The beta.1 hardware evidence below is
+  historical and does not certify beta.2 physical compatibility.
+
+## Historical beta.1 support matrix (Core v0.1.3; not beta.2 hardware qualification)
 
 | Platform | Status | Scope |
 |---|---|---|
-| **Omarchy / Arch Linux `x86_64`** | **Primary environment** | Supported for beta.1 with Hyprland as the primary compositor and the verified Qt/PySide6 6.12/LayerShellQt stack; build `07d1a36` passed active Hyprland and clean Arch container checks. |
-| **Hyprland** | **Primary compositor** | Primary platform: active Omarchy/Hyprland check of build `07d1a36`, W6.5 M1/M2/M3 and earlier physical W3.1/W5.x evidence. Limitations below apply. |
-| **Sway** | **Preliminary support** | W6.5 M4 installed app in nested Sway 1.12 and earlier isolated headless Sway checks; not a claim of physical DRM/desktop support. |
-| **Niri** | **Experimental support** | W6.5 M5 fixed-fixture stand in nested Niri 26.04 only; installed application and automatic visibility are not verified. |
-| **Fedora 45, openSUSE Tumbleweed** | **Deferred to separate checks** | Not claimed as supported in beta.1; package/ABI compatibility audit W6.3 exists, but the clean-VM/preflight checks for beta.1 remain separate work. |
+| **Omarchy / Arch Linux `x86_64`** | **Primary environment** | Supported for beta.1 with Hyprland as the primary compositor and the verified Qt/PySide6 6.12/LayerShellQt stack; beta.1 build `07d1a36` passed active Hyprland and clean Arch container checks. Not yet hardware-qualified for beta.2. |
+| **Hyprland** | **Primary compositor** | Historical beta.1 primary platform: active Omarchy/Hyprland check of build `07d1a36`, W6.5 M1/M2/M3 and earlier physical W3.1/W5.x evidence. Beta.2 physical verification pending. |
+| **Sway** | **Preliminary support** | Historical beta.1 evidence: W6.5 M4 installed app in nested Sway 1.12 and earlier isolated headless Sway checks; not a claim of physical DRM/desktop support or beta.2 qualification. |
+| **Niri** | **Experimental support** | Historical beta.1 evidence: W6.5 M5 fixed-fixture stand in nested Niri 26.04 only; installed application and automatic visibility are not verified; not beta.2 qualification. |
+| **Fedora 45, openSUSE Tumbleweed** | **Deferred to separate checks** | Not claimed as supported in beta.1 or beta.2; package/ABI compatibility audit W6.3 exists, but clean-VM/preflight checks remain separate work. |
 | **Fedora 44, Debian 13, Ubuntu 24.04/26.04 (stock), GNOME Workstation, ARM64, mixed pip PySide6/system LayerShellQt** | **Not supported by this binary kit** | Require separate helper/runtime builds or a different adapter; see the binary requirements below. |
 
 ## Tested software environment
 
 | Component | Tested environment |
 |---|---|
-| Primary OS/session | Omarchy 4.6.3 / Arch Linux `x86_64`, Hyprland on Intel i915 |
+| Primary OS/session | Historical beta.1/W6.5 evidence: Omarchy 4.6.3 / Arch Linux `x86_64`, Hyprland on Intel i915; not beta.2 hardware verification |
 | Python / PySide6 / Qt | Python 3.14.10, PySide6/Qt 6.12.1 |
 | Layer Shell Qt | layer-shell-qt 6.8.3 (W6.5/Omarchy); layer-shell-qt 6.8.4 (clean Arch container) (`libLayerShellQtInterface.so.6`) |
 | Graphics in isolation | Mesa 26.3.1 `llvmpipe`, OpenGL 4.6 (software, earlier isolated checks); Mesa 26.3.3 `llvmpipe` via Xvfb/xcb, OpenGL window API (clean Arch container) |
-| Nested compositor checks | Hyprland 0.57.2 / Aquamarine 0.16.0, Sway 1.12, Niri 26.04, with `renderD128` where applicable |
-| Core | Public beta.1 evidence: `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); current develop pin: `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`), 27 runtime files |
+| Nested compositor checks | Historical evidence: Hyprland 0.57.2 / Aquamarine 0.16.0, Sway 1.12, Niri 26.04, with `renderD128` where applicable |
+| Core | Historical beta.1 evidence: `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); current beta.2 candidate pin: `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`), 27 runtime files |
 
-## Core v0.1.5 integration verification (current develop)
+## Core v0.1.5 verification details (beta.2 candidate, isolated)
 
-The current develop tree pins stable Core `v0.1.5`
+The beta.2 candidate pins stable Core `v0.1.5`
 (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`): `core.lock` records all 27 runtime
 files with Git mode, size and SHA-256; `runtime.txt`, both shader binaries,
 public interfaces and license/attribution files are unchanged from `v0.1.4`,
@@ -46,15 +74,13 @@ independently accepted the candidate and verified the nested Hyprland
 175% -> 100% -> 175% sequence: deviation at the former strip boundaries was 0
 on both 175% passes and up to 0.5 at the left boundary at 100%, with no visible
 seam in any case; physical 175% with Core 0.1.5 remains a coordinator hardware
-check.
-Engine checks on this tree cover all five scene switches, pause/resume, pause
-color snap and the single crisp Aurora Shape fill without EdgeFade Canvas/DPR
-helpers. No new hardware 4K CPU/DRM measurement for Core 0.1.5 is available;
-removing the Canvas is expected to reduce the 0.1.4 Aurora overhead, but this
-remains unconfirmed by hardware measurement. Public beta.1 evidence below was
-collected on Core `v0.1.3`.
+check. Engine checks on beta.2 cover all five scene switches, pause/resume,
+pause color snap and the single crisp Aurora Shape fill without EdgeFade
+Canvas/DPR helpers. No new hardware 4K CPU/DRM measurement for Core 0.1.5 is
+available; removing the Canvas is expected to reduce the 0.1.4 Aurora overhead,
+but this remains unconfirmed by hardware measurement.
 
-## Beta.1 build verification (commit 07d1a36)
+## Historical beta.1 build verification (commit 07d1a36, Core v0.1.3)
 
 The `0.1.0-beta.1` build from commit `07d1a36` (Core `v0.1.3`, including the
 settings-window fix `5249824`) was verified by:
@@ -70,7 +96,9 @@ settings-window fix `5249824`) was verified by:
   `libLayerShellQtInterface.so.6`. This is not a live Wayland session in the
   container; live output was checked separately in the active Hyprland profile.
 - **Release checks:** reproducible build, manifest/SHA-256/Core provenance and
-  isolated clean install/update/rollback/uninstall.
+  isolated clean install/update/rollback/uninstall. These beta.1 results do not
+  verify beta.2 hardware, beta.2 physical fractional scaling or beta.2 live
+  migration from an installed beta.1.
 
 ## W6.5 hardware and runtime verification (separate historical basis)
 
@@ -179,17 +207,24 @@ adapter.
   were not repeated in W6.5 (W6.1/W6.2 isolated baselines remain); cumulative
   transparency, Niri `Request::Layers` diagnostics and third-party service
   detectors are not implemented.
-- The current Core `v0.1.5` integration was verified in isolation and with
-  engine/scene/pause/crisp-fill checks; the W-R2 175% -> 100% -> 175% seam
-  check used a nested Hyprland output, and physical 175% with Core `v0.1.5`
-  remains a coordinator hardware check. Core 0.1.5 removed the EdgeFade
-  Canvas, but no new hardware 4K CPU/DRM measurement for it was made in W-R2.
+- The current `0.1.0-beta.2` candidate has not yet undergone physical hardware
+  verification. All hardware results in this matrix (beta.1 build `07d1a36`,
+  W6.5 M1–M5, beta.1 active Hyprland and Arch container checks, and earlier
+  W3/W5 hardware runs) were collected on earlier artifacts and Core `v0.1.3`;
+  they do not establish beta.2 compatibility on physical DRM, fractional 175%
+  or real login sessions.
+- The beta.2 candidate was verified in isolation: Core provenance/export, all
+  five scene switches, pause/resume, pause color snap, the crisp Aurora fill
+  regression test, deterministic kit build and `check-release-kit.py`, update
+  from public beta.1 with settings preserved and uninstall. Physical 175% with
+  Core `v0.1.5` remains a coordinator hardware check. Core 0.1.5 removed the
+  EdgeFade Canvas, but no new hardware 4K CPU/DRM measurement for it was made
+  in W-R2.
 - The beta.1 build from `07d1a36` was verified by the active Hyprland/Omarchy
   and clean Arch container checks above, plus isolated build/provenance and
   install/update-from-alpha.2/rollback/uninstall checks. The clean Arch
   container uses software OpenGL via Xvfb/xcb and is not a live Wayland
-  session; documentation-only rebuilds keep application code, Core and version
-  unchanged.
+  session. These are historical beta.1 results, not beta.2 qualification.
 
 See [README.md](README.md) for the full W1–W6 history and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency notices.
