@@ -1,26 +1,38 @@
 # Coinpaper Wayland quick start
 
-This is a short guide for the `0.1.0-beta.2` release candidate: see
+This is a short guide for the `0.1.0-beta.2` release: see
 [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 
-The current `0.1.0-beta.2` candidate bundles stable Core `v0.1.5`
+The `0.1.0-beta.2` release bundles stable Core `v0.1.5`
 (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); public beta.1 (`09a7d1d`) remains
 on Core `v0.1.3`. Beta.2 adds no new application features and has passed
 isolated software/kit checks (Core provenance, all five scene switches,
 pause/resume, pause color snap, crisp Aurora regression test, deterministic kit,
-update from public beta.1 with settings preserved and uninstall). **Physical
-hardware verification of beta.2, including physical 175%, has not been performed
-and remains with the coordinator.** Historical beta.1/W6.5 hardware results
-below were collected on Core `v0.1.3`/earlier artifacts and do not certify
-beta.2.
+update from public beta.1 with settings preserved and uninstall). Hardware
+verification (29 December 2026, Omarchy/Hyprland) installed public beta.1 in an
+isolated profile and updated it to beta.2; both ZIP checksums matched, settings
+were preserved and four host configuration checksums stayed unchanged. With a
+real BTC/USD 24H quote, visual checks confirmed Aurora at 125% on eDP-1
+1920×1080 (motion, data, crisp edges without stripes, tray icon) and correct
+display at 187.5%; all five scenes (Aurora, Landscape for Moscow, Terminal,
+Blueprint, Zen); the settings window with a Landscape graph, Russian language
+and default Aurora; pause with price/graph retained and glowing motion stopped;
+resumed motion; clean quit; return of the standard Aurora BTC 1H wallpaper and
+removal of the test tray icon. The test installation was removed while
+preserving profile settings and cache. A supplementary nested Hyprland check
+showed a clean 175% first frame at 1344×756 with crisp edges and halo; the
+repeat scale-transition trial was invalid and is not counted. Physical 175% was
+not verified for beta.2 (the laptop check used 125% and 187.5%), and Sway, Niri
+and 4K were not hardware-verified for beta.2.
 
 ## Requirements and beta.1-approved scope
 
-- Linux `x86_64` with a Wayland compositor. Approved beta.1 scope (the beta.2
-  candidate adds no new features but its physical qualification is pending):
-  Omarchy / Arch Linux is the primary environment, Hyprland the primary
-  compositor, Sway preliminary and Niri experimental. Fedora 45 and openSUSE
-  Tumbleweed are deferred until separate checks.
+- Linux `x86_64` with a Wayland compositor. Approved beta.1 scope: Omarchy /
+  Arch Linux is the primary environment, Hyprland the primary compositor, Sway
+  preliminary and Niri experimental. Fedora 45 and openSUSE Tumbleweed are
+  deferred until separate checks. Beta.2 adds no new features; its physical
+  hardware verification covers Omarchy/Hyprland on eDP-1 at 125% and 187.5%, and
+  historical Sway/Niri evidence is not beta.2 hardware qualification.
 - **Qt ABI symbol:** the system `libQt6Core.so.6` must provide the versioned
   symbol `Qt_6.12` (Qt 6.12 ABI); the system Layer Shell Qt library
   (`libLayerShellQtInterface.so.6`) must also be present. The installer
@@ -32,13 +44,13 @@ beta.2.
 - No root, system package modification or network connection is required for
   installation, update or uninstallation.
 
-The current beta.2 candidate bundles stable Core `v0.1.5`
+The beta.2 release bundles stable Core `v0.1.5`
 (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). Relative to public beta.1 (Core
 `v0.1.3`), it includes Core 0.1.4 visual updates plus Core 0.1.5 crisp Aurora
 fill edges, removes the EdgeFade Canvas/DPR strip snapping and the
 fractional-scale seam, keeps the latest-price halo and leaves Zen unchanged.
 `core.lock` records the current 27-file runtime; no new runtime dependencies
-were added. The candidate retains the W6.4.1 Hyprland visibility fixes and the
+were added. The release retains the W6.4.1 Hyprland visibility fixes and the
 settings-window fix `5249824`: the exit button shows Close/Закрыть after a
 successful save and Cancel/Отмена when new changes appear; viewing a monitor
 that inherits defaults does not create an override.
@@ -50,10 +62,10 @@ profile) and in a clean Arch `x86_64` rootless Podman container (Python 3.14.10,
 Qt/PySide6 6.12.1, Layer Shell Qt 6.8.4, Mesa 26.3.3 llvmpipe via Xvfb/xcb,
 window API OpenGL); the container is not a live Wayland session. W6.5 M1–M5 on
 candidate `a38d462` and stands `bc01b66` remains a separate historical basis on
-Core `v0.1.3`. Independent Core 0.1.5 acceptance W-R2 verified the nested
-Hyprland 175% -> 100% -> 175% sequence: deviation at the former strip boundaries
-was 0 on both 175% passes and up to 0.5 at the left boundary at 100%, with no
-visible seam in any case (nested virtual output, not physical DRM).
+Core `v0.1.3`. Independent Core 0.1.5 verification checked the nested Hyprland
+175% -> 100% -> 175% sequence: deviation at the former strip boundaries was 0
+on both 175% passes and up to 0.5 at the left boundary at 100%, with no visible
+seam in any case (nested virtual output, not physical DRM).
 
 When no valid quote is available and Core exits with code 3 (at least two
 exchange HTTP clocks agree within a minute and indicate a system-time offset of
@@ -154,8 +166,8 @@ file replacement begins, the installer attempts automatic rollback, but
 rollback can be incomplete in exceptional cases (for example an I/O error or
 concurrent modification); restoration is not unconditional. The previous
 installation is reused unless `--python` selects another interpreter. Updating
-from public `0.1.0-beta.1` preserves settings and is covered by the release
-checks. If the update or rollback reports an error, preserve the complete
+from public `0.1.0-beta.1` preserves settings, is covered by the release
+checks and was exercised in the beta.2 hardware check. If the update or rollback reports an error, preserve the complete
 diagnostic output and do not manually delete installation or user data.
 
 ## Uninstall
@@ -200,32 +212,39 @@ installation or user data manually.
   Coinpaper Live/Omarchy or another `bottom`/`top`/`overlay` wallpaper service
   may overlap if run together; Coinpaper does not stop or reconfigure foreign
   services.
-- The current `0.1.0-beta.2` candidate has not yet undergone physical hardware
-  verification, including physical 175%; it remains with the coordinator before
-  publication. Historical beta.1/W6.5 results below were collected on Core
-  `v0.1.3`/earlier artifacts and do not certify beta.2.
+- Hardware verification of `0.1.0-beta.2` covers Omarchy/Hyprland on laptop
+  eDP-1 1920×1080 at 125% and 187.5% with a real BTC/USD 24H quote, all five
+  scenes, tray/settings, pause/resume, clean quit and wallpaper return, plus an
+  isolated-profile update from public beta.1. Physical 175% was not verified
+  (only 125% and 187.5% were tested); Sway, Niri and 4K were not
+  hardware-verified for beta.2, and historical beta.1/W6.5 results do not
+  qualify beta.2 for them.
 - Hyprland is primary for historical beta.1 evidence; the beta.1 build was
   checked in an active Omarchy/Hyprland profile on eDP-1 at 125% (single
   screen). Physical 175% on DRM, real display-manager login/reboot with
   autostart and physical dual-monitor reconnect/sleep were not re-run; nested
   M2/M3 and earlier physical runs cover narrower scopes and do not qualify
-  beta.2.
+  beta.2. The beta.2 physical check used eDP-1 at 125% and 187.5% and did not
+  verify real login/reboot autostart, dual-monitor reconnect/sleep or long soak.
 - Core 0.1.5 removes the EdgeFade Canvas overhead measured in 0.1.4, but no new
-  hardware 4K CPU/DRM measurement for 0.1.5 was made in W-R2, and physical 175%
-  hardware verification with Core 0.1.5/beta.2 remains with the coordinator.
-  Public beta.1 artifacts and the R2/R3/W6.5 hardware evidence remain on Core
-  `v0.1.3`.
-- Sway is preliminary: nested runtime only; no physical DRM/hotplug/sleep,
-  tray, real login autostart or automatic layer visibility.
-- Niri is experimental: only the fixed-fixture stand was tested; the installed
-  application, settings, tray, autostart and real quotes were not verified.
-  Automatic visibility is `UNVERIFIED`, the first visual run showed an empty
-  window before the second-run owner confirmation, and `complete=false`.
-- M2/M5 were targeted `complete=false` runs; some results rely on owner visual
+  hardware 4K CPU/DRM measurement for 0.1.5 is available. The supplementary
+  beta.2 nested Hyprland 175% first-frame check (1344×756) showed crisp edges
+  and halo; the repeat scale-transition trial was invalid and is not counted,
+  and physical 175% was not verified for beta.2. Public beta.1 artifacts and
+  historical R2/R3/W6.5 hardware evidence remain on Core `v0.1.3`.
+- Sway is preliminary for historical beta.1 evidence: nested runtime only; no
+  physical DRM/hotplug/sleep, tray, real login autostart or automatic layer
+  visibility. Beta.2 has no Sway hardware verification.
+- Niri is experimental for historical beta.1 evidence: only the fixed-fixture
+  stand was tested; the installed application, settings, tray, autostart and
+  real quotes were not verified. Automatic visibility is `UNVERIFIED`, the
+  first visual run showed an empty window before the second-run confirmation,
+  and `complete=false`. Beta.2 has no Niri hardware verification.
+- M2/M5 were targeted `complete=false` runs; some results rely on visual
   confirmation rather than automated captures.
-- The clean Arch container check uses software OpenGL via Xvfb/xcb and is not a
-  live Wayland session; live output was verified separately in the active
-  Omarchy/Hyprland profile.
+- The clean Arch container check is historical beta.1 evidence and uses
+  software OpenGL via Xvfb/xcb; it is not a live Wayland session. Live output
+  was verified separately in the active Omarchy/Hyprland profile.
 - Fedora 45 and openSUSE Tumbleweed are deferred to separate checks; stock
   Fedora 44, Debian 13, Ubuntu 24.04/26.04, GNOME Workstation, ARM64 and mixed
   pip PySide6/system LayerShellQt setups are unsupported by this binary kit.

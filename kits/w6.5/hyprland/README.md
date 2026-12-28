@@ -68,7 +68,7 @@ Results are written to `results/run-YYYYMMDD-HHMMSS-PID/`: `summary.json`,
 
 This kit verifies only the fixed-fixture stand with its own surfaces; the
 installed app, real quotes, settings, tray and autostart are not checked.
-Hardware runs are performed by the coordinator/owner in the agreed session;
+Hardware runs are performed in an agreed test session;
 physical DRM/hotplug/sleep and other scenarios are outside this check.
 Historical W3 kits pinned to Core `v0.1.0` remain separate and are not
 overwritten.

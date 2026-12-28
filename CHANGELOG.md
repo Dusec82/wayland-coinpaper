@@ -2,9 +2,9 @@
 
 Each release lists its bundled Core version.
 
-## 0.1.0-beta.2 - 2026-12-28
+## 0.1.0-beta.2 - 2026-12-29
 
-Second public beta candidate of Coinpaper Wayland, built on stable Coinpaper
+Second public beta release of Coinpaper Wayland, built on stable Coinpaper
 Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). The public beta.1
 archive (`09a7d1d`, Core `v0.1.3`) and earlier alpha archives remain unchanged;
 no new application features were added.
@@ -28,16 +28,17 @@ no new application features were added.
   fractional-scale vertical seam; the halo remains and Zen is unchanged.
 - README, COMPATIBILITY, RELEASE_NOTES, QUICKSTART, CHANGELOG, CI references,
   tests, PLAN, THIRD_PARTY_NOTICES and W6.5 kit documentation were updated for
-  Core 0.1.5/beta.2, with explicit separation between current-candidate checks
-  and historical beta.1 hardware evidence. Obsolete EdgeFade/P3-6 limitations
-  were removed from current sections.
+  Core 0.1.5/beta.2, with explicit separation between beta.2 verification and
+  historical beta.1 hardware evidence. Obsolete EdgeFade/P3-6 limitations
+  were removed from current sections. After hardware verification the five
+  user documents (EN/RU) were updated with the verified scope and results.
 
 ### Verified
 
 - Core v0.1.5 annotated tag and commit verified against Git objects; `core.lock`
   covers all 27 runtime files, four license/attribution files, unchanged W3
   `v0.1.0` compatibility and lazy `check_core` isolation.
-- One full isolated test-suite run of the final beta.2 candidate with the
+- One full isolated test-suite run of the final beta.2 release with the
   software/offscreen backend passed (170 tests), including all five scene
   switches, pause/resume, pause color snap for Terminal/Aurora and the new
   crisp-fill Aurora regression test (single full-width Shape fill without
@@ -46,26 +47,46 @@ no new application features were added.
   `check-release-kit.py` (archive composition, manifest, SHA-256 and Core
   provenance). Updating from public beta.1 with settings preserved and the
   subsequent uninstall were verified in isolated temporary directories.
-- Independent W-R2 acceptance of Core 0.1.5 verified the nested Hyprland
+- Independent Core 0.1.5 verification confirmed the nested Hyprland
   175% -> 100% -> 175% sequence: deviation at the former strip boundaries was 0
   on both 175% passes and up to 0.5 at the left boundary at 100%, with no visible
   seam in any case (nested virtual output, not physical DRM).
+- Hardware verification on 29 December 2026 in Omarchy/Hyprland: public beta.1
+  was installed in an isolated profile and updated to beta.2; both ZIP checksums
+  matched, settings were preserved and four host configuration checksums stayed
+  unchanged. With a real BTC/USD 24H quote, visual checks confirmed Aurora at
+  125% on eDP-1 1920×1080 (motion, data, crisp edges without stripes, tray
+  icon) and correct display at 187.5%; all five scenes (Aurora, Landscape for
+  Moscow, Terminal, Blueprint, Zen); the settings window with a Landscape
+  graph, Russian language and default Aurora; pause with price/graph retained
+  and glowing motion stopped; resumed motion; clean quit; return of the
+  standard Aurora BTC 1H wallpaper and removal of the test tray icon. The test
+  installation was removed while preserving profile settings and cache. A
+  supplementary nested Hyprland check showed a clean 175% first frame at
+  1344×756 with crisp edges and halo; the repeat scale-transition trial was
+  invalid and is not counted.
 
 ### Limitations
 
-- Physical hardware verification of the `0.1.0-beta.2` candidate, including
-  physical 175%, has not been performed and remains with the coordinator before
-  publication. Historical beta.1 build `07d1a36`, W6.5 M1–M5 and earlier
-  hardware checks were collected on Core `v0.1.3`/earlier artifacts and do not
-  qualify beta.2.
+- Hardware verification of `0.1.0-beta.2` covers Omarchy/Hyprland on laptop
+  eDP-1 1920×1080 at 125% and 187.5% with all five scenes, a real BTC/USD 24H
+  quote, tray/settings, pause/resume, clean quit and wallpaper return, plus an
+  isolated-profile update from public beta.1. Physical 175% was not verified
+  (the laptop check used 125% and 187.5%); Sway, Niri and 4K were not
+  hardware-verified for beta.2, and historical beta.1 build `07d1a36`, W6.5
+  M1–M5 and earlier artifacts on Core `v0.1.3` do not qualify beta.2 for those
+  areas.
 - No new hardware 4K CPU/DRM measurement for Core 0.1.5 is available; removing
   the EdgeFade Canvas is expected to reduce the 0.1.4 Aurora overhead, but this
-  is not yet hardware-confirmed.
+  is not yet hardware-confirmed. The supplementary nested Hyprland 175%
+  first-frame check (1344×756) showed crisp edges and halo; the repeat
+  scale-transition trial was invalid and is not counted.
 - Historical beta.1 limitations remain applicable where relevant: Niri is
   experimental/stand-only, Sway is preliminary/nested-only, Fedora 45/openSUSE
   Tumbleweed are deferred, one wallpaper engine per screen is recommended, and
   real login/reboot autostart, physical dual-monitor reconnect/sleep and
-  long-duration soak were not re-run.
+  long-duration soak were not re-run. Beta.2 has no hardware verification for
+  Sway, Niri or 4K.
 
 ## 0.1.0-beta.1 - 2026-12-27
 

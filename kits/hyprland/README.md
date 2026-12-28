@@ -49,7 +49,7 @@ Useful options: `--duration 300` sets observation time in seconds (default 180);
    - `screenshots/` — screen captures (source recorded in the report);
    - `layers/` — Hyprland layer-order diagnostics from `hyprctl -j layers`.
 
-Exit codes: `0` — all executed checks passed (and full coverage with `--require-full`); `1` — a check failed; `2` — checks passed but required coverage was not observed with `--require-full`. Share the `results/` folder locally with the coordinator; do not publish it if it contains personal data.
+Exit codes: `0` — all executed checks passed (and full coverage with `--require-full`); `1` — a check failed; `2` — checks passed but required coverage was not observed with `--require-full`. Share the `results/` folder locally with the tester; do not publish it if it contains personal data.
 
 ## Checks
 
@@ -65,8 +65,8 @@ Exit codes: `0` — all executed checks passed (and full coverage with `--requir
 
 ## Limitations
 
-- Live Hyprland and Niri runs were not executed in the developer sandbox: there is no `/dev/dri`/dmabuf parent and the active desktop was not used. The kit was validated in isolated Sway; hardware testing is coordinated by the coordinator with the user.
+- Live Hyprland and Niri runs were not executed in the developer sandbox: there is no `/dev/dri`/dmabuf parent and the active desktop was not used. The kit was validated in isolated Sway; hardware testing is organized separately in an agreed test session.
 - The kit does not change scale, monitor configuration, wallpaper or system settings. Scale, monitor and sleep events are triggered by the tester.
 - Sleep/wake detection relies on wall-clock versus monotonic time; if a VM or clock setup does not produce that jump, `coverage.sleep_wake_observed` stays `false`.
 - External `grim` captures are enabled only by `--external-screenshots` and may include private windows. By default only internal layer frames are saved; results stay local.
-- Focus and input interception were verified separately in W2 in isolated Sway; this kit focuses on W3. The `bottom` layer sits above the system `background` regardless of surface creation order and below normal windows; the standard level is supported by Hyprland, Sway and Niri, but live Niri checks and repeated Hyprland hardware verification remain for the coordinator and user.
+- Focus and input interception were verified separately in W2 in isolated Sway; this kit focuses on W3. The `bottom` layer sits above the system `background` regardless of surface creation order and below normal windows; the standard level is supported by Hyprland, Sway and Niri, but live Niri checks and repeated Hyprland hardware verification remain separate tasks.

@@ -66,7 +66,7 @@ written to `results/run-YYYYMMDD-HHMMSS-PID/`: `summary.json`, `report.md`,
 
 This kit verifies only the fixed-fixture stand with its own surfaces. The
 full installed application on Niri, real quotes, settings, tray and autostart
-are not checked by this W6.5 kit. Hardware runs are performed by the
-coordinator/owner in the agreed session; physical DRM/hotplug/sleep and other
+are not checked by this W6.5 kit. Hardware runs are performed in an
+agreed test session; physical DRM/hotplug/sleep and other
 scenarios are outside this check. Historical W3 kits pinned to Core `v0.1.0`
 remain separate and are not overwritten.

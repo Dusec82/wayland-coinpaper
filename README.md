@@ -2,17 +2,17 @@
 
 [По-русски](README.ru.md) · Design and milestones (PLAN.md, in repository) · [Quick start](QUICKSTART.md) · [Compatibility](COMPATIBILITY.md) · [Changelog](CHANGELOG.md) · [Release notes](RELEASE_NOTES.md)
 
-**Candidate `0.1.0-beta.2` is built on stable Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). The public beta.1 release `v0.1.0-beta.1` (`09a7d1d`) remains unchanged on Core `v0.1.3`.**
+**Coinpaper Wayland `0.1.0-beta.2` is built on stable Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). The public beta.1 release `v0.1.0-beta.1` (`09a7d1d`) remains unchanged on Core `v0.1.3`.**
 
-Live wallpapers for Hyprland, Sway and Niri. The `0.1.0-beta.2` release candidate
-builds on public beta.1 (`09a7d1d`) and updates the bundled Core from `v0.1.3`
-to `v0.1.5`; it adds no new application features. It retains the W6.4.1 Hyprland
-visibility fixes and the settings-window fix `5249824` (Close/Закрыть after
-saving, Cancel/Отмена for new changes, no false monitor override on simple
-viewing). The public beta.1 archive, its hardware evidence and the earlier
-alpha/W3/W6.5 archives remain unchanged.
+Live wallpapers for Hyprland, Sway and Niri. The `0.1.0-beta.2` release builds on
+public beta.1 (`09a7d1d`) and updates the bundled Core from `v0.1.3` to `v0.1.5`;
+it adds no new application features. It retains the W6.4.1 Hyprland visibility
+fixes and the settings-window fix `5249824` (Close/Закрыть after saving,
+Cancel/Отмена for new changes, no false monitor override on simple viewing). The
+public beta.1 archive, its hardware evidence and the earlier alpha/W3/W6.5
+archives remain unchanged.
 
-## 0.1.0-beta.2 release candidate
+## 0.1.0-beta.2
 
 - **Version:** `0.1.0-beta.2` in the package and installation kit; the archive is
   `coinpaper-wayland-install-0.1.0-beta.2.zip` with a separate `.sha256` and
@@ -30,21 +30,34 @@ alpha/W3/W6.5 archives remain unchanged.
   chart color snap on pause) and Core 0.1.5's restored crisp Aurora fill edges.
   The two EdgeFade Canvas items and `Screen.devicePixelRatio` strip snapping are
   removed, eliminating the fractional-scale vertical seam; Zen is unchanged.
-- **Checks on the current beta.2 candidate:** Core provenance/export for all 27
-  files, all five scene switches, pause/resume, pause color snap, the crisp-fill
-  Aurora regression test without EdgeFade Canvas/DPR helpers, one full isolated
+- **Isolation and Core checks:** Core provenance/export for all 27 files, all
+  five scene switches, pause/resume, pause color snap, the crisp-fill Aurora
+  regression test without EdgeFade Canvas/DPR helpers, one full isolated
   test-suite run, deterministic kit build/verification, and update from public
-  beta.1 with settings preserved plus uninstall in isolation. Independent W-R2
-  acceptance of Core 0.1.5 verified the nested Hyprland 175% -> 100% -> 175%
+  beta.1 with settings preserved plus uninstall in isolation passed. Independent
+  Core 0.1.5 verification confirmed the nested Hyprland 175% -> 100% -> 175%
   sequence: deviation at the former strip boundaries was 0 on both 175% passes
   and up to 0.5 at the left boundary at 100%, with no visible seam in any case.
-  Core 0.1.5 removes the Canvas-based Aurora overhead measured in 0.1.4, but no
-  new hardware 4K CPU/DRM measurement was made in W-R2.
-- **Hardware verification status:** the beta.2 candidate has **not** been tested
-  on physical DRM hardware yet; physical checks (including 175%) remain with the
-  coordinator before publication. Historical beta.1/W6.5 hardware results and
-  earlier artifact checks were collected on Core `v0.1.3` and do not certify
-  beta.2 hardware compatibility.
+  Core 0.1.5 removes the Canvas-based Aurora overhead measured in 0.1.4; no new
+  hardware 4K CPU/DRM measurement is available.
+- **Hardware verification (29 December 2026, Omarchy/Hyprland):** public beta.1
+  was installed in an isolated profile and updated to beta.2; both ZIP checksums
+  matched, settings were preserved and four host configuration checksums stayed
+  unchanged. With a real BTC/USD 24H quote, visual checks confirmed Aurora at
+  125% on eDP-1 1920×1080 (motion, data, crisp edges without stripes, tray
+  icon) and correct display at 187.5%; all five scenes (Aurora, Landscape for
+  Moscow, Terminal, Blueprint, Zen); the settings window with a Landscape
+  graph, Russian language and default Aurora; pause with price/graph retained
+  and glowing motion stopped; resumed motion; clean quit; return of the
+  standard Aurora BTC 1H wallpaper and removal of the test tray icon. The test
+  installation was removed while preserving profile settings and cache. A
+  supplementary nested Hyprland check showed a clean 175% first frame at
+  1344×756 with crisp edges and halo; the repeat scale-transition trial was
+  invalid and is not counted.
+- **Hardware scope:** physical 175% was not verified for beta.2 (the laptop
+  check used 125% and 187.5%). Sway, Niri and 4K were not hardware-verified for
+  beta.2; historical results in this repository for those areas are
+  beta.1/earlier-artifact evidence on Core `v0.1.3` and do not qualify beta.2.
 
 Release artifacts are built in a separate ignored directory:
 
@@ -521,8 +534,7 @@ public release has occurred. The previous verified kit
 `e94212a7e43840266710c3694df9de3694c87ef64b98601557a99bad9d0baa20`) was
 preserved separately with its checksum before rebuilding. The updated
 standalone ZIP was built from the final local commit and confirmed reproducible
-with two builds; its SHA-256 is reported to the coordinator and recorded in the
-separate `.sha256` file.
+with two builds; its SHA-256 is recorded in the separate `.sha256` file.
 
 Known limitations:
 
@@ -620,7 +632,7 @@ Motion held 10.4–10.5 frames/s per screen on one and two outputs; pausing stop
 
 `engine.py` has no Layer Shell, compositor or native helper dependency; all LayerShellQt code is isolated in `adapters/layer_shell.py` and the native helper, and quote channels are separate in `feeds.py`. However the current engine still directly creates and exposes a concrete `QQuickView` (`RenderEngine._view`, `surface`), and `EngineHost.qml` is loaded into that Qt Quick window. This is a confirmed architectural limitation for GNOME Shell reuse, not a runtime defect of W1–W4.2.
 
-Minimal future boundary (requires coordinator approval for the refactor, not implemented now): keep the logical operations (`set_scene`, `set_city`, `set_data`/pending state, `set_time`/`refresh_time`, pause/resume/resize, release) and inject/separate a render backend that owns the Qt Quick view/surface and exposes a frame-ready or texture/presenter output. A GNOME adapter would run Qt rendering offscreen (`QQuickRenderControl`/FBO or equivalent) and share GPU frames via a texture/dmabuf/PipeWire-style mechanism; otherwise `grabWindow()` costs a CPU copy per frame (about 3.7 MB per 1280×720 frame) and is suitable only for fallback/debug capture. GNOME Shell extensions cannot host a `wlr-layer-shell` surface, so the current Layer Shell presentation path is not reusable there; the GNOME editor itself is out of scope.
+Minimal future boundary (requires a separate design decision for the refactor, not implemented now): keep the logical operations (`set_scene`, `set_city`, `set_data`/pending state, `set_time`/`refresh_time`, pause/resume/resize, release) and inject/separate a render backend that owns the Qt Quick view/surface and exposes a frame-ready or texture/presenter output. A GNOME adapter would run Qt rendering offscreen (`QQuickRenderControl`/FBO or equivalent) and share GPU frames via a texture/dmabuf/PipeWire-style mechanism; otherwise `grabWindow()` costs a CPU copy per frame (about 3.7 MB per 1280×720 frame) and is suitable only for fallback/debug capture. GNOME Shell extensions cannot host a `wlr-layer-shell` surface, so the current Layer Shell presentation path is not reusable there; the GNOME editor itself is out of scope.
 
 ### Resource release (P2-7)
 
@@ -636,7 +648,7 @@ Separate W6.5 stands are built with `python3 tools/build-w6.5-kits.py`:
 - `dist/coinpaper-wayland-w6.5-niri-kit.zip`;
 - `dist/coinpaper-wayland-w6.5-kits.sha256`.
 
-They use the current Core `v0.1.5` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.5`. No physical hardware run of the beta.2 candidate has been performed yet; the W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
+They use the current Core `v0.1.5` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.5`. The beta.2 hardware verification covered Omarchy/Hyprland on eDP-1 at 125% and 187.5%; no Sway, Niri or 4K beta.2 hardware runs were performed. W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
 
 ### Historical W3 kits (Core v0.1.0)
 
@@ -662,4 +674,4 @@ Extract the needed kit into a writable directory in the agreed test session, the
 
 Useful options: `--duration 0` until `Ctrl+C`; `--results-dir DIR`; `--require-full` (exit code 2 if required W3 coverage is incomplete, including interruption by `Ctrl+C` or unconfirmed visibility); `--external-screenshots` (explicit opt-in for `grim` compositor captures, which may contain other windows; by default only internal `QQuickView::grabWindow()` frames are saved). Internal rendering and actual visibility are separate: on Hyprland visibility is checked with `hyprctl -j layers` (a confirmed opaque full-output cover above the wallpaper yields FAIL; same-level or partial/translucent overlap is reported as a potential conflict or confirmed partial overlap without FAIL; missing or incomplete data yields `UNVERIFIED`), and with `--external-screenshots` additionally from two external `grim` captures; on Niri without `--external-screenshots` visibility stays `UNVERIFIED`. Full `--require-full` coverage requires confirmed visibility (`visibility_confirmed`) and is not granted from `grabWindow()` alone. The kit refuses to start on a foreign or ambiguous compositor environment: the active compositor is taken from a unique `XDG_CURRENT_DESKTOP` together with its own runtime marker (`HYPRLAND_INSTANCE_SIGNATURE`, `SWAYSOCK` or `NIRI_SOCKET`), while inherited markers from an outer nested session are ignored; conflicting or insufficient evidence yields `unknown` and a failed check instead of a false PASS. Reconnect coverage counts only the return of an output with the same name, not adding a different output. While it runs, the tester verifies that Aurora is visible on every monitor, temporarily changes output scale through compositor settings/commands to 125%, 150% and 175% with pauses, connects/disconnects/reconnects a second monitor, and puts the system to sleep and wakes it. The kit automatically saves results in `results/run-YYYYMMDD-HHMMSS-PID/`: `summary.json`, `report.md`, `events.jsonl`, `run.log`, `screenshots/` and `layers/` with `hyprctl -j layers` diagnostics (internal `grabWindow` frames by default; external `grim` only with `--external-screenshots`). It watches `QScreen` changes, recreates adapters after dismissal/hotplug, releases resources on monitor removal, detects sleep/wake by wall-clock versus monotonic time jump, and checks no double scaling (`output_scale == 1.0`, logical size equals `QScreen`).
 
-Regression tests cover nested-session and conflicting compositor environments for Hyprland, Sway and Niri, strict same-name reconnect accounting, strict `--require-full` exit codes on interruption, opt-in external screenshots, `hyprctl -j layers` parsing, layer occlusion and the `UNVERIFIED` status (`python3 -m unittest discover -s tests -v`). The kit runner was validated under isolated Sway without touching the active desktop: Core manifest verification, separate internal render and visibility checks (`UNVERIFIED` without external captures and `PASS` with `--external-screenshots`), initial frame/motion checks, runtime 125/150/175% changes, adding/removing/reconnecting an output, resource release and result files all passed; actual sleep/wake detection requires a real suspend cycle and was not exercised in the isolated session. Live Hyprland/Niri runs remain for the coordinator and user.
+Regression tests cover nested-session and conflicting compositor environments for Hyprland, Sway and Niri, strict same-name reconnect accounting, strict `--require-full` exit codes on interruption, opt-in external screenshots, `hyprctl -j layers` parsing, layer occlusion and the `UNVERIFIED` status (`python3 -m unittest discover -s tests -v`). The kit runner was validated under isolated Sway without touching the active desktop: Core manifest verification, separate internal render and visibility checks (`UNVERIFIED` without external captures and `PASS` with `--external-screenshots`), initial frame/motion checks, runtime 125/150/175% changes, adding/removing/reconnecting an output, resource release and result files all passed; actual sleep/wake detection requires a real suspend cycle and was not exercised in the isolated session. Live Hyprland/Niri runs remain outside this repository check.
