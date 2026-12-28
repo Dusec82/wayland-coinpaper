@@ -2,45 +2,47 @@
 
 Each release lists its bundled Core version.
 
-## Unreleased - Core v0.1.4 integration (version remains 0.1.0-beta.1)
+## Unreleased - Core v0.1.5 integration (version remains 0.1.0-beta.1)
 
-The current develop tree pins stable Coinpaper Core `v0.1.4`
-(`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`) while the public
+The current develop tree pins stable Coinpaper Core `v0.1.5`
+(`b0f9228a10c15879c3fe5f92e7ddf21a30913277`) while the public
 `0.1.0-beta.1` release remains on Core `v0.1.3`. `core.lock` records all 27
-runtime files with Git mode, size and SHA-256; `runtime.txt` and both shader
-binaries are unchanged, and `scripts/quotes.py` identifies as
-`Coinpaper-Core/0.1.4`.
+runtime files with Git mode, size and SHA-256; relative to `v0.1.4` only
+`Aurora.qml` and `scripts/quotes.py` changed, `scripts/quotes.py` identifies as
+`Coinpaper-Core/0.1.5`, and `runtime.txt`, both shader binaries and
+license/attribution files are unchanged.
 
 ### Changed
 
-- Core 0.1.4 updates Aurora fill-edge fades and endpoint halo, Blueprint
-  HIGH/LOW labels around the reticle, Terminal current-price line/price
-  scale/update highlight, Landscape Sun/Moon mountain lighting, variable stars,
-  earthshine and time-of-day beacon, plus revised Blueprint/Terminal/Landscape
-  typography and immediate chart color snap on pause; Zen is unchanged.
-- CI checkout references, `THIRD_PARTY_NOTICES.md`, `PLAN.md`/`PLAN.ru.md`,
-  W6.5 kit documentation and Core pin checks now use `v0.1.4`. The application
-  version remains `0.1.0-beta.1`; no runtime dependencies, runtime file names or
-  configuration formats changed.
+- Core 0.1.5 restores crisp edges on both sides of the Aurora chart fill,
+  retains the endpoint halo, removes the EdgeFade Canvas items and
+  `Screen.devicePixelRatio` strip snapping, and eliminates the fractional-scale
+  vertical seam. Blueprint, Terminal, Landscape and Zen are unchanged.
+- CI checkout refs, `THIRD_PARTY_NOTICES.md`, `PLAN.md`/`PLAN.ru.md`, W6.5 kit
+  documentation and Core pin checks now use `v0.1.5`. The application version
+  remains `0.1.0-beta.1`; no runtime dependency, runtime file name or
+  configuration format changed.
 
 ### Verified
 
-- Core v0.1.4 annotated tag and commit verified against Git objects;
+- Core v0.1.5 annotated tag and commit verified against Git objects;
   `core.lock` covers all 27 runtime files, four license/attribution files, the
   unchanged W3 `v0.1.0` compatibility pin and lazy `check_core` isolation.
-- Engine checks with Core v0.1.4 cover all five scene switches, pause/resume,
-  pause color snap for Terminal and Aurora, and fractional Aurora snapping at
-  Qt scale 1.75. An isolated Sway 1.12 output at 1.75 showed QScreen/QML
-  `Screen.devicePixelRatio` 2.0 while the window buffer image had DPR 1.75;
-  strip boundaries can be sub-pixel off the buffer grid on the soft alpha fade,
-  with no clipping, geometry or double-scaling error observed.
+- Engine checks with Core v0.1.5 cover all five scene switches, pause/resume,
+  pause color snap and the new Aurora regression test for the single full-width
+  Shape fill without EdgeFade Canvas/DPR helper properties. W-R2 independently
+  accepted the candidate; in the nested Hyprland 175% -> 100% -> 175% sequence
+  the former strip boundaries showed 0 deviation on both 175% passes and up to
+  0.5 at the left boundary at 100%, with no visible seam in any case.
 
 ### Limitations
 
-- Hardware 175% visual verification with Core v0.1.4 is pending coordinator
-  review. Core 0.1.4 carries measured 4K Aurora CPU/DRM overhead relative to
-  0.1.3 in one paired Core measurement (no leak proven). Public beta.1
-  artifacts and the R2/R3/W6.5 hardware evidence remain on Core `v0.1.3`.
+- Physical 175% hardware verification with Core v0.1.5 remains with the
+  coordinator; the W-R2 seam verification used a nested Hyprland output. No new
+  hardware 4K CPU/DRM measurement for Core 0.1.5 is available; Canvas removal is
+  expected to reduce the 0.1.4 Aurora overhead, but this is not yet
+  hardware-confirmed. Public beta.1 and the R2/R3/W6.5 hardware evidence remain
+  on Core `v0.1.3`.
 
 ## 0.1.0-beta.1 - 2026-12-27
 

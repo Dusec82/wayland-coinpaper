@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "tag": "v0.1.4",
-  "commit": "7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8",
+  "tag": "v0.1.5",
+  "commit": "b0f9228a10c15879c3fe5f92e7ddf21a30913277",
   "licenses": [
     "LICENSE",
     "ORIGIN.md",
@@ -12,8 +12,8 @@
     {
       "path": "Aurora.qml",
       "mode": "100644",
-      "size": 23092,
-      "sha256": "2a0d263cb61e047eb3be4d3e81bb0dfc1ae96b772bd196b10e564db07a149908"
+      "size": 18052,
+      "sha256": "0c7a12ff72999b59ebfc8b2443cd600dfeee4a68d853d124f60f3932c6276cc8"
     },
     {
       "path": "Chart.qml",
@@ -163,7 +163,7 @@
       "path": "scripts/quotes.py",
       "mode": "100644",
       "size": 11363,
-      "sha256": "ed575676cee2a10014e2a9eea30ca91b95f3da4168df8ff0239fca5bf6dd750d"
+      "sha256": "8b0751435008b12c46d1ccf5c515ec274856f9b73745ce09a1b8480270720877"
     },
     {
       "path": "tools/build_cities.py",

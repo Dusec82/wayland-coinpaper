@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -307,97 +305,85 @@ class EngineTests(unittest.TestCase):
         engine.resume()
         self.assertTrue(self.wait_until(lambda: engine.state()["animate"]))
 
-    def test_aurora_fractional_snap_uses_screen_dpr(self) -> None:
-        # Core 0.1.4 snaps EdgeFade strips to QML Screen.devicePixelRatio.
-        # Qt Wayland can round QScreen DPR up (2.0 for a 1.75 output) while the
-        # window buffer image keeps DPR 1.75; this test covers the Core /
-        # offscreen fractional path with output_scale kept at 1.0.
-        script = r"""
-import json
-import sys
-from pathlib import Path
-from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
-from coinpaper_wayland.engine import RenderEngine
+    def test_aurora_uses_single_crisp_fill_without_edge_canvases(self) -> None:
+        # Core 0.1.5 restores the pre-0.1.4 single Shape fill with sharp edges.
+        # The EdgeFade Canvas slices, Screen.devicePixelRatio snapping and
+        # related helper properties must not return to Aurora.
+        engine = self.make_engine(scene="Aurora")
+        engine.set_data(
+            FIXTURE_PATH.read_text(encoding="utf-8"),
+            symbol="BTC",
+            period="24H",
+        )
+        item = engine.current_scene_item()
 
-app = QApplication.instance() or QApplication([])
-core_dir, fixture = Path(sys.argv[2]), Path(sys.argv[3])
-engine = RenderEngine(
-    core_dir,
-    scene="Aurora",
-    width=640,
-    height=360,
-    time_ms=1720774800000,
-)
-try:
-    engine.surface.show()
-    engine.set_data(
-        fixture.read_text(encoding="utf-8"),
-        symbol="BTC",
-        period="24H",
-    )
-    QTest.qWait(120)
-    item = engine.current_scene_item()
-    cuts = [
-        float(item.property(name))
-        for name in ("leftOuter", "leftCut", "rightCut", "rightOuter")
-    ]
-    print("RESULT:" + json.dumps({
-        "dpr": float(item.property("dpr")),
-        "cuts": cuts,
-        "output_scale": engine.state()["output_scale"],
-        "scene": engine.state()["scene"],
-    }))
-finally:
-    if not engine.released:
-        engine.release()
-    app.processEvents()
-"""
-        env = os.environ.copy()
-        env.update(
-            {
-                "QT_QPA_PLATFORM": "offscreen",
-                "QT_QUICK_BACKEND": "software",
-                "QT_SCALE_FACTOR": "1.75",
-                "QML_DISABLE_DISK_CACHE": "1",
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "XDG_CACHE_HOME": str(self.root / "fractional-cache"),
-            }
+        def has_curve() -> bool:
+            raw = item.property("curve")
+            if hasattr(raw, "toVariant"):
+                raw = raw.toVariant()
+            return isinstance(raw, list) and len(raw) > 1
+
+        self.assertTrue(
+            self.wait_until(
+                lambda: engine.state()["loaded"] == 1
+                and engine.state()["scene"] == "Aurora"
+                and not engine.state()["changing"]
+                and has_curve()
+            )
         )
-        env.pop("QSG_RHI_BACKEND", None)
-        result = subprocess.run(
+        self.assertEqual(engine.state()["output_scale"], 1.0)
+        self.assertIsNotNone(item)
+        for name in (
+            "dpr",
+            "fillRamp",
+            "leftOuter",
+            "leftCut",
+            "rightCut",
+            "rightOuter",
+            "fillSlices",
+            "edgeAccent",
+        ):
+            self.assertIsNone(item.property(name), name)
+        children = item.findChildren(QObject)
+        self.assertFalse(
             [
-                sys.executable,
-                "-B",
-                "-c",
-                script,
-                str(PROJECT_ROOT),
-                str(self.core_dir),
-                str(FIXTURE_PATH),
-            ],
-            cwd=PROJECT_ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=60,
+                obj.metaObject().className()
+                for obj in children
+                if "Canvas" in obj.metaObject().className()
+            ]
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        lines = [
-            line for line in result.stdout.splitlines()
-            if line.startswith("RESULT:")
-        ]
-        self.assertEqual(len(lines), 1, result.stdout + result.stderr)
-        data = json.loads(lines[0][len("RESULT:"):])
-        self.assertEqual(data["scene"], "Aurora")
-        self.assertEqual(data["output_scale"], 1.0)
-        self.assertAlmostEqual(data["dpr"], 1.75)
-        left, left_cut, right_cut, right = data["cuts"]
-        self.assertLess(left, left_cut)
-        self.assertLess(left_cut, right_cut)
-        self.assertLess(right_cut, right)
-        for cut in data["cuts"]:
-            product = cut * data["dpr"]
-            self.assertAlmostEqual(product, round(product), places=5)
+        paths = []
+        for obj in children:
+            if obj.metaObject().className() != "QQuickPathPolyline":
+                continue
+            raw = obj.property("path")
+            if hasattr(raw, "toVariant"):
+                raw = raw.toVariant()
+            paths.append([(float(p.x()), float(p.y())) for p in raw])
+        self.assertEqual(len(paths), 2)
+        width = float(item.property("width"))
+        # The fill polyline is the curve plus the two bottom corners that close
+        # the single full-width Shape; the other polyline is the trace itself.
+        area = next(
+            path
+            for path in paths
+            if len(path) >= 3
+            and abs(path[-1][1] - path[-2][1]) < 1e-4
+            and path[-2][0] > path[-1][0]
+        )
+        trace = next(path for path in paths if path is not area)
+        self.assertEqual(len(area), len(trace) + 2)
+        self.assertEqual(trace, area[:-2])
+        left, _ = area[0]
+        right, _ = area[-3]
+        bottom = area[-1][1]
+        self.assertGreater(left, 0)
+        self.assertLess(left, width * 0.1)
+        self.assertGreater(right, width * 0.9)
+        self.assertLess(right, width)
+        self.assertAlmostEqual(area[-2][0], right)
+        self.assertAlmostEqual(area[-1][0], left)
+        self.assertGreater(bottom, max(point[1] for point in trace))
 
 
 if __name__ == "__main__":

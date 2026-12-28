@@ -12,10 +12,10 @@ installed Coinpaper Wayland on the same output.
 - `run-live-check.sh` — stand launcher;
 - `coinpaper_wayland/` — engine, Layer Shell adapter, helper and `live_check`
   with the W6.4.1 fixes;
-- `core/` — `v0.1.4`
-  (`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`) runtime exported from Git
+- `core/` — `v0.1.5`
+  (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`) runtime exported from Git
   objects plus `core-manifest.json` (27 files);
-- `core.lock` — Core `v0.1.4` pin and SHA-256 for every file;
+- `core.lock` — Core `v0.1.5` pin and SHA-256 for every file;
 - `fixtures/btc_24h.json` — deterministic fixture;
 - `kit.json`, `manifest.json` — kit version/target/Core pin and SHA-256 of
   every kit file;
@@ -26,7 +26,7 @@ installed Coinpaper Wayland on the same output.
 At startup `live_check` verifies `kit.json` (`kit_version: w6.5-live-1`,
 target, Core version, `engine.py` and fixture SHA-256), `manifest.json`
 (exact file set, modes, sizes and SHA-256), `core.lock` and
-`core/core-manifest.json` (`v0.1.4` tag/commit, 27-file set and SHA-256).
+`core/core-manifest.json` (`v0.1.5` tag/commit, 27-file set and SHA-256).
 Any mismatch aborts before surfaces are created. Core Git-object
 correspondence is checked at build time and by the separate verifier with
 access to the Core repository (`export_core` checks the annotated tag,

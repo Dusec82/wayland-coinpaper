@@ -7,10 +7,10 @@ redistributed in the kit.
 
 ## Components included in the installation kit
 
-### Coinpaper Core v0.1.4
+### Coinpaper Core v0.1.5
 
-The bundle under `core/` is Coinpaper Core tag `v0.1.4`, commit
-`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`.
+The bundle under `core/` is Coinpaper Core tag `v0.1.5`, commit
+`b0f9228a10c15879c3fe5f92e7ddf21a30913277`.
 
 - License: MIT (`core/LICENSE`).
 - Origin and modifications: `core/ORIGIN.md`.

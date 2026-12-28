@@ -3,8 +3,8 @@
 Public beta release `0.1.0-beta.1` (`09a7d1d`, updated 2026-12-27) was built
 with Coinpaper Core `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`). The
 current develop tree keeps version `0.1.0-beta.1` pending the next version
-decision and integrates stable Core `v0.1.4`
-(`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`); public beta.1 archives remain on
+decision and integrates stable Core `v0.1.5`
+(`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); public beta.1 archives remain on
 Core `v0.1.3`. This matrix records only checks that were actually performed and
 separates the installed
 application from the `live_check` stand, physical sessions from nested
@@ -30,25 +30,29 @@ sessions, and automated results from owner visual confirmation.
 | Layer Shell Qt | layer-shell-qt 6.8.3 (W6.5/Omarchy); layer-shell-qt 6.8.4 (clean Arch container) (`libLayerShellQtInterface.so.6`) |
 | Graphics in isolation | Mesa 26.3.1 `llvmpipe`, OpenGL 4.6 (software, earlier isolated checks); Mesa 26.3.3 `llvmpipe` via Xvfb/xcb, OpenGL window API (clean Arch container) |
 | Nested compositor checks | Hyprland 0.57.2 / Aquamarine 0.16.0, Sway 1.12, Niri 26.04, with `renderD128` where applicable |
-| Core | Public beta.1 evidence: `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); current develop pin: `v0.1.4` (`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`), 27 runtime files |
+| Core | Public beta.1 evidence: `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); current develop pin: `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`), 27 runtime files |
 
-## Core v0.1.4 integration verification (current develop)
+## Core v0.1.5 integration verification (current develop)
 
-The current develop tree pins stable Core `v0.1.4`
-(`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`): `core.lock` records all 27 runtime
-files with Git mode, size and SHA-256; `runtime.txt` and both shader binaries
-are unchanged from `v0.1.3`, and `scripts/quotes.py` identifies as
-`Coinpaper-Core/0.1.4`. Engine checks on this tree cover loading and switching
-all five scenes, pause/resume and pause color snap; static and fractional
-checks at Qt scale 1.75 verify Aurora EdgeFade strips snap to
-`1/Screen.devicePixelRatio`. In an isolated Sway 1.12 output at 1.75, Qt
-reported QScreen/QML `Screen.devicePixelRatio` 2.0 while the window buffer
-image had DPR 1.75, so Aurora strip boundaries can fall below one physical pixel
-off the buffer grid on a soft alpha fade; no clipping, geometry or
-double-scaling error was observed. The coordinator's hardware 175% visual check
-on Core 0.1.4 is pending. Core 0.1.4 also carries a documented 4K Aurora CPU/DRM
-overhead relative to 0.1.3 in a single paired measurement (no leak proven). The
-public beta.1 build evidence below was collected on Core `v0.1.3`.
+The current develop tree pins stable Core `v0.1.5`
+(`b0f9228a10c15879c3fe5f92e7ddf21a30913277`): `core.lock` records all 27 runtime
+files with Git mode, size and SHA-256; `runtime.txt`, both shader binaries,
+public interfaces and license/attribution files are unchanged from `v0.1.4`,
+while `Aurora.qml` and `scripts/quotes.py` changed (`User-Agent` is
+`Coinpaper-Core/0.1.5`). Core 0.1.5 restores crisp edges on both sides of the
+Aurora fill and keeps the latest-price halo; the two EdgeFade Canvas items,
+`Screen.devicePixelRatio` snapping and the fractional seam are gone. W-R2
+independently accepted the candidate and verified the nested Hyprland
+175% -> 100% -> 175% sequence: deviation at the former strip boundaries was 0
+on both 175% passes and up to 0.5 at the left boundary at 100%, with no visible
+seam in any case; physical 175% with Core 0.1.5 remains a coordinator hardware
+check.
+Engine checks on this tree cover all five scene switches, pause/resume, pause
+color snap and the single crisp Aurora Shape fill without EdgeFade Canvas/DPR
+helpers. No new hardware 4K CPU/DRM measurement for Core 0.1.5 is available;
+removing the Canvas is expected to reduce the 0.1.4 Aurora overhead, but this
+remains unconfirmed by hardware measurement. Public beta.1 evidence below was
+collected on Core `v0.1.3`.
 
 ## Beta.1 build verification (commit 07d1a36)
 
@@ -142,7 +146,7 @@ The prebuilt binary kit targets Linux `x86_64`. Its native Layer Shell helper
 requires the system `libQt6Core.so.6` to export the versioned symbol
 `Qt_6.12` (Qt 6.12 ABI) and requires `libLayerShellQtInterface.so.6`.
 W5.5 preflight rejects an incompatible system before changing files. Core
-`v0.1.4` imports `QtQuick.Shapes` and `QtQuick.Effects`; Qt >= 6.5 is needed
+`v0.1.5` imports `QtQuick.Shapes` and `QtQuick.Effects`; Qt >= 6.5 is needed
 for the latter, and LayerShellQt >= 6.6 is required by the helper calls.
 GNOME Workstation and compositors without `wlr-layer-shell` are outside this
 adapter.
@@ -175,10 +179,11 @@ adapter.
   were not repeated in W6.5 (W6.1/W6.2 isolated baselines remain); cumulative
   transparency, Niri `Request::Layers` diagnostics and third-party service
   detectors are not implemented.
-- The current Core `v0.1.4` integration was verified in isolation and with
-  engine/scene/pause/fractional checks; hardware 175% with Core `v0.1.4` is
-  pending, and Core 0.1.4 carries the documented 4K Aurora CPU/DRM overhead
-  relative to 0.1.3 from Core acceptance.
+- The current Core `v0.1.5` integration was verified in isolation and with
+  engine/scene/pause/crisp-fill checks; the W-R2 175% -> 100% -> 175% seam
+  check used a nested Hyprland output, and physical 175% with Core `v0.1.5`
+  remains a coordinator hardware check. Core 0.1.5 removed the EdgeFade
+  Canvas, but no new hardware 4K CPU/DRM measurement for it was made in W-R2.
 - The beta.1 build from `07d1a36` was verified by the active Hyprland/Omarchy
   and clean Arch container checks above, plus isolated build/provenance and
   install/update-from-alpha.2/rollback/uninstall checks. The clean Arch
