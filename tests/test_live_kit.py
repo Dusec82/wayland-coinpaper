@@ -124,7 +124,7 @@ class LiveKitTests(unittest.TestCase):
             self.assertEqual(details["kit"]["core"]["commit"], CORE_COMMIT)
             self.assertEqual(
                 (details["core"]["tag"], details["core"]["commit"]),
-                ("v0.1.3", CORE_COMMIT),
+                (CORE_TAG, CORE_COMMIT),
             )
             self.assertEqual(len(details["core"]["files"]), 27)
             self.assertIsNotNone(details["manifest"])

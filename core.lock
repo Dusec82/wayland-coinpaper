@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "tag": "v0.1.3",
-  "commit": "342db601c44a591bc9317e9e8f745d26db7d3727",
+  "tag": "v0.1.4",
+  "commit": "7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8",
   "licenses": [
     "LICENSE",
     "ORIGIN.md",
@@ -12,14 +12,14 @@
     {
       "path": "Aurora.qml",
       "mode": "100644",
-      "size": 17253,
-      "sha256": "153a48a947424218823a766dc7c6e162183665c95504b834a9780939ee59f679"
+      "size": 23092,
+      "sha256": "2a0d263cb61e047eb3be4d3e81bb0dfc1ae96b772bd196b10e564db07a149908"
     },
     {
       "path": "Chart.qml",
       "mode": "100644",
-      "size": 7523,
-      "sha256": "53b45a559e575c142c258be969d59a99ffeca55fa7e343951373ea8aeec65828"
+      "size": 8163,
+      "sha256": "1378acb6b2939b74cede6b11aa3495f70bee95b76a07ac0c931cb43b98affa04"
     },
     {
       "path": "Colors.js",
@@ -30,8 +30,8 @@
     {
       "path": "Draft.js",
       "mode": "100644",
-      "size": 7298,
-      "sha256": "eca99c90e429465e70e2a7c562b59af093d0f148a39afa9b4618b4054c2490ee"
+      "size": 26745,
+      "sha256": "df3b042158917a94cee3613b8c754b51e3a31114c5e5337f1461f74b5c1eb5c9"
     },
     {
       "path": "FeedState.qml",
@@ -48,14 +48,14 @@
     {
       "path": "Landscape.js",
       "mode": "100644",
-      "size": 11192,
-      "sha256": "0ec02553b0877855ce05ce73972e3dd256c70bb0032bd84e6ee31eb49716af34"
+      "size": 16171,
+      "sha256": "358dbc965db5a3013bed5dd8b3de7637973f1bc051449bf7961fb6f6836f236c"
     },
     {
       "path": "LandscapeLayers.qml",
       "mode": "100644",
-      "size": 4147,
-      "sha256": "ba729bccb285f363acaa087a0d6792aded8f0c4e0f5e8a6fe781f30f3362e178"
+      "size": 4216,
+      "sha256": "36a7e5252a9926dfdd592989ae8f2f0ad196c7db715f063d6e1ef33179dcd4bc"
     },
     {
       "path": "Market.js",
@@ -84,8 +84,8 @@
     {
       "path": "Sky.js",
       "mode": "100644",
-      "size": 7188,
-      "sha256": "b8b35785c637d1e73c40bce710ed3f7a473d6e63edf10f827594b608ed84cedc"
+      "size": 8240,
+      "sha256": "961f32d2e6b55a2269cc9b46d8d223f97e638212bdc262587a00c8bd9d888b01"
     },
     {
       "path": "Stage.qml",
@@ -163,7 +163,7 @@
       "path": "scripts/quotes.py",
       "mode": "100644",
       "size": 11363,
-      "sha256": "e30f611d392bdcd93dd13ed5c67dd89851ab94e17f856380c7bfaba84c882402"
+      "sha256": "ed575676cee2a10014e2a9eea30ca91b95f3da4168df8ff0239fca5bf6dd750d"
     },
     {
       "path": "tools/build_cities.py",

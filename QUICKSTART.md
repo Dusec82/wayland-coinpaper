@@ -3,6 +3,13 @@
 This is a short guide for the `0.1.0-beta.1` beta candidate: see
 [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 
+The public `0.1.0-beta.1` release (`09a7d1d`) contains Coinpaper Core `v0.1.3`;
+the current develop tree keeps version `0.1.0-beta.1` and integrates stable
+Core `v0.1.4` (`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`). Hardware R2/R3 and
+W6.5 evidence below was collected on Core `v0.1.3`; Core `v0.1.4` integration
+covered provenance, all five scene switches, pause/resume and fractional Aurora
+checks, with the coordinator's hardware 175% check pending.
+
 ## Requirements and approved scope
 
 - Linux `x86_64` with a Wayland compositor. Approved beta.1 scope:
@@ -20,14 +27,18 @@ This is a short guide for the `0.1.0-beta.1` beta candidate: see
 - No root, system package modification or network connection is required for
   installation, update or uninstallation.
 
-The `0.1.0-beta.1` release bundles Coinpaper Core `v0.1.3`
-(`342db601c44a591bc9317e9e8f745d26db7d3727`); `core.lock` is unchanged. It
-includes the W6.4.1 Hyprland visibility fixes and the settings-window fix
-`5249824`: the exit button shows Close/Закрыть after a successful save and
-Cancel/Отмена when new changes appear; viewing a monitor that inherits defaults
-does not create an override.
+The public `0.1.0-beta.1` release bundles Coinpaper Core `v0.1.3`
+(`342db601c44a591bc9317e9e8f745d26db7d3727`); the current develop tree bundles
+stable Core `v0.1.4` (`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`), which updates
+Aurora, Blueprint, Terminal and Landscape visuals (Zen unchanged) and adds
+immediate chart color snap on pause. `core.lock` records the current 27-file
+runtime; no new runtime dependencies were added. The tree includes the W6.4.1
+Hyprland visibility fixes and the settings-window fix `5249824`: the exit
+button shows Close/Закрыть after a successful save and Cancel/Отмена when new
+changes appear; viewing a monitor that inherits defaults does not create an
+override.
 
-The `0.1.0-beta.1` build from commit `07d1a36` was verified in an active
+The public `0.1.0-beta.1` build from commit `07d1a36` (Core `v0.1.3`) was verified in an active
 Omarchy/Hyprland session (eDP-1 1920×1080 at 125%, one screen, separate
 profile): real BTC/USD 24H quote, Aurora, tray, language switch from automatic
 to Russian, Close/Cancel button states, no false monitor override, pause,
@@ -37,9 +48,12 @@ Layer Shell Qt 6.8.4, Mesa 26.3.3 llvmpipe via Xvfb/xcb, window API OpenGL):
 clean installation, update from `0.1.0-alpha.2` preserving settings,
 uninstallation, and preflight refusal without `libLayerShellQtInterface.so.6`.
 The container check is not a live Wayland session. W6.5 M1–M5 on candidate
-`a38d462` and stands `bc01b66` remains a separate historical basis. Niri is
-experimental and only stand-verified; the installed application on Niri was not
-tested. Sway is preliminary (nested runtime only).
+`a38d462` and stands `bc01b66` remains a separate historical basis. The current
+Core `v0.1.4` integration was verified in isolation (27-file provenance, all
+five scene switches, pause/resume and pause color snap, fractional Aurora
+checks at Qt scale 1.75); the coordinator's hardware 175% visual check is
+pending. Niri is experimental and only stand-verified; the installed
+application on Niri was not tested. Sway is preliminary (nested runtime only).
 
 When no valid quote is available and Core exits with code 3 (at least two
 exchange HTTP clocks agree within a minute and indicate a system-time offset of
@@ -191,6 +205,11 @@ installation or user data manually.
   DRM, real display-manager login/reboot with autostart and physical
   dual-monitor reconnect/sleep were not re-run; nested M2/M3 and earlier
   physical runs cover narrower scopes.
+- Core 0.1.4 brings documented 4K Aurora CPU/DRM overhead relative to 0.1.3 in
+  one paired Core measurement (no leak proven). On fractional Wayland outputs
+  Qt can round `Screen.devicePixelRatio` to 2.0 while the actual window buffer
+  is 1.75, leaving sub-pixel EdgeFade boundaries on soft fades; hardware 175%
+  visual verification with Core 0.1.4 is pending.
 - Sway is preliminary: nested runtime only; no physical DRM/hotplug/sleep,
   tray, real login autostart or automatic layer visibility.
 - Niri is experimental: only the fixed-fixture stand was tested; the installed

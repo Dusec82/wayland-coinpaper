@@ -2,6 +2,46 @@
 
 Each release lists its bundled Core version.
 
+## Unreleased - Core v0.1.4 integration (version remains 0.1.0-beta.1)
+
+The current develop tree pins stable Coinpaper Core `v0.1.4`
+(`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`) while the public
+`0.1.0-beta.1` release remains on Core `v0.1.3`. `core.lock` records all 27
+runtime files with Git mode, size and SHA-256; `runtime.txt` and both shader
+binaries are unchanged, and `scripts/quotes.py` identifies as
+`Coinpaper-Core/0.1.4`.
+
+### Changed
+
+- Core 0.1.4 updates Aurora fill-edge fades and endpoint halo, Blueprint
+  HIGH/LOW labels around the reticle, Terminal current-price line/price
+  scale/update highlight, Landscape Sun/Moon mountain lighting, variable stars,
+  earthshine and time-of-day beacon, plus revised Blueprint/Terminal/Landscape
+  typography and immediate chart color snap on pause; Zen is unchanged.
+- CI checkout references, `THIRD_PARTY_NOTICES.md`, `PLAN.md`/`PLAN.ru.md`,
+  W6.5 kit documentation and Core pin checks now use `v0.1.4`. The application
+  version remains `0.1.0-beta.1`; no runtime dependencies, runtime file names or
+  configuration formats changed.
+
+### Verified
+
+- Core v0.1.4 annotated tag and commit verified against Git objects;
+  `core.lock` covers all 27 runtime files, four license/attribution files, the
+  unchanged W3 `v0.1.0` compatibility pin and lazy `check_core` isolation.
+- Engine checks with Core v0.1.4 cover all five scene switches, pause/resume,
+  pause color snap for Terminal and Aurora, and fractional Aurora snapping at
+  Qt scale 1.75. An isolated Sway 1.12 output at 1.75 showed QScreen/QML
+  `Screen.devicePixelRatio` 2.0 while the window buffer image had DPR 1.75;
+  strip boundaries can be sub-pixel off the buffer grid on the soft alpha fade,
+  with no clipping, geometry or double-scaling error observed.
+
+### Limitations
+
+- Hardware 175% visual verification with Core v0.1.4 is pending coordinator
+  review. Core 0.1.4 carries measured 4K Aurora CPU/DRM overhead relative to
+  0.1.3 in one paired Core measurement (no leak proven). Public beta.1
+  artifacts and the R2/R3/W6.5 hardware evidence remain on Core `v0.1.3`.
+
 ## 0.1.0-beta.1 - 2026-12-27
 
 First beta candidate of Coinpaper Wayland, built on the unchanged stable

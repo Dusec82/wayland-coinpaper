@@ -1,15 +1,42 @@
 # Coinpaper Wayland 0.1.0-beta.1
 
+**Public tag `v0.1.0-beta.1` (`09a7d1d`) ships with Core `v0.1.3`. The current develop candidate keeps version `0.1.0-beta.1` pending the next version decision and integrates stable Core `v0.1.4` (`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`).**
+
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
-compositors built on Coinpaper Core `v0.1.3`
-(`342db601c44a591bc9317e9e8f745d26db7d3727`). This first beta candidate
+compositors built on Coinpaper Core `v0.1.4`
+(`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`) in the current develop tree; the
+public `0.1.0-beta.1` tag remains on Core `v0.1.3`. This first beta candidate
 packages the renderer, five Core scenes, per-monitor settings, shared quote
 channels, localized system-clock hint, optional tray, compositor autostart and
 the reproducible user-level installation/update/rollback/uninstallation
 workflow. It builds on `0.1.0-alpha.2` with the W6.4.1 Hyprland visibility
 corrections and the settings-window UX fix from commit `5249824`. The earlier
 `0.1.0-alpha.1` (`9f70608`, Core `v0.1.2`) and `0.1.0-alpha.2` archives remain
-unchanged.
+unchanged. The current develop tree keeps version `0.1.0-beta.1` and updates the
+bundled Core to `v0.1.4` (four visual scenes updated, Zen unchanged, immediate
+chart color snap on pause) as described below.
+
+## Core 0.1.4 integration (unreleased)
+
+`core.lock` pins stable Core `v0.1.4`
+(`7f70f7ca2f2eff127184b3fa1e3044efad4b2bd8`) with all 27 runtime files, Git
+modes, sizes and SHA-256; `runtime.txt` and both shader binaries are unchanged
+from `v0.1.3`, and `scripts/quotes.py` identifies as `Coinpaper-Core/0.1.4`.
+Core 0.1.4 adds Aurora edge fades and endpoint halo, Blueprint reticle-aware
+HIGH/LOW labels, Terminal current-price line/price scale/update highlight,
+Landscape Sun/Moon mountain lighting, variable stars, earthshine and time-of-day
+beacon, revised Blueprint/Terminal/Landscape typography and immediate chart
+color snap on pause; Zen keeps its appearance.
+
+Current-tree verification covers Core provenance/export, engine scene switching
+for all five scenes, pause/resume and pause color snap, and fractional Aurora
+snapping at Qt scale 1.75. On an isolated Sway 1.12 output at 1.75, Qt reported
+QScreen/QML `Screen.devicePixelRatio` 2.0 while the window buffer image had DPR
+1.75; Aurora EdgeFade boundaries can therefore fall below one physical pixel
+off the buffer grid on soft alpha fades (no geometry, clipping or double-scaling
+error observed). The coordinator's hardware 175% visual check is pending. Core
+0.1.4 also carries a measured 4K Aurora CPU/DRM overhead relative to 0.1.3 in
+one paired measurement (no leak proven; documented as a Core follow-up).
 
 ## Release artifacts
 
@@ -23,7 +50,8 @@ sha256sum -c coinpaper-wayland-install-0.1.0-beta.1.zip.sha256
 ```
 
 The archive contains the application package, the bundled Coinpaper Core
-runtime (`v0.1.3`, MIT plus data attribution files), the prebuilt Layer Shell
+runtime (`v0.1.4`, MIT plus data attribution files; the published
+`0.1.0-beta.1` archive remains on Core `v0.1.3`), the prebuilt Layer Shell
 helper, `install.sh`, `install.py`, `uninstall.sh`, `launch.py`, `LICENSE`,
 `THIRD_PARTY_NOTICES.md`, README files and release/quick-start/compatibility
 documents.
@@ -96,8 +124,8 @@ build):
   `complete=false`, and the first run showed an empty window after unlock
   before the second visual confirmation.
 
-The `0.1.0-beta.1` build from commit `07d1a36` includes the settings-window
-fix `5249824` and was verified by:
+The public `0.1.0-beta.1` build from commit `07d1a36` (Core `v0.1.3`) includes
+the settings-window fix `5249824` and was verified by:
 
 - an active Omarchy/Hyprland session (eDP-1 1920×1080 at 125%, one screen,
   separate profile): real BTC/USD 24H quote, Aurora, tray, language switch
@@ -113,7 +141,9 @@ fix `5249824` and was verified by:
 
 W6.5 hardware/runtime results above (installed candidate `a38d462` and stands
 `bc01b66`) are a separate historical basis and are not attributed to the
-`07d1a36` build.
+`07d1a36` build. The current develop tree with Core `v0.1.4` was verified by the
+integration checks above in isolation; no hardware 175% run on Core `v0.1.4`
+was performed yet.
 
 ## Settings and visibility fixes since 0.1.0-alpha.2
 
@@ -129,8 +159,9 @@ W6.5 hardware/runtime results above (installed candidate `a38d462` and stands
   (Отмена) when new changes appear; viewing a monitor that inherits defaults
   does not create an explicit override, while existing explicit overrides are
   preserved.
-- Core remains `v0.1.3`; `core.lock` is unchanged. No new runtime dependencies
-  were added.
+- At the beta.1 release Core was `v0.1.3` and `core.lock` was unchanged; the
+  current develop tree integrates Core `v0.1.4` with the same 27-file runtime
+  layout. No new runtime dependencies were added.
 
 ## Known limitations
 
@@ -161,6 +192,12 @@ W6.5 hardware/runtime results above (installed candidate `a38d462` and stands
   were not repeated in W6.5 (W6.1/W6.2 isolated baselines remain); cumulative
   transparency, Niri `Request::Layers` diagnostics and third-party service
   detectors are not implemented.
+- Current Core `v0.1.4` integration: hardware 175% on a physical output is
+  pending; Core 0.1.4 adds Aurora visual updates with measured 4K CPU/DRM
+  overhead relative to 0.1.3 in a single paired Core run (no leak proven), and
+  Qt Wayland may round QScreen `Screen.devicePixelRatio` to 2.0 while the
+  actual window buffer is 1.75, leaving sub-pixel EdgeFade boundaries on soft
+  fades.
 
 ## Clock hint and licensing
 
