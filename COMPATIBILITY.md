@@ -1,42 +1,45 @@
 # Coinpaper Wayland compatibility matrix
 
-Public beta release `0.1.0-beta.2` (`113b824`, updated 2026-12-29) ships with
-Coinpaper Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); published
-beta.2 archives remain on Core `v0.1.5`. Public beta.1 (`09a7d1d`, updated
-2026-12-27) remains unchanged on Core `v0.1.3`
-(`342db601c44a591bc9317e9e8f745d26db7d3727`). The current local
-`integration/core-0.1.6` branch keeps version `0.1.0-beta.2` and integrates
-stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). This matrix
-records only checks that were actually performed and separates the current Core
-0.1.6 integration checks from public beta.2/Core 0.1.5 verification and
-historical beta.1/earlier evidence, the installed application from the
-`live_check` stand, physical sessions from nested sessions, and automated
-results from visual confirmation.
+Coinpaper Wayland release candidate `0.1.0-beta.3` is built on stable
+Coinpaper Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). Public beta
+release `0.1.0-beta.2` (`113b824`, updated 2026-12-29) remains unchanged on Core
+`v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); published beta.2 archives
+remain on Core `v0.1.5`. Public beta.1 (`09a7d1d`, updated 2026-12-27) remains
+unchanged on Core `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`). This
+matrix records only checks that were actually performed and separates the
+current beta.3/Core 0.1.6 candidate verification from historical public
+beta.2/Core 0.1.5 hardware evidence and beta.1/earlier evidence.
 
-## Core v0.1.6 integration (unreleased, version 0.1.0-beta.2)
+## Release candidate 0.1.0-beta.3 (Core v0.1.6) — verification status
 
-The local `integration/core-0.1.6` branch (unreleased; not published) pins stable
-Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). `core.lock` records
-all 27 runtime files with Git mode, size and SHA-256; relative to `v0.1.5` only
-`Landscape.js`, `Sky.js` and `scripts/quotes.py` changed (`User-Agent:
-Coinpaper-Core/0.1.6`), while `runtime.txt`, both shader binaries, QML files,
-public interfaces and license/attribution files are unchanged. Core 0.1.6
-improves the Landscape night scene: moonlit rock faces stand out more clearly
-against distant slopes and mist; twilight contrast follows the balance of
-sunlight and moonlight; clouds softly dim the covered part of the Moon. Aurora,
-Blueprint, Terminal and Zen are unchanged.
+- **Version and Core:** `0.1.0-beta.3` bundles stable Core `v0.1.6`
+  (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`) with all 27 runtime files, Git
+  modes, sizes and SHA-256. Relative to `v0.1.5` only `Landscape.js`, `Sky.js`
+  and `scripts/quotes.py` changed (`User-Agent: Coinpaper-Core/0.1.6`), while
+  `runtime.txt`, both shader binaries, QML files, public interfaces and
+  license/attribution files are unchanged. Core 0.1.6 improves the Landscape
+  night scene: moonlit rock faces stand out against distant slopes and mist;
+  twilight contrast follows the balance of sunlight and moonlight; clouds softly
+  dim the covered part of the Moon. Aurora, Blueprint, Terminal and Zen are
+  unchanged. Relative to beta.2 (Core `v0.1.5`), beta.3 updates the bundled Core
+  and application/archive version, keeps all beta.2 features and fixes and adds
+  no new application features.
+- **Software and migration checks:** Core provenance/export for all 27 files,
+  unchanged W3 `v0.1.0` compatibility, engine loading and all five scene
+  switches, pause/resume, pause color snap, the crisp-fill Aurora regression and
+  a night Landscape probe passed; one full isolated test-suite run (170 tests)
+  passed. The beta.3 installation kit is deterministic and passes
+  `check-release-kit.py`; clean install, update from public beta.2 with settings
+  preserved and subsequent uninstall were verified in isolated temporary
+  directories. No physical hardware verification or 4K CPU/DRM measurement was
+  performed for beta.3/Core `v0.1.6`; public beta.2 hardware verification
+  (Omarchy/Hyprland eDP-1 at 125% and 187.5%, all five scenes, tray/settings,
+  pause/resume, clean quit, isolated beta.1->beta.2 update, supplementary nested
+  175% first frame) is historical Core `v0.1.5` evidence and does not qualify
+  beta.3; Sway, Niri and 4K were not hardware-verified for beta.2 or beta.3. No
+  new public archive or tag has been published for beta.3.
 
-Isolated checks cover Core provenance/export for all 27 files, the changed
-Landscape/Sky runtime and `Coinpaper-Core/0.1.6` User-Agent, engine loading, all
-five scenes, pause/resume, pause color snap and Aurora's crisp-fill regression;
-W3 compatibility remains pinned to `v0.1.0`. The published beta.2 release and
-its hardware verification (including the Omarchy/Hyprland 125% and 187.5% run
-and supplementary nested 175% first frame) remain Core `v0.1.5` evidence. No
-physical hardware verification, 4K CPU/DRM measurement, new archive or
-publication has been performed for Core `v0.1.6`, and the application version
-remains `0.1.0-beta.2`.
-
-## Public release 0.1.0-beta.2 (Core v0.1.5) — verification status
+## Historical public release 0.1.0-beta.2 (Core v0.1.5) — verification status
 
 - **Core and software isolation:** `core.lock` pins Core `v0.1.5`
   (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`) with all 27 runtime files, Git
@@ -96,9 +99,9 @@ remains `0.1.0-beta.2`.
 | Layer Shell Qt | layer-shell-qt 6.8.3 (W6.5/Omarchy); layer-shell-qt 6.8.4 (clean Arch container) (`libLayerShellQtInterface.so.6`) |
 | Graphics in isolation | Mesa 26.3.1 `llvmpipe`, OpenGL 4.6 (software, earlier isolated checks); Mesa 26.3.3 `llvmpipe` via Xvfb/xcb, OpenGL window API (clean Arch container) |
 | Nested compositor checks | Historical evidence: Hyprland 0.57.2 / Aquamarine 0.16.0, Sway 1.12, Niri 26.04, with `renderD128` where applicable |
-| Core | Historical beta.1 evidence: `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); public beta.2 pin: `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); current `integration/core-0.1.6` pin: `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`), 27 runtime files |
+| Core | Historical beta.1 evidence: `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); public beta.2 pin: `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); current beta.3 candidate pin: `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`), 27 runtime files |
 
-## Public release beta.2 Core v0.1.5 verification details (isolated)
+## Historical public beta.2 Core v0.1.5 verification details (isolated)
 
 The beta.2 release pins stable Core `v0.1.5`
 (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`): `core.lock` records all 27 runtime
@@ -221,7 +224,7 @@ adapter.
 
 ## Remaining limitations
 
-- The current unreleased Core `v0.1.6` integration has isolated checks only; no physical hardware verification, 4K CPU/DRM measurement, new archive or publication has been performed. The public beta.2 hardware verification applies to Core `v0.1.5` and does not qualify Core `v0.1.6`; the application version remains `0.1.0-beta.2`.
+- The current release candidate `0.1.0-beta.3` (Core `v0.1.6`) has isolated checks only; no physical hardware verification or 4K CPU/DRM measurement has been performed. Public beta.2 hardware verification (Core `v0.1.5`) remains historical and does not qualify beta.3/Core `v0.1.6`; beta.2 archives remain unchanged and no beta.3 public archive or tag has been published.
 - Public beta.2 `0.1.0-beta.2` hardware verification (Core `v0.1.5`) covers Omarchy/Hyprland on the
   laptop eDP-1 1920×1080 at 125% and 187.5% with a real BTC/USD 24H quote, all
   five scenes, tray/settings, pause/resume, clean quit and wallpaper return,
