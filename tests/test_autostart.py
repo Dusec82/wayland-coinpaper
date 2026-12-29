@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import stat
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ from coinpaper_wayland.autostart import (
     AutostartError,
     AutostartManager,
     AutostartRollbackError,
+    default_launch_command,
     detect_compositor,
 )
 from unittest.mock import patch
@@ -35,6 +37,19 @@ class AutostartTests(unittest.TestCase):
         }
         values.update(env)
         return AutostartManager(env=values, launch_command=LAUNCH)
+
+    def _root_env(
+        self, root: Path, extra: dict[str, str] | None = None
+    ) -> dict[str, str]:
+        (root / "home").mkdir(parents=True, exist_ok=True)
+        values = {
+            "HOME": str(root / "home"),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "PATH": os.environ.get("PATH", ""),
+        }
+        if extra:
+            values.update(extra)
+        return values
 
     def test_detection_and_default_disabled_no_side_effects(self) -> None:
         self.assertEqual(
@@ -618,6 +633,179 @@ class AutostartTests(unittest.TestCase):
             self.assertEqual(
                 stat.S_IMODE(existing.stat().st_mode), 0o640
             )
+
+    def test_default_launch_command_disables_bytecode_for_all_compositors(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "hyprland-lua",
+                "config/hypr/hyprland.lua",
+                "-- user lua\n",
+                {"HYPRLAND_INSTANCE_SIGNATURE": "isolated"},
+            ),
+            (
+                "hyprland-conf",
+                "config/hypr/hyprland.conf",
+                "# user hypr\n",
+                {"HYPRLAND_INSTANCE_SIGNATURE": "isolated"},
+            ),
+            (
+                "sway",
+                "config/sway/config",
+                "# user sway\n",
+                {"SWAYSOCK": "isolated"},
+            ),
+            (
+                "niri",
+                "config/niri/config.kdl",
+                "// user niri\n",
+                {"NIRI_SOCKET": "isolated"},
+            ),
+        )
+        for label, relative, original, marker in cases:
+            with self.subTest(compositor=label):
+                with tempfile.TemporaryDirectory(
+                    prefix="coinpaper-auto-bytecode-"
+                ) as tmp:
+                    root = Path(tmp)
+                    config = root / relative
+                    config.parent.mkdir(parents=True)
+                    config.write_text(original, encoding="utf-8")
+                    os.chmod(config, 0o640)
+                    env = self._root_env(root, marker)
+                    project = root / "installed"
+                    (project / "core").mkdir(parents=True)
+                    command = default_launch_command(
+                        env=env,
+                        project_root=project,
+                        core_dir=project / "core",
+                        offline=True,
+                        no_tray=True,
+                    )
+                    self.assertIn("-B", command)
+                    self.assertLess(
+                        command.index("-B"),
+                        command.index("-m"),
+                    )
+                    self.assertEqual(
+                        command[command.index("-m") + 1],
+                        "coinpaper_wayland.application",
+                    )
+                    self.assertEqual(
+                        command[command.index("-m") + 2], "run"
+                    )
+                    manager = AutostartManager(
+                        env=env, launch_command=command
+                    )
+                    manager.enable()
+                    text = config.read_text(encoding="utf-8")
+                    self.assertIn("-B", text)
+                    if label == "niri":
+                        self.assertIn('"-B"', text)
+                    else:
+                        self.assertIn(shlex.quote("-B"), text)
+                    self.assertTrue(manager.is_enabled())
+                    self.assertEqual(
+                        stat.S_IMODE(config.stat().st_mode), 0o640
+                    )
+                    manager.disable()
+                    self.assertEqual(
+                        config.read_text(encoding="utf-8"), original
+                    )
+
+    def test_existing_managed_blocks_without_bytecode_flag_remain_compatible(
+        self,
+    ) -> None:
+        old_command = [
+            "/usr/bin/env",
+            "PYTHONPATH=/opt/coinpaper-wayland",
+            "/usr/bin/python3",
+            "-m",
+            "coinpaper_wayland.application",
+            "run",
+        ]
+        cases = (
+            (
+                "hyprland-lua",
+                "config/hypr/hyprland.lua",
+                "-- user lua\n",
+                {"HYPRLAND_INSTANCE_SIGNATURE": "isolated"},
+            ),
+            (
+                "hyprland-conf",
+                "config/hypr/hyprland.conf",
+                "# user hypr\n",
+                {"HYPRLAND_INSTANCE_SIGNATURE": "isolated"},
+            ),
+            (
+                "sway",
+                "config/sway/config",
+                "# user sway\n",
+                {"SWAYSOCK": "isolated"},
+            ),
+            (
+                "niri",
+                "config/niri/config.kdl",
+                "// user niri\n",
+                {"NIRI_SOCKET": "isolated"},
+            ),
+        )
+        for label, relative, original, marker in cases:
+            with self.subTest(compositor=label):
+                with tempfile.TemporaryDirectory(
+                    prefix="coinpaper-auto-legacy-"
+                ) as tmp:
+                    root = Path(tmp)
+                    config = root / relative
+                    config.parent.mkdir(parents=True)
+                    config.write_text(original, encoding="utf-8")
+                    os.chmod(config, 0o640)
+                    env = self._root_env(root, marker)
+                    project = root / "installed"
+                    (project / "core").mkdir(parents=True)
+                    new_command = default_launch_command(
+                        env=env,
+                        project_root=project,
+                        core_dir=project / "core",
+                        offline=True,
+                        no_tray=True,
+                    )
+                    self.assertIn("-B", new_command)
+                    old_manager = AutostartManager(
+                        env=env, launch_command=old_command
+                    )
+                    new_manager = AutostartManager(
+                        env=env, launch_command=new_command
+                    )
+
+                    old_manager.enable()
+                    legacy_text = config.read_text(encoding="utf-8")
+                    self.assertNotIn("-B", legacy_text)
+                    self.assertTrue(new_manager.is_enabled())
+                    new_manager.disable()
+                    self.assertEqual(
+                        config.read_text(encoding="utf-8"), original
+                    )
+
+                    old_manager.enable()
+                    new_manager.enable()
+                    upgraded_text = config.read_text(encoding="utf-8")
+                    self.assertIn("-B", upgraded_text)
+                    self.assertTrue(upgraded_text.startswith(original))
+                    self.assertNotIn("PYTHONPATH=/opt/coinpaper-wayland", upgraded_text)
+                    self.assertTrue(new_manager.is_enabled())
+                    new_manager.enable()
+                    self.assertEqual(
+                        config.read_text(encoding="utf-8"), upgraded_text
+                    )
+                    self.assertEqual(
+                        stat.S_IMODE(config.stat().st_mode), 0o640
+                    )
+                    new_manager.disable()
+                    self.assertEqual(
+                        config.read_text(encoding="utf-8"), original
+                    )
 
 
 if __name__ == "__main__":

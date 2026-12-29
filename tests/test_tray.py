@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import os
 import unittest
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QMenu
 
+import coinpaper_wayland.tray as tray_module
 from coinpaper_wayland.tray import SystemTray, _make_icon
 
 
@@ -252,6 +254,119 @@ class TrayTests(unittest.TestCase):
             )
         finally:
             tray.close()
+
+    def test_late_tray_availability_shows_icon_once_without_duplicates(
+        self,
+    ) -> None:
+        runtime = FakeRuntime()
+        with patch.object(
+            tray_module,
+            "_is_system_tray_available",
+            side_effect=[False, False, True],
+        ) as probe, patch.object(
+            tray_module.SystemTray,
+            "_install_service_watcher",
+            lambda self: None,
+        ):
+            tray = SystemTray(runtime, auto_show=True)
+            try:
+                self.assertFalse(tray.available)
+                self.assertIsNone(tray.menu)
+                self.assertIsNone(tray.tray_icon)
+                tray.refresh()
+                self.assertFalse(tray.available)
+                self.assertIsNone(tray.menu)
+                tray._on_tray_service_changed(
+                    "org.kde.StatusNotifierWatcher"
+                )
+                self.assertTrue(tray.available)
+                self.assertIsNotNone(tray.menu)
+                icon = tray.tray_icon
+                menu = tray.menu
+                self.assertIsNotNone(icon)
+                self.assertTrue(tray.visible)
+                self.assertIsNone(tray._availability_timer)
+                self.assertGreaterEqual(probe.call_count, 3)
+
+                root_actions = len(menu.actions())
+                for _ in range(3):
+                    tray.refresh()
+                    tray.show()
+                    tray._on_tray_service_changed(
+                        "org.kde.StatusNotifierWatcher"
+                    )
+                self.assertIs(tray.tray_icon, icon)
+                self.assertIs(tray.menu, menu)
+                self.assertEqual(len(menu.actions()), root_actions)
+                self.assertTrue(tray.visible)
+            finally:
+                tray.close()
+                self.app.processEvents()
+
+    def test_late_tray_timer_is_bounded_and_unavailable_is_noop(self) -> None:
+        with patch.object(
+            tray_module, "_is_system_tray_available", return_value=False
+        ) as probe, patch.object(
+            tray_module.SystemTray,
+            "_install_service_watcher",
+            lambda self: None,
+        ), patch.object(
+            tray_module, "AVAILABILITY_RETRY_MAX_ATTEMPTS", 3
+        ), patch.object(
+            tray_module, "AVAILABILITY_RETRY_INITIAL_MS", 60000
+        ), patch.object(
+            tray_module, "AVAILABILITY_RETRY_MAX_MS", 60000
+        ):
+            tray = SystemTray(FakeRuntime(), auto_show=True)
+            try:
+                self.assertFalse(tray.available)
+                self.assertIsNotNone(tray._availability_timer)
+                for _ in range(3):
+                    tray._on_availability_timeout()
+                self.assertEqual(tray._retry_attempts, 3)
+                self.assertIsNone(tray._availability_timer)
+                self.assertFalse(tray.available)
+                self.assertIsNone(tray.menu)
+                self.assertIsNone(tray.tray_icon)
+
+                before = probe.call_count
+                tray.refresh()
+                tray.show()
+                self.assertEqual(probe.call_count, before + 2)
+                self.assertFalse(tray.available)
+                self.assertIsNone(tray.menu)
+                self.assertIsNone(tray.tray_icon)
+                self.assertIsNone(tray._availability_timer)
+            finally:
+                tray.close()
+
+    def test_disabled_tray_does_not_poll_or_watch(self) -> None:
+        with patch.object(
+            tray_module, "_is_system_tray_available"
+        ) as probe, patch.object(
+            tray_module.SystemTray,
+            "_install_service_watcher",
+        ) as watcher, patch.object(
+            tray_module.SystemTray,
+            "_schedule_availability_check",
+        ) as schedule:
+            tray = SystemTray(
+                FakeRuntime(), enabled=False, auto_show=True
+            )
+            try:
+                self.assertFalse(tray.available)
+                self.assertIsNone(tray.menu)
+                self.assertIsNone(tray._availability_timer)
+                probe.assert_not_called()
+                watcher.assert_not_called()
+                schedule.assert_not_called()
+                tray.refresh()
+                tray.show()
+                self.assertFalse(tray.available)
+                self.assertIsNone(tray.menu)
+                self.assertIsNone(tray.tray_icon)
+            finally:
+                tray.close()
 
 
 if __name__ == "__main__":

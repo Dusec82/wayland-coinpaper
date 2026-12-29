@@ -165,6 +165,27 @@ class QuoteServiceTests(unittest.TestCase):
         finally:
             service.close()
 
+    def test_default_quote_subprocess_disables_bytecode(self) -> None:
+        cache = self.root / "child-command-cache"
+        service = QuoteService(
+            self.core_dir,
+            cache_dir=cache,
+            refresh_interval=60.0,
+            fetch_timeout=10.0,
+        )
+        try:
+            command = service._default_command("BTC", "24H", cache)
+            self.assertEqual(command[0], sys.executable)
+            self.assertEqual(command[1], "-B")
+            self.assertEqual(
+                command[2],
+                str(self.core_dir / "scripts" / "quotes.py"),
+            )
+            self.assertIn("BTC", command)
+            self.assertIn("24H", command)
+        finally:
+            service.close()
+
     def test_channel_sharing_independence_and_release(self) -> None:
         service, sim, control = self.make_service("sharing", refresh=0.2)
         snapshots: dict[str, list[dict]] = {"A": [], "B": [], "C": []}

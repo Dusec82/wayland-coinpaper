@@ -266,6 +266,7 @@ class QuoteService:
     ) -> list[str]:
         return [
             self._python,
+            "-B",
             str(self._core_dir / "scripts" / "quotes.py"),
             "--cache-dir",
             str(cache_dir),

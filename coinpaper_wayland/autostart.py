@@ -122,6 +122,7 @@ def default_launch_command(
         env_bin,
         f"PYTHONPATH={root}",
         sys.executable,
+        "-B",
         "-m",
         "coinpaper_wayland.application",
         "run",

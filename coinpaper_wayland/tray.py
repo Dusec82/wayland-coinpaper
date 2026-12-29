@@ -5,11 +5,20 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QObject, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from .settings import resolve_ui_language
+
+AVAILABILITY_RETRY_MAX_ATTEMPTS = 24
+AVAILABILITY_RETRY_INITIAL_MS = 250
+AVAILABILITY_RETRY_MAX_MS = 5000
+
+
+def _is_system_tray_available() -> bool:
+    return bool(QSystemTrayIcon.isSystemTrayAvailable())
+
 
 TEXT = {
     "en": {
@@ -110,19 +119,24 @@ class SystemTray:
         self._language = "en"
         self._tooltip = ""
         self._refresh_count = 0
+        self._auto_show = bool(auto_show)
+        self._closed = False
+        self._auto_available = False
+        self._retry_attempts = 0
+        self._availability_timer: QTimer | None = None
+        self._service_watcher: Any | None = None
         if not self.enabled:
             self.available = False
         elif available is None:
-            self.available = bool(QSystemTrayIcon.isSystemTrayAvailable())
+            self._auto_available = True
+            self.available = _is_system_tray_available()
         else:
             self.available = bool(available)
         if not self.available:
+            if self._auto_available:
+                self._start_availability_watch()
             return
-        self._build_menu()
-        if auto_show:
-            self.show()
-        else:
-            self.refresh()
+        self._activate_available()
 
     def _build_menu(self) -> None:
         menu = QMenu()
@@ -186,7 +200,169 @@ class SystemTray:
             self._active_icon = _make_icon(False)
             self._paused_icon = _make_icon(True)
 
+    def _activate_available(self) -> None:
+        if not self.available or self._closed:
+            return
+        if self._menu is None:
+            self._build_menu()
+        if self._auto_show:
+            self.show()
+        else:
+            self.refresh()
+
+    def _stop_availability_watch(self) -> None:
+        timer = self._availability_timer
+        self._availability_timer = None
+        if timer is not None:
+            try:
+                timer.stop()
+                timer.deleteLater()
+            except Exception:
+                pass
+        watcher = self._service_watcher
+        self._service_watcher = None
+        if watcher is not None:
+            try:
+                watcher.serviceRegistered.disconnect()
+                watcher.serviceUnregistered.disconnect()
+            except Exception:
+                pass
+            try:
+                watcher.deleteLater()
+            except Exception:
+                pass
+
+    def _schedule_availability_check(self) -> None:
+        if (
+            self._closed
+            or self.available
+            or not self._auto_available
+            or self._retry_attempts >= AVAILABILITY_RETRY_MAX_ATTEMPTS
+        ):
+            return
+        delay = min(
+            AVAILABILITY_RETRY_MAX_MS,
+            AVAILABILITY_RETRY_INITIAL_MS
+            * (2 ** min(self._retry_attempts, 6)),
+        )
+        parent = (
+            self._parent if isinstance(self._parent, QObject) else None
+        )
+        previous = self._availability_timer
+        if previous is not None:
+            try:
+                previous.stop()
+                previous.deleteLater()
+            except Exception:
+                pass
+        timer = QTimer(parent)
+        timer.setSingleShot(True)
+        timer.timeout.connect(self._on_availability_timeout)
+        self._availability_timer = timer
+        timer.start(delay)
+
+    def _install_service_watcher(self) -> None:
+        if (
+            self._closed
+            or not self._auto_available
+            or self._service_watcher is not None
+        ):
+            return
+        try:
+            from PySide6.QtDBus import (
+                QDBusConnection,
+                QDBusServiceWatcher,
+            )
+
+            bus = QDBusConnection.sessionBus()
+            if not bus.isConnected():
+                return
+            parent = (
+                self._parent if isinstance(self._parent, QObject) else None
+            )
+            flags = (
+                QDBusServiceWatcher.WatchModeFlag.WatchForRegistration
+                | QDBusServiceWatcher.WatchModeFlag.WatchForUnregistration
+            )
+            watcher = QDBusServiceWatcher(
+                "org.kde.StatusNotifierWatcher", bus, flags, parent
+            )
+            watcher.serviceRegistered.connect(
+                self._on_tray_service_changed
+            )
+            watcher.serviceUnregistered.connect(
+                self._on_tray_service_changed
+            )
+            self._service_watcher = watcher
+        except Exception:
+            self._service_watcher = None
+
+    def _start_availability_watch(self) -> None:
+        if not self._auto_available or self._closed:
+            return
+        self._schedule_availability_check()
+        self._install_service_watcher()
+
+    def _become_available(self) -> bool:
+        if self.available:
+            return True
+        if (
+            self._closed
+            or not self.enabled
+            or not self._auto_available
+        ):
+            return False
+        try:
+            ready = _is_system_tray_available()
+        except Exception:
+            ready = False
+        if not ready:
+            return False
+        self.available = True
+        self._stop_availability_watch()
+        if self._menu is None:
+            self._build_menu()
+        return True
+
+    def _check_availability(self) -> bool:
+        if self._become_available():
+            self._activate_available()
+            return True
+        return self.available
+
+    def _on_availability_timeout(self) -> None:
+        timer = self._availability_timer
+        self._availability_timer = None
+        if timer is not None:
+            try:
+                timer.stop()
+                timer.deleteLater()
+            except Exception:
+                pass
+        if self._closed or self.available or not self._auto_available:
+            return
+        self._retry_attempts += 1
+        if self._check_availability():
+            return
+        if self._retry_attempts < AVAILABILITY_RETRY_MAX_ATTEMPTS:
+            self._schedule_availability_check()
+
+    def _on_tray_service_changed(self, *_args) -> None:
+        if (
+            self._closed
+            or self.available
+            or not self._auto_available
+        ):
+            return
+        self._check_availability()
+
     def refresh(self) -> None:
+        if not self.available:
+            if not self._become_available():
+                return
+            if self._auto_show:
+                self.show()
+                return
         if (
             not self.available
             or self._menu is None
@@ -263,7 +439,10 @@ class SystemTray:
             )
 
     def show(self) -> None:
-        if not self.available or self._menu is None:
+        if not self.available:
+            if not self._become_available():
+                return
+        if self._menu is None:
             return
         if self._tray is None:
             self._ensure_icons()
@@ -306,6 +485,8 @@ class SystemTray:
             self._open_settings()
 
     def close(self) -> None:
+        self._closed = True
+        self._stop_availability_watch()
         tray = self._tray
         self._tray = None
         if tray is not None:

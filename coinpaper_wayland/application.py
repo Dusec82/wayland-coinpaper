@@ -137,7 +137,7 @@ class WallpaperRuntime:
                 self.tray_error = str(error)
                 self.tray = None
         self._tray_screen_connections: list[tuple[object, object]] = []
-        if self.tray is not None and self.tray.available:
+        if self.tray is not None:
             try:
                 from PySide6.QtGui import QGuiApplication
 
@@ -437,6 +437,9 @@ def _client_command(args) -> int:
 
 
 def _run_primary(args, guard: SingleInstance) -> int:
+    # Keep verified Core/install trees free of bytecode even for legacy
+    # autostart commands or direct invocations without -B.
+    sys.dont_write_bytecode = True
     if args.adapter == "layer-shell":
         from .adapters.layer_shell import build_helper
 

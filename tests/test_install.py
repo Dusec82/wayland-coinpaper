@@ -17,6 +17,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from coinpaper_wayland import __version__, installer
+from coinpaper_wayland.autostart import (
+    AutostartManager,
+    default_launch_command,
+)
 from coinpaper_wayland.delivery import (
     DeliveryError,
     KIT_VERSION,
@@ -430,6 +434,214 @@ class InstallKitTests(unittest.TestCase):
             self.assertEqual(
                 stat.S_IMODE(path.stat().st_mode), mode, path
             )
+            self.assertEqual(path.stat().st_mtime_ns, mtime, path)
+
+    def test_generated_autostart_command_repeats_without_core_bytecode(
+        self,
+    ) -> None:
+        base = self.root / "autostart-bytecode-regression"
+        base.mkdir()
+        kit = self.extract_kit(base)
+        install_env = self.base_env(base)
+        env = dict(install_env)
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = "isolated-autostart"
+        hypr = base / "config" / "hypr" / "hyprland.conf"
+        hypr.parent.mkdir(parents=True)
+        hypr_original = "# user hypr\nexec-once = waybar\n"
+        hypr.write_text(hypr_original, encoding="utf-8")
+        os.chmod(hypr, 0o640)
+
+        installed = self.run_installer(kit, install_env)
+        self.assertEqual(
+            installed.returncode, 0, installed.stderr + installed.stdout
+        )
+        install_dir = Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
+        launcher = (
+            Path(env["HOME"]) / ".local" / "bin" / "coinpaper-wayland"
+        )
+        socket_path = (
+            Path(env["XDG_RUNTIME_DIR"]) / "coinpaper-wayland.sock"
+        )
+        settings = base / "config" / "coinpaper-wayland" / "settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "language": "ru",
+                    "autostart": True,
+                    "defaults": {
+                        "scene": "Landscape",
+                        "symbol": "BTC",
+                        "period": "24H",
+                        "city": "Moscow",
+                    },
+                    "monitors": {
+                        "screen": {
+                            "scene": "Zen",
+                            "symbol": "ETH",
+                            "period": "7D",
+                            "city": "London",
+                        }
+                    },
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        os.chmod(settings, 0o600)
+        cache = base / "cache" / "coinpaper-wayland" / "existing.txt"
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(b"cached quote\n")
+        os.chmod(cache, 0o640)
+        user_snapshots = {
+            path: (
+                path.read_bytes(),
+                stat.S_IMODE(path.stat().st_mode),
+                path.stat().st_mtime_ns,
+            )
+            for path in (settings, cache)
+        }
+
+        command = default_launch_command(
+            env=env,
+            project_root=install_dir,
+            core_dir=install_dir / "core",
+            adapter="offscreen",
+            offline=True,
+            no_tray=True,
+        )
+        self.assertIn("-B", command)
+        manager = AutostartManager(env=env, launch_command=command)
+        manager.enable("hyprland")
+        enabled_text = hypr.read_text(encoding="utf-8")
+        entry = next(
+            line
+            for line in enabled_text.splitlines()
+            if line.startswith("exec-once = ")
+            and "coinpaper_wayland.application" in line
+        )
+        self.assertIn("-B", entry)
+        generated = entry[len("exec-once = ") :]
+
+        def wait_socket_gone() -> None:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if not socket_path.exists():
+                    return
+                time.sleep(0.05)
+            self.fail("application socket was not released")
+
+        def run_once(args, *, shell: bool = False) -> dict:
+            process = subprocess.Popen(
+                args,
+                shell=shell,
+                cwd=base / "home",
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                deadline = time.monotonic() + 15.0
+                status: dict | None = None
+                while time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        output, error = process.communicate()
+                        self.fail(
+                            "installed app exited early: "
+                            f"{process.returncode} {output} {error}"
+                        )
+                    if socket_path.exists():
+                        probe = subprocess.run(
+                            [str(launcher), "status"],
+                            cwd=base / "home",
+                            env=env,
+                            capture_output=True,
+                            text=True,
+                            timeout=15,
+                        )
+                        if probe.returncode == 0:
+                            parsed = json.loads(probe.stdout)
+                            if parsed.get("running"):
+                                status = parsed
+                                break
+                    time.sleep(0.05)
+                self.assertIsNotNone(
+                    status, "installed application did not start"
+                )
+                self.assertFalse(status["tray_enabled"])
+                self.assertTrue(status["screens"])
+                self.assertEqual(status["language"], "ru")
+                quit_result = subprocess.run(
+                    [str(launcher), "quit"],
+                    cwd=base / "home",
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(
+                    quit_result.returncode,
+                    0,
+                    quit_result.stderr + quit_result.stdout,
+                )
+                self.assertEqual(process.wait(timeout=10), 0)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=5)
+                if process.stdout is not None:
+                    process.stdout.close()
+                if process.stderr is not None:
+                    process.stderr.close()
+            wait_socket_gone()
+            return status
+
+        for _ in range(2):
+            run_once(generated, shell=True)
+            self.assertFalse(
+                list(install_dir.rglob("__pycache__")),
+                "autostart command created bytecode cache",
+            )
+            self.assertFalse(list(install_dir.rglob("*.pyc")))
+
+        run_once(
+            [
+                str(launcher),
+                "run",
+                "--adapter",
+                "offscreen",
+                "--offline",
+                "--no-tray",
+            ]
+        )
+        self.assertFalse(list(install_dir.rglob("__pycache__")))
+        self.assertFalse(list((install_dir / "core").rglob("*.pyc")))
+
+        removed = subprocess.run(
+            [str(kit / "uninstall.sh")],
+            cwd=base / "home",
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(
+            removed.returncode, 0, removed.stderr + removed.stdout
+        )
+        self.assertFalse(install_dir.exists())
+        self.assertFalse(os.path.lexists(launcher))
+        self.assertEqual(hypr.read_text(encoding="utf-8"), hypr_original)
+        self.assertEqual(stat.S_IMODE(hypr.stat().st_mode), 0o640)
+        for path, (data, mode, mtime) in user_snapshots.items():
+            self.assertEqual(path.read_bytes(), data, path)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode, path)
             self.assertEqual(path.stat().st_mtime_ns, mtime, path)
 
     def test_installer_rejects_tampered_kit_before_changes(self) -> None:
