@@ -1,16 +1,16 @@
 # Coinpaper Wayland compatibility matrix
 
-Coinpaper Wayland release candidate `0.1.0-beta.3` is built on stable
+Coinpaper Wayland release `0.1.0-beta.3` is built on stable
 Coinpaper Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). Public beta
 release `0.1.0-beta.2` (`113b824`, updated 2026-12-29) remains unchanged on Core
 `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); published beta.2 archives
 remain on Core `v0.1.5`. Public beta.1 (`09a7d1d`, updated 2026-12-27) remains
 unchanged on Core `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`). This
 matrix records only checks that were actually performed and separates the
-current beta.3/Core 0.1.6 candidate verification from historical public
+current beta.3/Core 0.1.6 verification from historical public
 beta.2/Core 0.1.5 hardware evidence and beta.1/earlier evidence.
 
-## Release candidate 0.1.0-beta.3 (Core v0.1.6) — verification status
+## Release 0.1.0-beta.3 (Core v0.1.6) — verification status
 
 - **Version and Core:** `0.1.0-beta.3` bundles stable Core `v0.1.6`
   (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`) with all 27 runtime files, Git
@@ -31,13 +31,14 @@ beta.2/Core 0.1.5 hardware evidence and beta.1/earlier evidence.
   passed. The beta.3 installation kit is deterministic and passes
   `check-release-kit.py`; clean install, update from public beta.2 with settings
   preserved and subsequent uninstall were verified in isolated temporary
-  directories. No physical hardware verification or 4K CPU/DRM measurement was
-  performed for beta.3/Core `v0.1.6`; public beta.2 hardware verification
-  (Omarchy/Hyprland eDP-1 at 125% and 187.5%, all five scenes, tray/settings,
-  pause/resume, clean quit, isolated beta.1->beta.2 update, supplementary nested
-  175% first frame) is historical Core `v0.1.5` evidence and does not qualify
-  beta.3; Sway, Niri and 4K were not hardware-verified for beta.2 or beta.3. No
-  new public archive or tag has been published for beta.3.
+  directories.
+- On 29 December 2026, beta.3 (aa9ba4f, Core v0.1.6) passed a live check on
+  Omarchy/Hyprland in an isolated profile on eDP-1 at 1920×1080 and 125%
+  scale. We verified nighttime Landscape (Moscow, BTC/USD 24H), the tray icon,
+  pause, resume, clean exit and restoration of the previous wallpaper.
+  Uninstall preserved settings and the quote cache. The beta.3 hardware check
+  did not cover Sway, Niri, 175% scaling or 4K. No 4K CPU/DRM measurements
+  were taken.
 
 ## Historical public release 0.1.0-beta.2 (Core v0.1.5) — verification status
 
@@ -224,7 +225,8 @@ adapter.
 
 ## Remaining limitations
 
-- The current release candidate `0.1.0-beta.3` (Core `v0.1.6`) has isolated checks only; no physical hardware verification or 4K CPU/DRM measurement has been performed. Public beta.2 hardware verification (Core `v0.1.5`) remains historical and does not qualify beta.3/Core `v0.1.6`; beta.2 archives remain unchanged and no beta.3 public archive or tag has been published.
+- The beta.3 hardware check did not cover Sway, Niri, 175% scaling or 4K. No
+  4K CPU/DRM measurements were taken.
 - Public beta.2 `0.1.0-beta.2` hardware verification (Core `v0.1.5`) covers Omarchy/Hyprland on the
   laptop eDP-1 1920×1080 at 125% and 187.5% with a real BTC/USD 24H quote, all
   five scenes, tray/settings, pause/resume, clean quit and wallpaper return,

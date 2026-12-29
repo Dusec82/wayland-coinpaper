@@ -4,7 +4,7 @@ Each release lists its bundled Core version.
 
 ## 0.1.0-beta.3 - 2026-12-29
 
-Third public beta candidate of Coinpaper Wayland, built on stable Coinpaper Core
+Third public beta of Coinpaper Wayland, built on stable Coinpaper Core
 `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). It builds on public
 beta.2 (`113b824`, Core `v0.1.5`) and adds no new application features; the
 beta.2 and earlier archives remain unchanged.
@@ -45,13 +45,13 @@ beta.2 and earlier archives remain unchanged.
 
 ### Limitations
 
-- No physical hardware verification or 4K CPU/DRM measurement was performed for
-  beta.3/Core `v0.1.6`. Public beta.2 hardware verification (Core `v0.1.5`,
-  Omarchy/Hyprland eDP-1 at 125% and 187.5%, all five scenes, tray/settings,
-  pause/resume, clean quit, isolated beta.1->beta.2 update and supplementary
-  nested 175% first frame) remains historical evidence for beta.2 and does not
-  qualify beta.3. Sway, Niri, 4K and physical 175% were not hardware-verified
-  for beta.3.
+- On 29 December 2026, beta.3 (aa9ba4f, Core v0.1.6) passed a live check on
+  Omarchy/Hyprland in an isolated profile on eDP-1 at 1920×1080 and 125%
+  scale. We verified nighttime Landscape (Moscow, BTC/USD 24H), the tray icon,
+  pause, resume, clean exit and restoration of the previous wallpaper.
+  Uninstall preserved settings and the quote cache. The beta.3 hardware check
+  did not cover Sway, Niri, 175% scaling or 4K. No 4K CPU/DRM measurements
+  were taken.
 - Historical beta.2 limitations remain unchanged for the public beta.2 release.
 
 ## 0.1.0-beta.2 - 2026-12-29

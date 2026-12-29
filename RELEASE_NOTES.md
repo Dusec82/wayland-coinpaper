@@ -1,9 +1,9 @@
 # Coinpaper Wayland 0.1.0-beta.3
 
-**Release candidate `0.1.0-beta.3` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). The public beta.2 tag `v0.1.0-beta.2` (`113b824`) remains unchanged on Core `v0.1.5`; its historical release notes and hardware verification are preserved below.**
+**Release `0.1.0-beta.3` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). The public beta.2 tag `v0.1.0-beta.2` (`113b824`) remains unchanged on Core `v0.1.5`; its historical release notes and hardware verification are preserved below.**
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
-compositors. The `0.1.0-beta.3` release candidate builds on public beta.2
+compositors. The `0.1.0-beta.3` release builds on public beta.2
 (`113b824`) and updates the bundled Core from `v0.1.5` to stable `v0.1.6`; it
 keeps all beta.2 features and fixes and adds no new application features. It
 retains the W6.4.1 Hyprland visibility corrections and the settings-window UX
@@ -43,13 +43,13 @@ unchanged.
   provenance). Clean install, update from public beta.2 with settings preserved
   (settings, quote cache and compositor configurations) and the subsequent
   uninstall were verified in isolated temporary directories.
-- **No physical hardware verification or 4K CPU/DRM measurement has been
-  performed for beta.3/Core `v0.1.6`.** The public beta.2 hardware verification
-  (Omarchy/Hyprland eDP-1 at 125% and 187.5%, all five scenes, tray/settings,
-  pause/resume, clean quit, isolated beta.1->beta.2 update and supplementary
-  nested 175% first frame) is historical Core `v0.1.5` evidence and does not
-  qualify beta.3; Sway, Niri, 4K and physical 175% were not hardware-verified
-  for beta.2 or beta.3. No beta.3 public archive or tag has been published.
+- On 29 December 2026, beta.3 (aa9ba4f, Core v0.1.6) passed a live check on
+  Omarchy/Hyprland in an isolated profile on eDP-1 at 1920×1080 and 125%
+  scale. We verified nighttime Landscape (Moscow, BTC/USD 24H), the tray icon,
+  pause, resume, clean exit and restoration of the previous wallpaper.
+  Uninstall preserved settings and the quote cache. The beta.3 hardware check
+  did not cover Sway, Niri, 175% scaling or 4K. No 4K CPU/DRM measurements
+  were taken.
 
 ## Historical beta.2 changes (Core v0.1.5)
 
@@ -162,15 +162,8 @@ files. Settings, cache and foreign files survive update and uninstall.
 
 See [COMPATIBILITY.md](COMPATIBILITY.md) and
 [COMPATIBILITY.ru.md](COMPATIBILITY.ru.md) for the full matrix. The beta.3
-release candidate adds no new application features over beta.2 and keeps the
-same binary kit requirements. Physical hardware verification of beta.3/Core
-`v0.1.6` has not been performed; the public beta.2 hardware verification on
-Omarchy/Hyprland eDP-1 at 125% and 187.5% (all five scenes, tray/settings,
-pause/resume, clean quit, isolated beta.1->beta.2 update and supplementary
-nested 175% first frame) remains historical Core `v0.1.5` evidence and does not
-qualify beta.3. Sway, Niri, 4K and physical 175% were not hardware-verified for
-beta.2 or beta.3. The historical beta.1 matrix and W6.5 basis below are Core
-`v0.1.3` evidence.
+release keeps the same binary requirements as beta.2. The historical
+beta.1 matrix and W6.5 results below apply to Core `v0.1.3`.
 
 ### Historical beta.1 support matrix (Core v0.1.3; historical evidence, not beta.2 or beta.3 qualification)
 
@@ -252,7 +245,8 @@ Niri and 4K were not hardware-verified for beta.2.
 
 ## Known limitations
 
-- The `0.1.0-beta.3` release candidate (Core `v0.1.6`) has isolated checks only; no physical hardware verification or 4K CPU/DRM measurement has been performed. Public beta.2 hardware verification (Core `v0.1.5`) remains historical and does not qualify beta.3/Core `v0.1.6`; beta.2 archives remain unchanged and no beta.3 public archive or tag has been published.
+- The beta.3 hardware check did not cover Sway, Niri, 175% scaling or 4K. No
+  4K CPU/DRM measurements were taken.
 - Public beta.2 `0.1.0-beta.2` hardware verification (Core `v0.1.5`) covers Omarchy/Hyprland on laptop
   eDP-1 1920×1080 at 125% and 187.5% with all five scenes, a real quote, tray,
   settings, pause/resume, clean quit and wallpaper return, plus an

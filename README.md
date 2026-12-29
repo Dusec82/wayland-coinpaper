@@ -2,16 +2,16 @@
 
 [По-русски](README.ru.md) · Design and milestones (PLAN.md, in repository) · [Quick start](QUICKSTART.md) · [Compatibility](COMPATIBILITY.md) · [Changelog](CHANGELOG.md) · [Release notes](RELEASE_NOTES.md)
 
-**Release candidate `0.1.0-beta.3` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). The public beta.2 tag `v0.1.0-beta.2` (`113b824`) remains unchanged on Core `v0.1.5` with its historical hardware verification below.**
+**Release `0.1.0-beta.3` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). The public beta.2 tag `v0.1.0-beta.2` (`113b824`) remains unchanged on Core `v0.1.5` with its historical hardware verification below.**
 
-Live wallpapers for Hyprland, Sway and Niri. The `0.1.0-beta.3` release candidate
+Live wallpapers for Hyprland, Sway and Niri. The `0.1.0-beta.3` release
 builds on public beta.2 (`113b824`) and updates the bundled Core from `v0.1.5`
 to `v0.1.6`; it keeps all beta.2 features and fixes and adds no new application
 features. It retains the W6.4.1 Hyprland visibility fixes and the settings-window
 fix `5249824`. The public beta.2 release, its hardware verification and the
 earlier alpha/beta.1/beta.2 archives remain unchanged.
 
-## 0.1.0-beta.3 release candidate
+## 0.1.0-beta.3 release
 
 - **Version:** `0.1.0-beta.3` in the package and installation kit; the archive is
   `coinpaper-wayland-install-0.1.0-beta.3.zip` with a separate `.sha256` and
@@ -35,10 +35,14 @@ earlier alpha/beta.1/beta.2 archives remain unchanged.
   (170 tests). The beta.3 installation kit is deterministic and passes
   `check-release-kit.py`; clean install, update from public beta.2 with settings
   preserved and subsequent uninstall were verified in isolated temporary
-  directories. **No physical hardware verification or 4K CPU/DRM measurement
-  has been performed for beta.3/Core `v0.1.6`.** The public beta.2 hardware
-  verification below is historical Core `v0.1.5` evidence and does not qualify
-  beta.3; Sway, Niri and 4K were not hardware-verified for beta.2 or beta.3.
+  directories.
+- On 29 December 2026, beta.3 (aa9ba4f, Core v0.1.6) passed a live check on
+  Omarchy/Hyprland in an isolated profile on eDP-1 at 1920×1080 and 125%
+  scale. We verified nighttime Landscape (Moscow, BTC/USD 24H), the tray icon,
+  pause, resume, clean exit and restoration of the previous wallpaper.
+  Uninstall preserved settings and the quote cache. The beta.3 hardware check
+  did not cover Sway, Niri, 175% scaling or 4K. No 4K CPU/DRM measurements
+  were taken.
 
 Release artifacts are built in a separate ignored directory:
 
@@ -677,7 +681,7 @@ Separate W6.5 stands are built with `python3 tools/build-w6.5-kits.py`:
 - `dist/coinpaper-wayland-w6.5-niri-kit.zip`;
 - `dist/coinpaper-wayland-w6.5-kits.sha256`.
 
-They use the current Core `v0.1.6` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.6`. The published beta.2 hardware verification (Core `v0.1.5`) covered Omarchy/Hyprland on eDP-1 at 125% and 187.5%; no Sway, Niri or 4K beta.2 hardware runs were performed, and no Core `v0.1.6` hardware verification has been performed yet. W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
+They use the current Core `v0.1.6` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.6`. The published beta.2 hardware verification (Core `v0.1.5`) covered Omarchy/Hyprland on eDP-1 at 125% and 187.5%; no Sway, Niri or 4K beta.2 hardware runs were performed. W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
 
 ### Historical W3 kits (Core v0.1.0)
 

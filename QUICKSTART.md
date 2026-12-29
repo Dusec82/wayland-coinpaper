@@ -1,11 +1,11 @@
 # Coinpaper Wayland quick start
 
-**Release candidate `0.1.0-beta.3` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). The public beta.2 tag `v0.1.0-beta.2` (`113b824`) remains unchanged on Core `v0.1.5`; its historical verification is preserved below.**
+**Release `0.1.0-beta.3` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). The public beta.2 tag `v0.1.0-beta.2` (`113b824`) remains unchanged on Core `v0.1.5`; its historical verification is preserved below.**
 
-This is a short guide for the `0.1.0-beta.3` release candidate: see
+This is a short guide for the `0.1.0-beta.3` release: see
 [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 
-The `0.1.0-beta.3` candidate bundles stable Core `v0.1.6`
+The `0.1.0-beta.3` release bundles stable Core `v0.1.6`
 (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`); public beta.2 (`113b824`) remains
 on Core `v0.1.5`. Beta.3 builds on public
 beta.2, keeps all beta.2 features and fixes, adds no new application features,
@@ -13,19 +13,21 @@ and has passed isolated software/kit checks: Core provenance/export for all 27
 files, unchanged W3 `v0.1.0`, all five scene switches, pause/resume, pause color
 snap, crisp Aurora regression, a moonlit-night Landscape probe, deterministic
 kit build/verification, clean install, update from public beta.2 with settings
-preserved and uninstall. **No physical hardware verification or 4K CPU/DRM
-measurement has been performed for beta.3/Core `v0.1.6`.** The public beta.2
-hardware verification below is historical Core `v0.1.5` evidence and does not
-qualify beta.3.
+preserved and uninstall.
+
+On 29 December 2026, beta.3 (aa9ba4f, Core v0.1.6) passed a live check on
+Omarchy/Hyprland in an isolated profile on eDP-1 at 1920×1080 and 125% scale.
+We verified nighttime Landscape (Moscow, BTC/USD 24H), the tray icon, pause,
+resume, clean exit and restoration of the previous wallpaper. Uninstall
+preserved settings and the quote cache.
 
 ## Requirements and beta.1-approved scope
 
 - Linux `x86_64` with a Wayland compositor. Approved beta.1 scope: Omarchy /
   Arch Linux is the primary environment, Hyprland the primary compositor, Sway
   preliminary and Niri experimental. Fedora 45 and openSUSE Tumbleweed are
-  deferred until separate checks. Beta.3 adds no new features; its physical
-  hardware qualification is still pending, and historical Sway/Niri evidence is
-  not beta.2 or beta.3 hardware qualification.
+  deferred until separate checks. The beta.3 hardware check covered
+  Hyprland on one laptop display.
 - **Qt ABI symbol:** the system `libQt6Core.so.6` must provide the versioned
   symbol `Qt_6.12` (Qt 6.12 ABI); the system Layer Shell Qt library
   (`libLayerShellQtInterface.so.6`) must also be present. The installer
@@ -37,7 +39,7 @@ qualify beta.3.
 - No root, system package modification or network connection is required for
   installation, update or uninstallation.
 
-The beta.3 candidate bundles stable Core `v0.1.6`
+The beta.3 release bundles stable Core `v0.1.6`
 (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). Relative to public beta.2 (Core
 `v0.1.5`), it includes the Core 0.1.6 Landscape night-scene updates and Sky
 moon/cloud interaction: only `Landscape.js`, `Sky.js` and `scripts/quotes.py`
@@ -225,9 +227,9 @@ installation or user data manually.
   Coinpaper Live/Omarchy or another `bottom`/`top`/`overlay` wallpaper service
   may overlap if run together; Coinpaper does not stop or reconfigure foreign
   services.
-- Hardware verification of the `0.1.0-beta.3` candidate (Core `v0.1.6`) has
-  not been performed, and no new 4K CPU/DRM measurement is available for Core
-  `v0.1.6`. Public beta.2 hardware verification (Core `v0.1.5`) covered
+- The beta.3 hardware check did not cover Sway, Niri, 175% scaling or 4K. No
+  4K CPU/DRM measurements were taken.
+  Public beta.2 hardware verification (Core `v0.1.5`) covered
   Omarchy/Hyprland on laptop eDP-1 1920×1080 at 125% and 187.5% with a real
   BTC/USD 24H quote, all five scenes, tray/settings, pause/resume, clean quit and
   wallpaper return, plus an isolated-profile update from public beta.1.
@@ -241,15 +243,14 @@ installation or user data manually.
   M2/M3 and earlier physical runs cover narrower scopes and do not qualify
   beta.2 or beta.3. The beta.2 physical check used eDP-1 at 125% and 187.5% and
   did not verify real login/reboot autostart, dual-monitor reconnect/sleep or
-  long soak; beta.3/Core 0.1.6 has had no physical hardware check yet.
+  long soak.
 - Core 0.1.5 removed the EdgeFade Canvas overhead measured in 0.1.4, but no new
   hardware 4K CPU/DRM measurement for 0.1.5 or 0.1.6 is available. The
   supplementary beta.2 nested Hyprland 175% first-frame check (1344×756) showed
   crisp edges and halo; the repeat scale-transition trial was invalid and is
   not counted, and physical 175% was not verified for beta.2 or beta.3.
   Public beta.1/beta.2 artifacts and historical R2/R3/W6.5 hardware evidence
-  remain on Core `v0.1.3`/`v0.1.5` as applicable; beta.3/Core `v0.1.6` has had
-  no physical hardware check yet.
+  remain on Core `v0.1.3`/`v0.1.5` as applicable.
 - Sway is preliminary for historical beta.1 evidence: nested runtime only; no
   physical DRM/hotplug/sleep, tray, real login autostart or automatic layer
   visibility. Neither beta.2 nor beta.3 has Sway hardware verification.
