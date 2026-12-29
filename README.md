@@ -46,7 +46,11 @@ the earlier alpha/beta archives remain unchanged.
   launchers in Hyprland, Sway and Niri. Launching it runs `open-settings`: when
   Coinpaper Wayland is stopped it starts the wallpaper and opens settings;
   when an instance is already running it opens that instance's settings
-  without starting a second process. Autostart at login still runs `run`
+  without starting a second process. `Exec` invokes `/usr/bin/env` with the
+  absolute launcher path escaped per Desktop Entry string/Exec rules (spaces,
+  `%`, `$`, quotes and backslashes are supported without shell
+  interpretation); desktop files created by earlier 2623f75 installations are
+  recognized during update and removal. Autostart at login still runs `run`
   without opening settings, and existing CLI commands keep their behavior.
   Update replaces the owned desktop/icon files and uninstall removes only
   unchanged files owned by the application; user-modified or foreign files

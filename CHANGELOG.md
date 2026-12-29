@@ -29,9 +29,13 @@ and earlier beta/alpha archives remain unchanged.
   Launching it starts the wallpaper and opens settings when stopped, or opens
   the existing instance's settings without starting a second process; autostart
   still runs `run` without settings and existing CLI commands keep their
-  behavior. Installer updates and uninstalls owned files atomically, preserves
-  modified/foreign files and supports optional user icon installation when a
-  brand SVG is packaged.
+  behavior. `Exec` uses `/usr/bin/env` and two-layer Desktop Entry
+  string/Exec escaping for the absolute launcher path, supporting spaces,
+  `%`, `$`, quotes and backslashes without shell interpretation; legacy
+  desktop files from 2623f75 are recognized during update/uninstall. Installer
+  updates and uninstalls owned files atomically, preserves modified/foreign
+  files and supports optional user icon installation when a brand SVG is
+  packaged.
 - Fixed late tray appearance when `StatusNotifierWatcher` becomes available
   after startup using an event-driven DBus watcher with bounded backoff; no
   duplicate icons are created, `--no-tray` keeps tray polling disabled and

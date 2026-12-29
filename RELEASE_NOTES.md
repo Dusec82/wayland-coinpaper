@@ -37,8 +37,12 @@ alpha/beta archives remain unchanged.
   `open-settings`. Launching starts wallpaper and settings when stopped, or
   opens the existing instance's settings without a second process; autostart
   still runs `run` without opening settings, and existing CLI commands keep
-  their behavior. Update/uninstall manage owned desktop and optional icon files
-  atomically and preserve modified/foreign files.
+  their behavior. `Exec` uses `/usr/bin/env` with two-layer Desktop Entry
+  string/Exec escaping for the absolute launcher path, supporting spaces, `%`,
+  `$`, quotes and backslashes without shell interpretation; desktop files from
+  2623f75 installations are recognized during update/uninstall. Update/uninstall
+  manage owned desktop and optional icon files atomically and preserve
+  modified/foreign files.
 - Fixed late tray appearance with an event-driven StatusNotifierWatcher watch
   and bounded retry backoff, keeping `--no-tray`/tray-less behavior safe and
   avoiding duplicate icons. Fixed autostart bytecode leaks by adding `-B` to

@@ -401,9 +401,29 @@ def _wrapper_script(python: Path) -> str:
 
 
 _DESKTOP_EXEC_SAFE = re.compile(r"[A-Za-z0-9_./:@+\-]+\Z")
+_DESKTOP_ENV = "/usr/bin/env"
 
 
 def _desktop_exec_argument(value: str) -> str:
+    percent = value.replace("%", "%%")
+    if _DESKTOP_EXEC_SAFE.fullmatch(value):
+        return percent
+    exec_quoted = (
+        '"'
+        + percent.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("`", "\\`")
+        .replace("$", "\\$")
+        + '"'
+    )
+    # The Desktop Entry string-value escape layer runs before the Exec
+    # quoting rules, so every backslash in the quoted form is doubled once
+    # more for the file value.
+    return exec_quoted.replace("\\", "\\\\")
+
+
+def _desktop_exec_argument_legacy(value: str) -> str:
+    """Exec argument encoding used before the W7.3.1 path fix (2623f75)."""
     escaped = value.replace("%", "%%")
     if _DESKTOP_EXEC_SAFE.fullmatch(value):
         return escaped
@@ -416,7 +436,9 @@ def _desktop_exec_argument(value: str) -> str:
     return '"' + quoted + '"'
 
 
-def _desktop_file_bytes(template: bytes, launcher: Path) -> bytes:
+def _desktop_file_bytes_with_exec(
+    template: bytes, exec_value: str
+) -> bytes:
     try:
         text = template.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -424,11 +446,7 @@ def _desktop_file_bytes(template: bytes, launcher: Path) -> bytes:
             "desktop template is not valid UTF-8"
         ) from error
     lines = text.splitlines(keepends=True)
-    replacement = (
-        "Exec="
-        + _desktop_exec_argument(str(launcher))
-        + " open-settings"
-    )
+    replacement = "Exec=" + exec_value
     replaced = 0
     for index, line in enumerate(lines):
         if not line.startswith("Exec="):
@@ -446,6 +464,23 @@ def _desktop_file_bytes(template: bytes, launcher: Path) -> bytes:
             "desktop template must contain exactly one Exec= line"
         )
     return "".join(lines).encode("utf-8")
+
+
+def _desktop_file_bytes(template: bytes, launcher: Path) -> bytes:
+    return _desktop_file_bytes_with_exec(
+        template,
+        f"{_DESKTOP_ENV} {_desktop_exec_argument(str(launcher))} "
+        "open-settings",
+    )
+
+
+def _desktop_file_bytes_legacy(
+    template: bytes, launcher: Path
+) -> bytes:
+    return _desktop_file_bytes_with_exec(
+        template,
+        f"{_desktop_exec_argument_legacy(str(launcher))} open-settings",
+    )
 
 
 def _metadata_bytes(
@@ -1170,6 +1205,7 @@ def _managed_external_files(
     env: Mapping[str, str],
     *,
     tolerate_missing: bool = False,
+    legacy_desktop: bool = False,
 ) -> dict[Path, tuple[bytes, int]]:
     paths = {entry["path"] for entry in manifest["files"]}
     result: dict[Path, tuple[bytes, int]] = {}
@@ -1190,8 +1226,13 @@ def _managed_external_files(
     if DESKTOP_NAME in paths:
         template = read_optional(DESKTOP_NAME, "desktop template")
         if template is not None:
+            desktop_content = (
+                _desktop_file_bytes_legacy(template, launcher)
+                if legacy_desktop
+                else _desktop_file_bytes(template, launcher)
+            )
             result[desktop_path(env)] = (
-                _desktop_file_bytes(template, launcher),
+                desktop_content,
                 0o644,
             )
     if ICON_KIT_PATH in paths:
@@ -1220,8 +1261,7 @@ def _check_new_external_targets(
 
 def _external_existing_state(
     path: Path,
-    expected_data: bytes,
-    expected_mode: int,
+    expected_candidates: Sequence[tuple[bytes, int]],
     label: str,
 ) -> tuple[bytes, int, tuple[int, int, int, int]] | None:
     try:
@@ -1236,24 +1276,22 @@ def _external_existing_state(
         raise InstallError(
             f"refusing to replace non-regular {label}: {path}"
         )
-    if stat.S_IMODE(info.st_mode) != expected_mode:
-        raise InstallError(
-            f"refusing to replace modified or foreign {label}: {path}"
-        )
     data = _read_regular_or_install_error(path, f"{label} {path}")
-    if data != expected_data:
-        raise InstallError(
-            f"refusing to replace modified or foreign {label}: {path}"
-        )
-    return (
-        data,
-        expected_mode,
-        (
-            info.st_dev,
-            info.st_ino,
-            stat.S_IFMT(info.st_mode),
-            stat.S_IMODE(info.st_mode),
-        ),
+    current_mode = stat.S_IMODE(info.st_mode)
+    for expected_data, expected_mode in expected_candidates:
+        if data == expected_data and current_mode == expected_mode:
+            return (
+                data,
+                current_mode,
+                (
+                    info.st_dev,
+                    info.st_ino,
+                    stat.S_IFMT(info.st_mode),
+                    stat.S_IMODE(info.st_mode),
+                ),
+            )
+    raise InstallError(
+        f"refusing to replace modified or foreign {label}: {path}"
     )
 
 
@@ -1405,6 +1443,7 @@ def _replace_external_atomic(
 def _plan_external_update(
     old_external: Mapping[Path, tuple[bytes, int]],
     new_external: Mapping[Path, tuple[bytes, int]],
+    legacy_external: Mapping[Path, tuple[bytes, int]] | None = None,
 ) -> list[
     tuple[
         Path,
@@ -1416,11 +1455,19 @@ def _plan_external_update(
         Path, tuple[bytes, int, tuple[int, int, int, int]] | None
     ] = {}
     for path, (data, mode) in old_external.items():
+        candidates = [(data, mode)]
+        legacy = (
+            legacy_external.get(path)
+            if legacy_external is not None
+            else None
+        )
+        if legacy is not None and legacy != (data, mode):
+            candidates.append(legacy)
         _check_existing_components(
             path.parent, "desktop integration directory"
         )
         old_states[path] = _external_existing_state(
-            path, data, mode, "desktop integration file"
+            path, candidates, "desktop integration file"
         )
     for path in new_external:
         _check_existing_components(
@@ -1666,7 +1713,8 @@ def _remove_external_created(
 
 
 def _remove_external_owned_file(
-    path: Path, expected_data: bytes, expected_mode: int
+    path: Path,
+    expected_candidates: Sequence[tuple[bytes, int]],
 ) -> str:
     try:
         info = os.lstat(path)
@@ -1681,7 +1729,11 @@ def _remove_external_owned_file(
     data = _read_regular_or_install_error(
         path, f"desktop integration file {path}"
     )
-    if stat.S_IMODE(info.st_mode) != expected_mode or data != expected_data:
+    current_mode = stat.S_IMODE(info.st_mode)
+    if not any(
+        data == expected_data and current_mode == expected_mode
+        for expected_data, expected_mode in expected_candidates
+    ):
         return "preserved"
     try:
         os.unlink(path)
@@ -1918,11 +1970,18 @@ def _update_kit_locked(
     old_external = _managed_external_files(
         target_dir, existing["manifest"], launcher, values
     )
+    old_external_legacy = _managed_external_files(
+        target_dir,
+        existing["manifest"],
+        launcher,
+        values,
+        legacy_desktop=True,
+    )
     new_external = _managed_external_files(
         root, manifest, launcher, values
     )
     external_plans = _plan_external_update(
-        old_external, new_external
+        old_external, new_external, old_external_legacy
     )
     all_files: set[str] = existing["all_files"]
     all_dirs: set[str] = existing["all_dirs"]
@@ -2701,10 +2760,22 @@ def _uninstall_locked(
         values,
         tolerate_missing=True,
     )
+    legacy_external = _managed_external_files(
+        target_dir,
+        installation["manifest"],
+        launcher,
+        values,
+        tolerate_missing=True,
+        legacy_desktop=True,
+    )
     removed_external: list[Path] = []
     for path, (data, mode) in sorted(expected_external.items()):
+        candidates = [(data, mode)]
+        legacy = legacy_external.get(path)
+        if legacy is not None and legacy != (data, mode):
+            candidates.append(legacy)
         try:
-            state = _remove_external_owned_file(path, data, mode)
+            state = _remove_external_owned_file(path, candidates)
         except InstallError as error:
             raise InstallError(
                 f"cannot remove desktop integration files: {error}"

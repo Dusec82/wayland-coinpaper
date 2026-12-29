@@ -250,11 +250,11 @@ class DesktopIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             exec_line,
-            f'Exec="{launcher}" open-settings',
+            f'Exec=/usr/bin/env "{launcher}" open-settings',
         )
         self.assertEqual(
             shlex.split(exec_line[len("Exec=") :]),
-            [str(launcher), "open-settings"],
+            ["/usr/bin/env", str(launcher), "open-settings"],
         )
         self.assertEqual(
             installer.desktop_path({"HOME": env["HOME"]}),
@@ -306,7 +306,10 @@ class DesktopIntegrationTests(unittest.TestCase):
             if line.startswith("Exec=")
         )
         exec_args = shlex.split(exec_line[len("Exec=") :])
-        self.assertEqual(exec_args, [str(launcher), "open-settings"])
+        self.assertEqual(
+            exec_args,
+            ["/usr/bin/env", str(launcher), "open-settings"],
+        )
 
         stopped_settings = subprocess.run(
             [str(launcher), "settings"],
@@ -643,6 +646,128 @@ class DesktopIntegrationTests(unittest.TestCase):
             ),
             {desktop: (desktop_before[desktop][0], 0o644)},
         )
+
+    def test_gio_launch_handles_special_launcher_paths_without_shell(
+        self,
+    ) -> None:
+        gio = shutil.which("gio")
+        if gio is None:
+            self.skipTest("gio launch is unavailable")
+        base = self.root / "desktop-gio-launch"
+        base.mkdir()
+        desktop_dir = base / "desktop"
+        desktop_dir.mkdir()
+        template = (self.kit / DESKTOP_NAME).read_bytes()
+        stub = (
+            "#!/bin/sh\n"
+            "{\n"
+            "  printf '%s\\n' \"$0\"\n"
+            "  printf 'ARG:%s\\n' \"$@\"\n"
+            "} > \"$COINPAPER_STUB_OUT\"\n"
+            "exit 0\n"
+        )
+        cases = (
+            ("normal", "normal"),
+            ("with space", "with space"),
+            ("percent", "50%"),
+            ("dollar", "foo$bar"),
+            ("quote", 'foo"bar'),
+            ("backslash", "foo\\bar"),
+            ("backtick", "foo`bar"),
+            ("combined", 'a $%"`\\ b'),
+        )
+        for index, (label, component) in enumerate(cases):
+            with self.subTest(case=label):
+                case = base / f"case-{index}"
+                launcher_dir = case / component / "bin"
+                launcher_dir.mkdir(parents=True)
+                launcher = launcher_dir / "coinpaper-wayland"
+                launcher.write_text(stub, encoding="utf-8")
+                os.chmod(launcher, 0o755)
+                desktop = desktop_dir / f"case-{index}.desktop"
+                desktop.write_bytes(
+                    installer._desktop_file_bytes(template, launcher)
+                )
+                self.validate_desktop(desktop)
+                output = case / "stub.out"
+                runtime = case / "run"
+                runtime.mkdir(mode=0o700)
+                env = os.environ.copy()
+                env.update(
+                    {
+                        "COINPAPER_STUB_OUT": str(output),
+                        "XDG_RUNTIME_DIR": str(runtime),
+                        "bar": "shell-expansion-must-not-happen",
+                    }
+                )
+                result = subprocess.run(
+                    [gio, "launch", str(desktop)],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(
+                    result.returncode,
+                    0,
+                    result.stdout + result.stderr,
+                )
+                deadline = time.monotonic() + 5.0
+                while not output.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(
+                    output.exists(),
+                    f"stub was not executed for {label!r}",
+                )
+                self.assertEqual(
+                    output.read_text(encoding="utf-8").splitlines(),
+                    [str(launcher), "ARG:open-settings"],
+                )
+
+    def test_update_and_uninstall_accept_legacy_desktop_encoding(
+        self,
+    ) -> None:
+        base = self.root / "desktop-legacy"
+        base.mkdir()
+        env = self.base_env(base)
+        self.install(self.kit, env)
+        desktop = installer.desktop_path(env)
+        launcher = installer.launcher_path(env)
+        install_dir = installer.install_dir(env)
+        template = (install_dir / DESKTOP_NAME).read_bytes()
+        current = installer._desktop_file_bytes(template, launcher)
+        legacy = installer._desktop_file_bytes_legacy(template, launcher)
+        self.assertNotEqual(legacy, current)
+        self.assertNotIn(b"/usr/bin/env", legacy)
+        self.assertIn(b"/usr/bin/env", current)
+
+        desktop.write_bytes(legacy)
+        os.chmod(desktop, 0o644)
+        messages = self.update(self.kit, env)
+        self.assertIn(f"Desktop entry {desktop}", messages)
+        self.assertEqual(desktop.read_bytes(), current)
+        self.validate_desktop(desktop)
+
+        desktop.write_bytes(legacy)
+        os.chmod(desktop, 0o644)
+        removed: list[str] = []
+        installer.uninstall_kit(env=env, output=removed.append)
+        self.assertFalse(desktop.exists())
+        self.assertFalse(install_dir.exists())
+        self.assertIn(f"Removed desktop entry {desktop}", removed)
+
+        legacy_modified_base = self.root / "desktop-legacy-modified"
+        legacy_modified_base.mkdir()
+        legacy_env = self.base_env(legacy_modified_base)
+        self.install(self.kit, legacy_env)
+        legacy_desktop = installer.desktop_path(legacy_env)
+        modified = legacy + b"# user edit\n"
+        legacy_desktop.write_bytes(modified)
+        os.chmod(legacy_desktop, 0o644)
+        with self.assertRaises(installer.InstallError):
+            self.update(self.kit, legacy_env)
+        self.assertTrue(legacy_desktop.exists())
+        self.assertEqual(legacy_desktop.read_bytes(), modified)
 
 
 if __name__ == "__main__":
