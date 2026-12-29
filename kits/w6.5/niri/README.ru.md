@@ -12,10 +12,10 @@ Coinpaper Wayland на том же экране.
 - `run-live-check.sh` — запуск стенда;
 - `coinpaper_wayland/` — движок, адаптер Layer Shell, помощник и `live_check`
   с исправлениями W6.4.1;
-- `core/` — экспорт Core `v0.1.5`
-  (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`) из Git-объектов и
+- `core/` — экспорт Core `v0.1.6`
+  (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`) из Git-объектов и
   `core-manifest.json` (27 файлов);
-- `core.lock` — закрепление Core `v0.1.5` и SHA-256 всех файлов;
+- `core.lock` — закрепление Core `v0.1.6` и SHA-256 всех файлов;
 - `fixtures/btc_24h.json` — детерминированная фикстура;
 - `kit.json`, `manifest.json` — версия/цель/пин Core и SHA-256 всех файлов
   комплекта;
@@ -26,7 +26,7 @@ Coinpaper Wayland на том же экране.
 При запуске `live_check` проверяет `kit.json` (`kit_version: w6.5-live-1`,
 цель, версия Core, SHA-256 `engine.py` и фикстуры), `manifest.json` (точный
 состав, режимы, размеры и SHA-256 всех файлов), `core.lock` и
-`core/core-manifest.json` (тег/коммит `v0.1.5`, состав и SHA-256 27 файлов).
+`core/core-manifest.json` (тег/коммит `v0.1.6`, состав и SHA-256 27 файлов).
 При любом расхождении проверка прекращается до создания поверхностей.
 Соответствие экспортированного Core Git-объектам проверяется при сборке и
 отдельным проверщиком с доступом к репозиторию Core (`export_core` сверяет

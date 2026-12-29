@@ -1,6 +1,6 @@
 # Coinpaper Wayland 0.1.0-beta.2
 
-**Coinpaper Wayland `0.1.0-beta.2` is built on stable Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). The public `0.1.0-beta.1` release (`09a7d1d`) remains unchanged on Core `v0.1.3`.**
+**Published beta.2 tag `v0.1.0-beta.2` (`113b824`) ships with Core `v0.1.5`; its release notes and hardware verification below remain on Core `v0.1.5`. The current `integration/core-0.1.6` branch keeps version `0.1.0-beta.2` and integrates stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`); no new public release, archive or Core 0.1.6 hardware verification exists yet.**
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
 compositors. The `0.1.0-beta.2` release builds on public beta.1 (`09a7d1d`)
@@ -9,6 +9,28 @@ application features. It retains the W6.4.1 Hyprland visibility corrections and
 the settings-window UX fix from commit `5249824`. The earlier `0.1.0-alpha.1`
 (`9f70608`, Core `v0.1.2`), `0.1.0-alpha.2` (Core `v0.1.3`) and public
 `0.1.0-beta.1` archives remain unchanged.
+
+## Unreleased Core 0.1.6 integration (version remains 0.1.0-beta.2)
+
+The local `integration/core-0.1.6` branch pins stable Core `v0.1.6`
+(`155ed0278b6289bfc83183378c2a1c4f5e9f75db`) while keeping application version
+`0.1.0-beta.2`; the published beta.2 release and its hardware verification below
+remain on Core `v0.1.5`. `core.lock` records all 27 runtime files with Git mode,
+size and SHA-256; relative to `v0.1.5` only `Landscape.js`, `Sky.js` and
+`scripts/quotes.py` changed (`User-Agent: Coinpaper-Core/0.1.6`), while the
+runtime list, both shader binaries, QML files, public interfaces and
+license/attribution files are unchanged. Core 0.1.6 improves the Landscape night
+scene: moonlit rock faces stand out against distant slopes and mist; twilight
+contrast follows the balance of sunlight and moonlight; clouds softly dim the
+covered part of the Moon. Aurora, Blueprint, Terminal and Zen are unchanged.
+
+Isolated checks cover Core provenance/export for all 27 files, the changed
+Landscape/Sky runtime and User-Agent, engine loading, all five scenes,
+pause/resume, pause color snap and Aurora's crisp-fill regression; W3
+compatibility remains pinned to `v0.1.0`. CI references, tests, W6.5 kit docs,
+PLAN, THIRD_PARTY_NOTICES and bilingual documentation are updated for `v0.1.6`.
+No physical hardware checks, 4K CPU/DRM measurement, new archive or publication
+was produced for Core `v0.1.6`.
 
 ## What changed in 0.1.0-beta.2
 
@@ -32,7 +54,7 @@ the settings-window UX fix from commit `5249824`. The earlier `0.1.0-alpha.1`
   documentation are updated for Core 0.1.5 and beta.2, with explicit separation
   between beta.2 verification and historical beta.1 hardware evidence.
 
-## Verification of 0.1.0-beta.2 (Core v0.1.5)
+## Public release verification of 0.1.0-beta.2 (Core v0.1.5)
 
 - Core provenance/export for all 27 runtime files, four license/attribution
   files, annotated tag/full commit verification, W3 `v0.1.0` compatibility and
@@ -211,7 +233,8 @@ Niri and 4K were not hardware-verified for beta.2.
 
 ## Known limitations
 
-- Hardware verification of `0.1.0-beta.2` covers Omarchy/Hyprland on laptop
+- The unreleased Core `v0.1.6` integration has isolated checks only; the public beta.2 hardware verification applies to Core `v0.1.5` and does not qualify Core `v0.1.6`. No new archive or publication was produced, and the application version remains `0.1.0-beta.2`.
+- Public beta.2 `0.1.0-beta.2` hardware verification (Core `v0.1.5`) covers Omarchy/Hyprland on laptop
   eDP-1 1920×1080 at 125% and 187.5% with all five scenes, a real quote, tray,
   settings, pause/resume, clean quit and wallpaper return, plus an
   isolated-profile update from public beta.1. Physical 175% was not verified

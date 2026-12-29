@@ -2,6 +2,48 @@
 
 Each release lists its bundled Core version.
 
+## Unreleased - Core v0.1.6 integration (version remains 0.1.0-beta.2)
+
+The local `integration/core-0.1.6` branch pins stable Coinpaper Core `v0.1.6`
+(`155ed0278b6289bfc83183378c2a1c4f5e9f75db`) while the published
+`0.1.0-beta.2` release remains on Core `v0.1.5`. `core.lock` records all 27
+runtime files with Git mode, size and SHA-256; relative to `v0.1.5` only
+`Landscape.js`, `Sky.js` and `scripts/quotes.py` changed (`User-Agent:
+Coinpaper-Core/0.1.6`), and `runtime.txt`, both shader binaries, QML files,
+public interfaces and license/attribution files are unchanged.
+
+### Changed
+
+- Core 0.1.6 improves the Landscape night scene: moonlit rock faces stand out
+  against distant slopes and mist, twilight contrast follows the balance of
+  sunlight and moonlight, and clouds softly dim the covered part of the Moon.
+  Aurora, Blueprint, Terminal and Zen are unchanged.
+- CI checkout references, `THIRD_PARTY_NOTICES.md`, `PLAN.md`/`PLAN.ru.md`,
+  W6.5 kit documentation, Core pin checks, tests and bilingual documentation
+  were updated for `v0.1.6`. W3 compatibility remains pinned to `v0.1.0`; the
+  application version remains `0.1.0-beta.2` and no new release, archive or
+  publication was produced.
+
+### Verified
+
+- Core v0.1.6 annotated tag and commit verified against Git objects;
+  `core.lock` covers all 27 runtime files, four license/attribution files, the
+  unchanged W3 `v0.1.0` compatibility pin and lazy `check_core` isolation.
+- Targeted isolated checks cover the changed Landscape/`Sky` runtime, the
+  `Coinpaper-Core/0.1.6` User-Agent, engine loading, all five scenes,
+  pause/resume, pause color snap and Aurora's crisp-fill regression.
+
+### Limitations
+
+- The Core `v0.1.6` integration has isolated checks only: no physical hardware
+  verification or 4K CPU/DRM measurement was performed. The public beta.2
+  hardware verification (Core `v0.1.5`, Omarchy/Hyprland eDP-1 at 125% and
+  187.5%, including all five scenes, tray/settings, pause/resume, clean quit,
+  isolated beta.1->beta.2 update and supplementary nested 175% first frame)
+  remains historical evidence for Core `v0.1.5` and does not qualify Core
+  `v0.1.6`. Historical beta.2 limitations remain unchanged for the beta.2
+  release.
+
 ## 0.1.0-beta.2 - 2026-12-29
 
 Second public beta release of Coinpaper Wayland, built on stable Coinpaper

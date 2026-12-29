@@ -1,5 +1,7 @@
 # Coinpaper Wayland quick start
 
+**Published beta.2 tag `v0.1.0-beta.2` (`113b824`) ships with Core `v0.1.5`; the current `integration/core-0.1.6` branch keeps version `0.1.0-beta.2` and integrates stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`) for isolated testing only. Its Landscape/Sky and User-Agent changes are not hardware-verified, no new archive has been built, and public beta.2 artifacts remain on Core `v0.1.5`.**
+
 This is a short guide for the `0.1.0-beta.2` release: see
 [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 
