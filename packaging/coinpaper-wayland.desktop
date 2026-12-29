@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Coinpaper Wayland
+Name[ru]=Coinpaper Wayland
+GenericName=Live Wallpaper
+GenericName[ru]=Живые обои
+Comment=Animated cryptocurrency charts and live USD prices on your desktop
+Comment[ru]=Анимированные графики криптовалют и котировки в долларах на рабочем столе
+Exec=coinpaper-wayland open-settings
+Icon=coinpaper-wayland
+Terminal=false
+Categories=Graphics;
+Keywords=cryptocurrency;bitcoin;quotes;wallpaper;charts;
+Keywords[ru]=криптовалюта;биткоин;котировки;обои;графики;
+StartupNotify=false

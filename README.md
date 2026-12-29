@@ -6,10 +6,11 @@
 
 Live wallpapers for Hyprland, Sway and Niri. The `0.1.0` stable release
 builds on public beta.3 (`084f8b3`) with the same stable Core `v0.1.6`; it
-keeps all beta.3 features and fixes and adds no new application features. It
-retains the W6.4.1 Hyprland visibility fixes and the settings-window fix
-`5249824`. Core, `core.lock`, application behavior and the earlier alpha/beta
-archives remain unchanged.
+keeps all beta.3 features and fixes, adds the XDG application-menu entry and
+fixes late tray availability and autostart bytecode leaks. No new wallpaper
+scenes or Core runtime features were added. It retains the W6.4.1 Hyprland
+visibility fixes and the settings-window fix `5249824`. Core, `core.lock` and
+the earlier alpha/beta archives remain unchanged.
 
 ## 0.1.0 release
 
@@ -37,14 +38,31 @@ archives remain unchanged.
   24.04/26.04, GNOME Workstation, ARM64 and mixed pip PySide6/system
   LayerShellQt setups are not supported by this binary kit. See
   [COMPATIBILITY.md](COMPATIBILITY.md) for evidence boundaries.
+- **Application menu entry:** the kit installs and updates an XDG desktop
+  entry at `$XDG_DATA_HOME/applications/coinpaper-wayland.desktop` (or
+  `~/.local/share/applications/coinpaper-wayland.desktop` when
+  `XDG_DATA_HOME` is unset or relative) with English/Russian descriptions,
+  `Terminal=false` and `Icon=coinpaper-wayland`, compatible with application
+  launchers in Hyprland, Sway and Niri. Launching it runs `open-settings`: when
+  Coinpaper Wayland is stopped it starts the wallpaper and opens settings;
+  when an instance is already running it opens that instance's settings
+  without starting a second process. Autostart at login still runs `run`
+  without opening settings, and existing CLI commands keep their behavior.
+  Update replaces the owned desktop/icon files and uninstall removes only
+  unchanged files owned by the application; user-modified or foreign files
+  are preserved. A dedicated brand SVG icon is not yet packaged in this
+  release, so menus may show their fallback icon until the icon is added.
 - **Verification:** Core provenance/export for all 27 files and unchanged W3
   `v0.1.0` compatibility passed; one full isolated test-suite run of the 0.1.0
   build passed (170 tests, software/offscreen backend). The 0.1.0
   installation kit is deterministic and passes `check-release-kit.py`; clean
   install, update from published beta.3 with settings preserved and subsequent
-  uninstall were verified in isolated temporary directories. **Final 0.1.0
-  hardware verification has not been performed yet and must not be inferred
-  from earlier releases.** The 29 December 2026 beta.3 live check on
+  uninstall were verified in isolated temporary directories. Follow-up isolated
+  targeted tests passed for late tray recovery, legacy autostart blocks,
+  bytecode-free repeated autostart launches, desktop-entry/icon
+  install-update-uninstall and menu relaunch; the full suite was not rerun
+  after those fixes. **Final 0.1.0 hardware verification has not been performed
+  yet and must not be inferred from earlier releases.** The 29 December 2026 beta.3 live check on
   Omarchy/Hyprland (eDP-1 1920×1080, 125%) remains historical beta.3/Core
   `v0.1.6` evidence; it did not cover all five scenes and the settings window
   on beta.3, two monitors, reconnect, sleep, real login autostart, 175%, 4K,

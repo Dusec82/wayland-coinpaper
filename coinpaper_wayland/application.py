@@ -436,7 +436,52 @@ def _client_command(args) -> int:
     return 0 if response.startswith("OK") else 1
 
 
-def _run_primary(args, guard: SingleInstance) -> int:
+def _send_existing_settings(socket_path: Path) -> int | None:
+    try:
+        response = send_command("settings", socket_path=socket_path)
+    except InstanceError:
+        return None
+    print(response)
+    return 0 if response.startswith("OK") else 1
+
+
+def _open_settings_or_run(args) -> int:
+    socket_path = (
+        Path(args.socket)
+        if args.socket is not None
+        else default_socket_path(os.environ)
+    )
+    existing = _send_existing_settings(socket_path)
+    if existing is not None:
+        return existing
+    guard = SingleInstance(socket_path=socket_path)
+    try:
+        acquired = guard.acquire()
+    except InstanceError as error:
+        existing = _send_existing_settings(socket_path)
+        if existing is not None:
+            return existing
+        print(f"application: {error}", file=sys.stderr)
+        return 1
+    if not acquired:
+        existing = _send_existing_settings(socket_path)
+        if existing is not None:
+            return existing
+        print(
+            "application: Coinpaper Wayland is already running but did not "
+            "accept the settings command",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        return _run_primary(args, guard, open_settings=True)
+    finally:
+        guard.release()
+
+
+def _run_primary(
+    args, guard: SingleInstance, *, open_settings: bool = False
+) -> int:
     # Keep verified Core/install trees free of bytecode even for legacy
     # autostart commands or direct invocations without -B.
     sys.dont_write_bytecode = True
@@ -530,6 +575,10 @@ def _run_primary(args, guard: SingleInstance) -> int:
                 )
             except (OSError, ValueError):
                 pass
+        if open_settings:
+            from PySide6.QtCore import QTimer
+
+            QTimer.singleShot(0, runtime.open_settings)
         return application.exec()
     except (CoreExportError, OSError, RuntimeError, SettingsError) as error:
         print(f"application: {error}", file=sys.stderr)
@@ -549,6 +598,7 @@ def main(argv: list[str] | None = None) -> int:
         default="run",
         choices=(
             "run",
+            "open-settings",
             "settings",
             "pause",
             "resume",
@@ -585,6 +635,8 @@ def main(argv: list[str] | None = None) -> int:
         help="disable the system tray icon and use IPC controls only",
     )
     args = parser.parse_args(argv)
+    if args.command == "open-settings":
+        return _open_settings_or_run(args)
     if args.command != "run":
         return _client_command(args)
     guard = SingleInstance(socket_path=args.socket)

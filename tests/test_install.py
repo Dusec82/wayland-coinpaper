@@ -574,6 +574,7 @@ class InstallKitTests(unittest.TestCase):
                 self.assertFalse(status["tray_enabled"])
                 self.assertTrue(status["screens"])
                 self.assertEqual(status["language"], "ru")
+                self.assertFalse(status["settings_window_visible"])
                 quit_result = subprocess.run(
                     [str(launcher), "quit"],
                     cwd=base / "home",

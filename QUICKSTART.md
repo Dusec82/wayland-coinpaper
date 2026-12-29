@@ -156,6 +156,32 @@ appears when a StatusNotifierItem watcher is available; `--no-tray` disables
 it. Autostart is off by default and can be enabled in the settings window only
 for the detected compositor.
 
+## Launch from the applications menu
+
+The installer also creates and updates the XDG desktop entry
+`$XDG_DATA_HOME/applications/coinpaper-wayland.desktop` (falling back to
+`~/.local/share/applications/coinpaper-wayland.desktop` when `XDG_DATA_HOME` is
+unset or relative). It has the localized name, description and comments in
+English/Russian, uses `Terminal=false`, references `Icon=coinpaper-wayland`
+and is read by the application launchers used in Hyprland, Sway and Niri.
+
+- If Coinpaper Wayland is stopped, launching the entry starts the wallpaper
+  and opens the settings window.
+- If it is already running, launching the entry opens the settings window of
+  the existing instance without starting a second process.
+- The equivalent CLI command is `coinpaper-wayland open-settings`. Existing
+  commands (`run`, `settings`, `status`, `pause`, `resume`, `quit` and others)
+  keep their previous behavior.
+- Autostart at login is unchanged: it still starts `run` without opening
+  settings.
+
+The desktop file is installed in the user XDG data directory and is updated
+automatically by `install.sh --update`. Uninstall removes only unchanged
+desktop/icon files owned by Coinpaper Wayland; user-modified or foreign files
+are preserved and reported, together with all user settings and cache. A
+dedicated brand SVG icon is not yet packaged in this release, so launchers
+may show their theme fallback icon until the icon is added.
+
 ## Update
 
 First verify and extract the new kit; this block does not stop or update the

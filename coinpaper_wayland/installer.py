@@ -8,18 +8,21 @@ import errno
 import fcntl
 import json
 import os
+import re
 import shlex
 import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .delivery import (
     CORE_DIR_NAME,
     CORE_LOCK_NAME,
+    DESKTOP_NAME,
+    ICON_KIT_PATH,
     INSTALL_METADATA_NAME,
     KIT_NAME,
     KIT_VERSION,
@@ -124,6 +127,18 @@ def bin_dir(env: Mapping[str, str]) -> Path:
 
 def launcher_path(env: Mapping[str, str]) -> Path:
     return bin_dir(env) / LAUNCHER_NAME
+
+
+def applications_dir(env: Mapping[str, str]) -> Path:
+    return _data_base(env) / "applications"
+
+
+def desktop_path(env: Mapping[str, str]) -> Path:
+    return applications_dir(env) / DESKTOP_NAME
+
+
+def icon_path(env: Mapping[str, str]) -> Path:
+    return _data_base(env) / ICON_KIT_PATH
 
 
 def _check_existing_components(path: Path, label: str) -> None:
@@ -383,6 +398,54 @@ def _wrapper_script(python: Path) -> str:
         "here=$(CDPATH= cd -- \"$(dirname -- \"$self\")\" && pwd -P)\n"
         f"exec {quoted_python} -B \"$here/launch.py\" \"$@\"\n"
     )
+
+
+_DESKTOP_EXEC_SAFE = re.compile(r"[A-Za-z0-9_./:@+\-]+\Z")
+
+
+def _desktop_exec_argument(value: str) -> str:
+    escaped = value.replace("%", "%%")
+    if _DESKTOP_EXEC_SAFE.fullmatch(value):
+        return escaped
+    quoted = (
+        escaped.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("`", "\\`")
+        .replace("$", "\\$")
+    )
+    return '"' + quoted + '"'
+
+
+def _desktop_file_bytes(template: bytes, launcher: Path) -> bytes:
+    try:
+        text = template.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise InstallError(
+            "desktop template is not valid UTF-8"
+        ) from error
+    lines = text.splitlines(keepends=True)
+    replacement = (
+        "Exec="
+        + _desktop_exec_argument(str(launcher))
+        + " open-settings"
+    )
+    replaced = 0
+    for index, line in enumerate(lines):
+        if not line.startswith("Exec="):
+            continue
+        if line.endswith("\r\n"):
+            ending = "\r\n"
+        elif line.endswith("\n"):
+            ending = "\n"
+        else:
+            ending = ""
+        lines[index] = replacement + ending
+        replaced += 1
+    if replaced != 1:
+        raise InstallError(
+            "desktop template must contain exactly one Exec= line"
+        )
+    return "".join(lines).encode("utf-8")
 
 
 def _metadata_bytes(
@@ -1100,6 +1163,537 @@ def _ensure_directories(
                 )
 
 
+def _managed_external_files(
+    root: Path,
+    manifest: Mapping[str, Any],
+    launcher: Path,
+    env: Mapping[str, str],
+    *,
+    tolerate_missing: bool = False,
+) -> dict[Path, tuple[bytes, int]]:
+    paths = {entry["path"] for entry in manifest["files"]}
+    result: dict[Path, tuple[bytes, int]] = {}
+
+    def read_optional(relative: str, label: str) -> bytes | None:
+        path = root / relative
+        if not _path_exists(path):
+            if tolerate_missing:
+                return None
+            raise InstallError(f"{label} is missing: {path}")
+        try:
+            return read_regular_file(path, label)
+        except DeliveryError as error:
+            if tolerate_missing and not _path_exists(path):
+                return None
+            raise InstallError(f"cannot read {label}: {error}") from error
+
+    if DESKTOP_NAME in paths:
+        template = read_optional(DESKTOP_NAME, "desktop template")
+        if template is not None:
+            result[desktop_path(env)] = (
+                _desktop_file_bytes(template, launcher),
+                0o644,
+            )
+    if ICON_KIT_PATH in paths:
+        icon = read_optional(ICON_KIT_PATH, "application icon")
+        if icon is not None:
+            if not icon:
+                raise InstallError(
+                    f"application icon is empty: {ICON_KIT_PATH}"
+                )
+            result[icon_path(env)] = (icon, 0o644)
+    return result
+
+
+def _check_new_external_targets(
+    files: Mapping[Path, tuple[bytes, int]],
+) -> None:
+    for path in files:
+        _check_existing_components(
+            path.parent, "desktop integration directory"
+        )
+        if _path_exists(path):
+            raise InstallError(
+                f"refusing to overwrite existing {path}"
+            )
+
+
+def _external_existing_state(
+    path: Path,
+    expected_data: bytes,
+    expected_mode: int,
+    label: str,
+) -> tuple[bytes, int, tuple[int, int, int, int]] | None:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect {label} {path}: {error}"
+        ) from error
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise InstallError(
+            f"refusing to replace non-regular {label}: {path}"
+        )
+    if stat.S_IMODE(info.st_mode) != expected_mode:
+        raise InstallError(
+            f"refusing to replace modified or foreign {label}: {path}"
+        )
+    data = _read_regular_or_install_error(path, f"{label} {path}")
+    if data != expected_data:
+        raise InstallError(
+            f"refusing to replace modified or foreign {label}: {path}"
+        )
+    return (
+        data,
+        expected_mode,
+        (
+            info.st_dev,
+            info.st_ino,
+            stat.S_IFMT(info.st_mode),
+            stat.S_IMODE(info.st_mode),
+        ),
+    )
+
+
+def _write_temp_external(
+    parent: Path, target: Path, data: bytes, mode: int
+) -> Path:
+    try:
+        parent_info = os.lstat(parent)
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect directory {parent}: {error}"
+        ) from error
+    if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(
+        parent_info.st_mode
+    ):
+        raise InstallError(f"not a real directory: {parent}")
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=str(parent),
+    )
+    temporary: Path | None = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            os.fchmod(stream.fileno(), mode)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+    assert temporary is not None
+    return temporary
+
+
+def _write_external_new_atomic(
+    target: Path, data: bytes, mode: int
+) -> tuple[int, int, int, int]:
+    temporary = _write_temp_external(
+        target.parent, target, data, mode
+    )
+    try:
+        try:
+            _rename_no_replace(temporary, target)
+        except OSError as error:
+            if error.errno == errno.EEXIST:
+                raise InstallError(
+                    f"refusing to overwrite existing {target}"
+                ) from error
+            raise
+        temporary = None
+    except BaseException:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+    info = os.lstat(target)
+    return (
+        info.st_dev,
+        info.st_ino,
+        stat.S_IFMT(info.st_mode),
+        stat.S_IMODE(info.st_mode),
+    )
+
+
+def _verify_external_identity(
+    path: Path,
+    expected_data: bytes,
+    expected_mode: int,
+    expected_identity: tuple[int, int, int, int],
+    label: str,
+) -> None:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError as error:
+        raise InstallError(f"{label} disappeared: {path}") from error
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect {label} {path}: {error}"
+        ) from error
+    current_identity = (
+        info.st_dev,
+        info.st_ino,
+        stat.S_IFMT(info.st_mode),
+        stat.S_IMODE(info.st_mode),
+    )
+    if (
+        stat.S_ISLNK(info.st_mode)
+        or not stat.S_ISREG(info.st_mode)
+        or current_identity != expected_identity
+        or stat.S_IMODE(info.st_mode) != expected_mode
+    ):
+        raise InstallError(f"{label} changed: {path}")
+    current = _read_regular_or_install_error(path, label)
+    if current != expected_data:
+        raise InstallError(f"{label} changed: {path}")
+
+
+def _replace_external_atomic(
+    target: Path,
+    data: bytes,
+    mode: int,
+    expected_data: bytes,
+    expected_mode: int,
+    expected_identity: tuple[int, int, int, int],
+) -> tuple[int, int, int, int]:
+    _verify_external_identity(
+        target,
+        expected_data,
+        expected_mode,
+        expected_identity,
+        "desktop integration file",
+    )
+    temporary = _write_temp_external(
+        target.parent, target, data, mode
+    )
+    try:
+        _verify_external_identity(
+            target,
+            expected_data,
+            expected_mode,
+            expected_identity,
+            "desktop integration file",
+        )
+        os.replace(temporary, target)
+        temporary = None
+    except BaseException:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+    info = os.lstat(target)
+    return (
+        info.st_dev,
+        info.st_ino,
+        stat.S_IFMT(info.st_mode),
+        stat.S_IMODE(info.st_mode),
+    )
+
+
+def _plan_external_update(
+    old_external: Mapping[Path, tuple[bytes, int]],
+    new_external: Mapping[Path, tuple[bytes, int]],
+) -> list[
+    tuple[
+        Path,
+        tuple[bytes, int, tuple[int, int, int, int]] | None,
+        tuple[bytes, int] | None,
+    ]
+]:
+    old_states: dict[
+        Path, tuple[bytes, int, tuple[int, int, int, int]] | None
+    ] = {}
+    for path, (data, mode) in old_external.items():
+        _check_existing_components(
+            path.parent, "desktop integration directory"
+        )
+        old_states[path] = _external_existing_state(
+            path, data, mode, "desktop integration file"
+        )
+    for path in new_external:
+        _check_existing_components(
+            path.parent, "desktop integration directory"
+        )
+        if path not in old_external and _path_exists(path):
+            raise InstallError(
+                f"refusing to overwrite existing {path}"
+            )
+    plans: list[
+        tuple[
+            Path,
+            tuple[bytes, int, tuple[int, int, int, int]] | None,
+            tuple[bytes, int] | None,
+        ]
+    ] = []
+    for path, (new_data, new_mode) in new_external.items():
+        old_state = old_states.get(path)
+        if (
+            old_state is not None
+            and old_state[0] == new_data
+            and old_state[1] == new_mode
+        ):
+            continue
+        plans.append((path, old_state, (new_data, new_mode)))
+    for path, old_state in old_states.items():
+        if path not in new_external and old_state is not None:
+            plans.append((path, old_state, None))
+    return plans
+
+
+def _apply_external_change(
+    plan: tuple[
+        Path,
+        tuple[bytes, int, tuple[int, int, int, int]] | None,
+        tuple[bytes, int] | None,
+    ],
+    created_dirs: list[Path],
+) -> dict[str, Any]:
+    path, old_state, new_state = plan
+    if new_state is not None:
+        _mkdir_tracked(
+            path.parent, created_dirs, "desktop integration"
+        )
+    if new_state is None:
+        assert old_state is not None
+        _verify_external_identity(
+            path,
+            old_state[0],
+            old_state[1],
+            old_state[2],
+            "desktop integration file",
+        )
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            raise InstallError(
+                f"cannot remove {path}: {error}"
+            ) from error
+        return {
+            "path": path,
+            "old": (old_state[0], old_state[1]),
+            "new": None,
+            "new_identity": None,
+        }
+    if old_state is None:
+        identity = _write_external_new_atomic(
+            path, new_state[0], new_state[1]
+        )
+        return {
+            "path": path,
+            "old": None,
+            "new": new_state,
+            "new_identity": identity,
+        }
+    identity = _replace_external_atomic(
+        path,
+        new_state[0],
+        new_state[1],
+        old_state[0],
+        old_state[1],
+        old_state[2],
+    )
+    return {
+        "path": path,
+        "old": (old_state[0], old_state[1]),
+        "new": new_state,
+        "new_identity": identity,
+    }
+
+
+def _rollback_external_changes(
+    applied: Sequence[Mapping[str, Any]],
+    created_dirs: Sequence[Path],
+) -> list[str]:
+    errors: list[str] = []
+    for record in reversed(applied):
+        path = record["path"]
+        old = record["old"]
+        new = record["new"]
+        new_identity = record["new_identity"]
+        try:
+            if old is None:
+                try:
+                    info = os.lstat(path)
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    errors.append(f"{path}: {error}")
+                    continue
+                if (
+                    stat.S_ISLNK(info.st_mode)
+                    or not stat.S_ISREG(info.st_mode)
+                ):
+                    errors.append(
+                        f"{path}: foreign change preserved during rollback"
+                    )
+                    continue
+                current_identity = (
+                    info.st_dev,
+                    info.st_ino,
+                    stat.S_IFMT(info.st_mode),
+                    stat.S_IMODE(info.st_mode),
+                )
+                if (
+                    new_identity is None
+                    or current_identity != new_identity
+                ):
+                    errors.append(
+                        f"{path}: foreign change preserved during rollback"
+                    )
+                    continue
+                current = _read_regular_or_install_error(
+                    path, f"rollback file {path.name}"
+                )
+                if current != new[0] or stat.S_IMODE(info.st_mode) != new[1]:
+                    errors.append(
+                        f"{path}: foreign change preserved during rollback"
+                    )
+                    continue
+                os.unlink(path)
+            elif new is None:
+                try:
+                    os.lstat(path)
+                except FileNotFoundError:
+                    try:
+                        _write_external_new_atomic(
+                            path, old[0], old[1]
+                        )
+                    except Exception as error:
+                        errors.append(f"{path}: {error}")
+                    continue
+                except OSError as error:
+                    errors.append(f"{path}: {error}")
+                    continue
+                errors.append(
+                    f"{path}: foreign path preserved during rollback"
+                )
+            else:
+                try:
+                    _verify_external_identity(
+                        path,
+                        new[0],
+                        new[1],
+                        new_identity,
+                        "desktop integration file",
+                    )
+                except InstallError:
+                    errors.append(
+                        f"{path}: foreign change preserved during rollback"
+                    )
+                    continue
+                _replace_external_atomic(
+                    path,
+                    old[0],
+                    old[1],
+                    new[0],
+                    new[1],
+                    new_identity,
+                )
+        except Exception as error:
+            errors.append(f"{path}: {error}")
+    for directory in reversed(created_dirs):
+        try:
+            os.rmdir(directory)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            if _path_exists(directory):
+                errors.append(
+                    f"{directory}: created directory retained ({error})"
+                )
+    return errors
+
+
+def _remove_external_created(
+    created: Sequence[
+        tuple[Path, tuple[int, int, int, int], bytes, int]
+    ],
+) -> list[str]:
+    errors: list[str] = []
+    for path, identity, data, mode in reversed(created):
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+            continue
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            errors.append(
+                f"{path}: foreign change preserved during rollback"
+            )
+            continue
+        current_identity = (
+            info.st_dev,
+            info.st_ino,
+            stat.S_IFMT(info.st_mode),
+            stat.S_IMODE(info.st_mode),
+        )
+        if current_identity != identity:
+            errors.append(
+                f"{path}: foreign change preserved during rollback"
+            )
+            continue
+        current = _read_regular_or_install_error(
+            path, f"rollback file {path.name}"
+        )
+        if current != data or stat.S_IMODE(info.st_mode) != mode:
+            errors.append(
+                f"{path}: foreign change preserved during rollback"
+            )
+            continue
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            errors.append(f"{path}: {error}")
+    return errors
+
+
+def _remove_external_owned_file(
+    path: Path, expected_data: bytes, expected_mode: int
+) -> str:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return "absent"
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect {path}: {error}"
+        ) from error
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return "preserved"
+    data = _read_regular_or_install_error(
+        path, f"desktop integration file {path}"
+    )
+    if stat.S_IMODE(info.st_mode) != expected_mode or data != expected_data:
+        return "preserved"
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return "absent"
+    except OSError as error:
+        raise InstallError(
+            f"cannot remove {path}: {error}"
+        ) from error
+    return "removed"
+
+
 def _rollback_update(
     target_dir: Path,
     old_files: Mapping[str, tuple[bytes, int]],
@@ -1321,6 +1915,15 @@ def _update_kit_locked(
     new_dirs = _expected_directories(
         {relative: "" for relative in new_files}
     )
+    old_external = _managed_external_files(
+        target_dir, existing["manifest"], launcher, values
+    )
+    new_external = _managed_external_files(
+        root, manifest, launcher, values
+    )
+    external_plans = _plan_external_update(
+        old_external, new_external
+    )
     all_files: set[str] = existing["all_files"]
     all_dirs: set[str] = existing["all_dirs"]
     all_others: set[str] = existing["all_others"]
@@ -1362,6 +1965,8 @@ def _update_kit_locked(
     obsolete = sorted(set(old_files) - set(new_files))
     old_identity = existing["identity"]
     created_dirs: list[str] = []
+    external_created_dirs: list[Path] = []
+    external_applied: list[dict[str, Any]] = []
     changed_files: dict[str, tuple[bytes, int] | None] = {}
     try:
         if _directory_identity(target_dir) != old_identity:
@@ -1454,6 +2059,12 @@ def _update_kit_locked(
             target_dir / CORE_DIR_NAME,
             lock_path=target_dir / CORE_LOCK_NAME,
         )
+        for plan in external_plans:
+            external_applied.append(
+                _apply_external_change(
+                    plan, external_created_dirs
+                )
+            )
     except BaseException as error:
         rollback_errors = _rollback_update(
             target_dir,
@@ -1463,6 +2074,11 @@ def _update_kit_locked(
             created_dirs,
             old_dirs,
             old_identity,
+        )
+        rollback_errors.extend(
+            _rollback_external_changes(
+                external_applied, external_created_dirs
+            )
         )
         if rollback_errors:
             raise InstallError(
@@ -1489,6 +2105,10 @@ def _update_kit_locked(
         "(coinpaper_layer_shell_configure verified)."
     )
     output(f"Launcher {launcher}")
+    if desktop_path(values) in new_external:
+        output(f"Desktop entry {desktop_path(values)}")
+    if icon_path(values) in new_external:
+        output(f"Icon {icon_path(values)}")
     output(
         "Settings, quote cache, monitor settings, autostart files and "
         "foreign files were preserved."
@@ -2074,6 +2694,28 @@ def _uninstall_locked(
         return None
 
     assert installation is not None
+    expected_external = _managed_external_files(
+        target_dir,
+        installation["manifest"],
+        launcher,
+        values,
+        tolerate_missing=True,
+    )
+    removed_external: list[Path] = []
+    for path, (data, mode) in sorted(expected_external.items()):
+        try:
+            state = _remove_external_owned_file(path, data, mode)
+        except InstallError as error:
+            raise InstallError(
+                f"cannot remove desktop integration files: {error}"
+            ) from error
+        if state == "preserved":
+            preserved.append(
+                f"{path}: foreign or modified desktop integration "
+                "file preserved"
+            )
+        elif state == "removed":
+            removed_external.append(path)
     identity = installation["identity"]
     dir_identities = installation["dir_identities"]
     file_identities = installation["file_identities"]
@@ -2447,6 +3089,10 @@ def _uninstall_locked(
     )
     if launcher_owned:
         output(f"Removed launcher {launcher}")
+    if desktop_path(values) in removed_external:
+        output(f"Removed desktop entry {desktop_path(values)}")
+    if icon_path(values) in removed_external:
+        output(f"Removed icon {icon_path(values)}")
     if autostart_paths:
         output(
             "Removed managed autostart entries from: "
@@ -2489,6 +3135,10 @@ def install_kit(
     root = Path(kit_root)
     manifest = verify_kit(root)
     target_dir, launcher_dir, launcher = _check_targets(values)
+    external_files = _managed_external_files(
+        root, manifest, launcher, values
+    )
+    _check_new_external_targets(external_files)
     helper_path = _kit_helper_path(root, manifest)
     selected_python = _absolute_path(
         python or sys.executable, "Python path"
@@ -2523,6 +3173,9 @@ def install_kit(
     installed_dir: Path | None = None
     installed_identity: tuple[int, int] | None = None
     launcher_created = False
+    external_created: list[
+        tuple[Path, tuple[int, int, int, int], bytes, int]
+    ] = []
     try:
         _mkdir_tracked(
             target_dir.parent, created_dirs, "installation"
@@ -2577,8 +3230,22 @@ def install_kit(
                 f"cannot create launcher {launcher}: {error}"
             ) from error
         launcher_created = True
+        for path, (data, mode) in sorted(external_files.items()):
+            _mkdir_tracked(
+                path.parent, created_dirs, "desktop integration"
+            )
+            identity = _write_external_new_atomic(
+                path, data, mode
+            )
+            external_created.append(
+                (path, identity, data, mode)
+            )
     except BaseException as error:
-        rollback_errors = _remove_install_artifacts(
+        rollback_errors = _remove_external_created(
+            external_created
+        )
+        rollback_errors.extend(
+            _remove_install_artifacts(
             launcher,
             expected_launcher_target,
             launcher_created,
@@ -2589,6 +3256,7 @@ def install_kit(
             created_dirs,
             expected_files,
             expected_dirs,
+            )
         )
         if rollback_errors:
             raise InstallError(
@@ -2615,6 +3283,10 @@ def install_kit(
         "(coinpaper_layer_shell_configure verified)."
     )
     output(f"Launcher {launcher}")
+    if desktop_path(values) in external_files:
+        output(f"Desktop entry {desktop_path(values)}")
+    if icon_path(values) in external_files:
+        output(f"Icon {icon_path(values)}")
     on_path = str(launcher_dir) in values.get("PATH", "").split(os.pathsep)
     if on_path:
         output("Command: coinpaper-wayland")

@@ -6,8 +6,10 @@ Each release lists its bundled Core version.
 
 First stable Coinpaper Wayland release, built on stable Coinpaper Core `v0.1.6`
 (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`), unchanged from public
-`0.1.0-beta.3` (`084f8b3`). It keeps all beta.3 features and fixes and adds no
-new application features; earlier beta/alpha archives remain unchanged.
+`0.1.0-beta.3` (`084f8b3`). It keeps all beta.3 features and fixes, adds the
+XDG application-menu entry and fixes late tray availability and autostart
+bytecode leaks; no new wallpaper scenes or Core runtime features were added,
+and earlier beta/alpha archives remain unchanged.
 
 ### Changed
 
@@ -20,21 +22,44 @@ new application features; earlier beta/alpha archives remain unchanged.
   and openSUSE Tumbleweed remain deferred; stock Fedora 44, Debian 13, Ubuntu
   24.04/26.04, GNOME Workstation, ARM64 and mixed pip PySide6/system
   LayerShellQt setups remain unsupported by this binary kit.
-- Core `v0.1.6`, `core.lock` and application behavior are unchanged from
-  public beta.3 (27 runtime files, same shader binaries, QML files, public
-  interfaces and licenses/attribution). README, QUICKSTART, COMPATIBILITY,
-  CHANGELOG and RELEASE_NOTES EN/RU and the test version expectations were
-  updated for 0.1.0. Historical beta.3/beta.2/beta.1 verification and
-  limitations remain preserved and clearly separated.
+- Added an XDG desktop entry `coinpaper-wayland.desktop` installed at
+  `$XDG_DATA_HOME/applications/coinpaper-wayland.desktop` (or
+  `~/.local/share/applications`), with English/Russian descriptions,
+  `Terminal=false`, `Icon=coinpaper-wayland` and `Exec=... open-settings`.
+  Launching it starts the wallpaper and opens settings when stopped, or opens
+  the existing instance's settings without starting a second process; autostart
+  still runs `run` without settings and existing CLI commands keep their
+  behavior. Installer updates and uninstalls owned files atomically, preserves
+  modified/foreign files and supports optional user icon installation when a
+  brand SVG is packaged.
+- Fixed late tray appearance when `StatusNotifierWatcher` becomes available
+  after startup using an event-driven DBus watcher with bounded backoff; no
+  duplicate icons are created, `--no-tray` keeps tray polling disabled and
+  tray-less environments remain a safe no-op.
+- Fixed autostart bytecode leaks: generated autostart commands and the default
+  quote subprocess use `python -B`, and the application disables bytecode
+  writes before loading Core. Existing legacy managed autostart blocks remain
+  readable, updatable and removable; Core integrity checks are unchanged.
+- Core `v0.1.6` and `core.lock` are unchanged from public beta.3 (27 runtime
+  files, same shader binaries, QML files, public interfaces and
+  licenses/attribution). README, QUICKSTART, COMPATIBILITY, CHANGELOG and
+  RELEASE_NOTES EN/RU and the test version expectations were updated for
+  0.1.0. Historical beta.3/beta.2/beta.1 verification and limitations remain
+  preserved and clearly separated.
 
 ### Verified
 
 - Core provenance/export for all 27 runtime files, four license/attribution
   files, annotated tag/full commit verification, unchanged W3 `v0.1.0`
   compatibility and lazy `check_core` isolation passed.
-- One full isolated test-suite run of the 0.1.0 build passed (170 tests,
-  software/offscreen backend), including all five scene switches,
-  pause/resume, pause color snap and the crisp-fill Aurora regression.
+- The W7.1 full isolated test-suite run passed (170 tests, software/offscreen
+  backend), including all five scene switches, pause/resume, pause color snap
+  and the crisp-fill Aurora regression. After the W7.2 tray/autostart fixes and
+  W7.3 menu integration, targeted isolated regression tests passed for late
+  tray/no-tray/duplicate prevention, legacy autostart blocks, two bytecode-free
+  autostart launches followed by quit, desktop-entry/icon
+  install-update-uninstall and relaunch, and `desktop-file-validate`; the full
+  suite was not rerun.
 - The 0.1.0 installation ZIP is deterministic and verified by
   `check-release-kit.py`; repeated builds are byte-identical. Clean install,
   update from the published beta.3 archive with settings preserved (settings,
@@ -44,6 +69,9 @@ new application features; earlier beta/alpha archives remain unchanged.
 
 ### Limitations
 
+- A dedicated brand SVG icon is not yet included; the desktop entry references
+  `Icon=coinpaper-wayland` and may show the menu theme fallback until the icon
+  is added.
 - **Final 0.1.0 hardware verification has not been performed yet.** Before
   publication it must cover update beta.3 -> 0.1.0, two physical monitors with
   different settings, disconnect/reconnect, sleep/wake, real login autostart

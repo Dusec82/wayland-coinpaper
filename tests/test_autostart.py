@@ -695,6 +695,7 @@ class AutostartTests(unittest.TestCase):
                     self.assertEqual(
                         command[command.index("-m") + 2], "run"
                     )
+                    self.assertNotIn("open-settings", command)
                     manager = AutostartManager(
                         env=env, launch_command=command
                     )

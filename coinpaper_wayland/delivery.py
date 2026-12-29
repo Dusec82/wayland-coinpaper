@@ -18,6 +18,8 @@ INSTALL_METADATA_NAME = "install.json"
 CORE_LOCK_NAME = "core.lock"
 CORE_DIR_NAME = "core"
 LAUNCHER_NAME = "coinpaper-wayland"
+DESKTOP_NAME = "coinpaper-wayland.desktop"
+ICON_KIT_PATH = "icons/hicolor/scalable/apps/coinpaper-wayland.svg"
 
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -28,6 +30,7 @@ _REQUIRED_KIT_FILES = frozenset(
         "install.py",
         "install.sh",
         "launch.py",
+        DESKTOP_NAME,
         "LICENSE",
         "THIRD_PARTY_NOTICES.md",
         CORE_LOCK_NAME,

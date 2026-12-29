@@ -4,11 +4,12 @@
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
 compositors. The `0.1.0` stable release builds on public beta.3 (`084f8b3`)
-with the same stable Core `v0.1.6`; it keeps all beta.3 features and fixes and
-adds no new application features. It retains the W6.4.1 Hyprland visibility
-corrections and the settings-window UX fix from commit `5249824`. Core,
-`core.lock`, application behavior and earlier alpha/beta archives remain
-unchanged.
+with the same stable Core `v0.1.6`; it keeps all beta.3 features and fixes,
+adds the XDG application-menu entry and fixes late tray availability and
+autostart bytecode leaks. No new wallpaper scenes or Core runtime features were
+added. It retains the W6.4.1 Hyprland visibility corrections and the
+settings-window UX fix from commit `5249824`. Core, `core.lock` and earlier
+alpha/beta archives remain unchanged.
 
 ## What changed in 0.1.0
 
@@ -26,9 +27,25 @@ unchanged.
 - Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`) and `core.lock`
   are unchanged from public beta.3: all 27 runtime files, shader binaries, QML
   files, public interfaces and license/attribution files remain as shipped in
-  beta.3. No application features or runtime dependencies were added. Bilingual
-  documentation, release metadata and test version expectations are updated for
-  0.1.0; historical beta.3/beta.2/beta.1 verification remains preserved.
+  beta.3. No new wallpaper scenes, runtime dependencies or Core changes were
+  added. Bilingual documentation, release metadata and test version
+  expectations are updated for 0.1.0; historical beta.3/beta.2/beta.1
+  verification remains preserved.
+- Added an XDG application menu entry (`coinpaper-wayland.desktop`) installed
+  under `$XDG_DATA_HOME/applications` (fallback `~/.local/share/applications`)
+  with EN/RU descriptions, `Terminal=false`, `Icon=coinpaper-wayland` and
+  `open-settings`. Launching starts wallpaper and settings when stopped, or
+  opens the existing instance's settings without a second process; autostart
+  still runs `run` without opening settings, and existing CLI commands keep
+  their behavior. Update/uninstall manage owned desktop and optional icon files
+  atomically and preserve modified/foreign files.
+- Fixed late tray appearance with an event-driven StatusNotifierWatcher watch
+  and bounded retry backoff, keeping `--no-tray`/tray-less behavior safe and
+  avoiding duplicate icons. Fixed autostart bytecode leaks by adding `-B` to
+  generated autostart commands and the quote subprocess, disabling bytecode
+  writes before Core load and keeping legacy managed blocks compatible. A
+  dedicated brand SVG icon is not yet included, so menus may show the theme
+  fallback icon.
 
 ## Verification of 0.1.0 (Core v0.1.6)
 
@@ -36,9 +53,14 @@ unchanged.
   files, annotated tag/full commit verification, unchanged W3 `v0.1.0`
   compatibility and lazy `check_core` isolation passed (Core unchanged from
   beta.3).
-- One full isolated test-suite run of the 0.1.0 build passed with the
-  software/offscreen backend (170 tests), including all five scene switches,
-  pause/resume, pause color snap and the crisp-fill Aurora regression.
+- The W7.1 full isolated test-suite run passed with the software/offscreen
+  backend (170 tests), including all five scene switches, pause/resume, pause
+  color snap and the crisp-fill Aurora regression. After the W7.2 tray/autostart
+  fixes and W7.3 desktop-menu integration, targeted isolated regression tests
+  passed for late tray/no-tray/no duplicates, legacy autostart blocks, repeated
+  bytecode-free autostart launches and quit, desktop-entry/icon
+  install-update-uninstall and relaunch, and `desktop-file-validate`; the full
+  suite was not rerun.
 - The 0.1.0 installation kit is deterministic and passes
   `check-release-kit.py` (archive composition, manifest, SHA-256 and Core
   provenance). Clean install, update from published beta.3 with settings

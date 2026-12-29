@@ -23,6 +23,8 @@ from coinpaper_wayland.core import (
     verify_exported_runtime,
 )
 from coinpaper_wayland.delivery import (
+    DESKTOP_NAME,
+    ICON_KIT_PATH,
     KIT_NAME,
     KIT_VERSION,
     MANIFEST_NAME,
@@ -103,6 +105,17 @@ def _copy_helper(staging: Path) -> None:
     _copy_file(helper, target, 0o644)
 
 
+def _copy_desktop_integration(staging: Path) -> None:
+    _copy_file(
+        PROJECT_ROOT / "packaging" / DESKTOP_NAME,
+        staging / DESKTOP_NAME,
+        0o644,
+    )
+    optional_icon = PROJECT_ROOT / "packaging" / ICON_KIT_PATH
+    if optional_icon.exists() or optional_icon.is_symlink():
+        _copy_file(optional_icon, staging / ICON_KIT_PATH, 0o644)
+
+
 def _atomic_write(
     output_dir: Path,
     filename: str,
@@ -158,6 +171,7 @@ def build_kit(core_repo: Path, output_dir: Path) -> tuple[Path, Path]:
                 staging / name,
                 mode,
             )
+        _copy_desktop_integration(staging)
         _copy_helper(staging)
         manifest = build_manifest(staging)
         write_manifest(staging, manifest)
