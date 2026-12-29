@@ -2,7 +2,7 @@
 
 [По-русски](README.ru.md) · Design and milestones (PLAN.md, in repository) · [Quick start](QUICKSTART.md) · [Compatibility](COMPATIBILITY.md) · [Changelog](CHANGELOG.md) · [Release notes](RELEASE_NOTES.md)
 
-**Coinpaper Wayland `0.1.0-beta.2` is built on stable Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). The public beta.1 release `v0.1.0-beta.1` (`09a7d1d`) remains unchanged on Core `v0.1.3`.**
+**Published beta.2 tag `v0.1.0-beta.2` (`113b824`) ships with Core `v0.1.5`. The current `integration/core-0.1.6` branch keeps version `0.1.0-beta.2` and integrates stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`); no new public release or archive has been produced.**
 
 Live wallpapers for Hyprland, Sway and Niri. The `0.1.0-beta.2` release builds on
 public beta.1 (`09a7d1d`) and updates the bundled Core from `v0.1.3` to `v0.1.5`;
@@ -10,9 +10,37 @@ it adds no new application features. It retains the W6.4.1 Hyprland visibility
 fixes and the settings-window fix `5249824` (Close/Закрыть after saving,
 Cancel/Отмена for new changes, no false monitor override on simple viewing). The
 public beta.1 archive, its hardware evidence and the earlier alpha/W3/W6.5
-archives remain unchanged.
+archives remain unchanged. The published beta.2 release and its hardware
+verification below remain on Core `v0.1.5`.
 
-## 0.1.0-beta.2
+## Core v0.1.6 integration (unreleased, version 0.1.0-beta.2)
+
+The current `integration/core-0.1.6` branch pins stable Coinpaper Core `v0.1.6`
+(`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). `core.lock` records all 27 runtime
+files with Git mode, size and SHA-256; relative to `v0.1.5` only `Landscape.js`,
+`Sky.js` and `scripts/quotes.py` changed, while the runtime list, both shader
+binaries, QML files, public interfaces and license/attribution files are
+unchanged. `scripts/quotes.py` identifies itself as `Coinpaper-Core/0.1.6`.
+Core 0.1.6 updates the Landscape night scene: moonlit rock faces stand out more
+clearly against distant slopes and mist; at twilight the contrast follows the
+balance of sunlight and moonlight; and clouds softly dim the part of the Moon
+they cover. Aurora, Blueprint, Terminal and Zen are unchanged.
+
+The Core pin, CI references, W6.5 kit documentation, tests and third-party
+notices are updated for `v0.1.6`; W3 compatibility remains pinned to `v0.1.0`
+(`923214f2616c45e850d37b888d596a8f38abae88`). Isolated checks cover Core
+provenance/export for all 27 files, the changed Landscape/`Sky` runtime and
+`Coinpaper-Core/0.1.6` User-Agent, engine loading, all five scenes,
+pause/resume, pause color snap and Aurora's crisp-fill regression. The published
+beta.2 release (`v0.1.0-beta.2`, `113b824`) and its hardware verification remain
+on Core `v0.1.5`; no new public release, archive or hardware verification was
+produced for Core `v0.1.6`, and the application version remains `0.1.0-beta.2`.
+A build from this integration branch keeps the `0.1.0-beta.2` version but bundles
+Core `v0.1.6`; it must not replace the published beta.2 archive, which remains
+on Core `v0.1.5`.
+
+## Public release 0.1.0-beta.2 (Core v0.1.5)
+
 
 - **Version:** `0.1.0-beta.2` in the package and installation kit; the archive is
   `coinpaper-wayland-install-0.1.0-beta.2.zip` with a separate `.sha256` and
@@ -94,7 +122,7 @@ simultaneous wallpaper-service coexistence remain limitations.
 
 The adapter-independent `RenderEngine` loads Core `Stage.qml` directly and receives the scene, normalized quote data, time, logical size and output scale. It exposes a Qt Quick render surface to display adapters and supports resize, pause, resume and release. The W1 `OffscreenAdapter` uses that surface only for the isolated check.
 
-- Core source: Coinpaper Core tag `v0.1.5`, commit `b0f9228a10c15879c3fe5f92e7ddf21a30913277`. The check verifies the annotated tag, full commit, file composition and SHA-256 values against `core.lock`, including licenses and attribution, then exports the files listed in `runtime.txt` from Git objects into a temporary directory (see W5.1 below). Core files are not copied into this repository and are not edited.
+- Core source: Coinpaper Core tag `v0.1.6`, commit `155ed0278b6289bfc83183378c2a1c4f5e9f75db`. The check verifies the annotated tag, full commit, file composition and SHA-256 values against `core.lock`, including licenses and attribution, then exports the files listed in `runtime.txt` from Git objects into a temporary directory (see W5.1 below). Core files are not copied into this repository and are not edited.
 - Data: deterministic offline BTC/USD 24H Coinbase fixture `fixtures/btc_24h.json` with time fixed at `2024-07-12T09:00:00Z`. No network, real wallpaper or Layer Shell code is used.
 - Scenes are not duplicated: Aurora, its shaders and market parsing come from the exported Core.
 
@@ -198,7 +226,7 @@ Verified in isolation: unit tests and the isolated Sway check (`tools/check-w3.s
 
 ## W4.1 all Core scenes and per-screen selection
 
-The renderer pins stable Coinpaper Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). The 27-file runtime list is unchanged from `v0.1.0`. Core 0.1.5 restores crisp edges on both sides of the Aurora chart fill, keeps the latest-price halo and removes the EdgeFade Canvas/DPR strip snapping; the other four scenes are unchanged. Earlier v0.1.4 capabilities remain: Blueprint reticle-aware HIGH/LOW labels, Terminal current-price line/price scale/update highlight, Landscape Sun/Moon lighting, variable stars, earthshine and time-of-day beacon, revised typography and immediate chart color snap on pause (Zen unchanged); earlier v0.1.3 capabilities remain: the system-clock hint and mirrored Landscape sky for cities south of the equator; earlier v0.1.2 capabilities also remain: scaling Landscape cloud geometry directly and sampling sky position/lighting at most every five seconds except on clock rollback, reducing repeated full-screen Landscape repaints at high host tick rates. The quotes client identifies itself as `Coinpaper-Core/0.1.5`. Earlier v0.1.1 capabilities also remain: an adjustable exchange label margin, recovery after long breaks in 24H history, the five-minute volume threshold in both Python and QML, and timestamp warnings more than 60 seconds ahead of the clock. The accepted W3 kits stay reproducible on Core `v0.1.0`: `tools/build-w3-kits.py` explicitly verifies and exports the `v0.1.0` tag and commit, and the live runner checks its manifest against that pin.
+The renderer pins stable Coinpaper Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). The 27-file runtime list is unchanged from `v0.1.0`. Relative to `v0.1.5`, only `Landscape.js`, `Sky.js` and `scripts/quotes.py` changed (`User-Agent: Coinpaper-Core/0.1.6`); the shader binaries, QML files and public interfaces are unchanged. Core 0.1.6 improves the Landscape night scene: moonlit rock faces stand out against distant slopes and mist, twilight contrast follows the balance of sunlight and moonlight, and clouds softly dim the part of the Moon they cover (Aurora, Blueprint, Terminal and Zen are unchanged). Earlier v0.1.5 capabilities remain: crisp Aurora fill edges and latest-price halo with EdgeFade Canvas/DPR snapping removed; earlier v0.1.4 capabilities: Blueprint reticle-aware HIGH/LOW labels, Terminal current-price line/price scale/update highlight, Landscape Sun/Moon lighting, variable stars, earthshine and time-of-day beacon, revised typography and immediate chart color snap on pause (Zen unchanged); earlier v0.1.3 capabilities: the system-clock hint and mirrored Landscape sky for cities south of the equator; earlier v0.1.2 capabilities: scaling Landscape cloud geometry directly and sampling sky position/lighting at most every five seconds except on clock rollback, reducing repeated full-screen Landscape repaints at high host tick rates. The quotes client identifies itself as `Coinpaper-Core/0.1.6`. Earlier v0.1.1 capabilities also remain: an adjustable exchange label margin, recovery after long breaks in 24H history, the five-minute volume threshold in both Python and QML, and timestamp warnings more than 60 seconds ahead of the clock. The accepted W3 kits stay reproducible on Core `v0.1.0`: `tools/build-w3-kits.py` explicitly verifies and exports the `v0.1.0` tag and commit, and the live runner checks its manifest against that pin.
 
 `RenderEngine` validates and switches all five Core scenes (`Aurora`, `Landscape`, `Zen`, `Terminal`, `Blueprint`) without duplicating scene code, passes the selected city record to `Stage.qml`, supports runtime `set_scene()` and `set_city()` changes on the same surface and stays independent of Layer Shell. `DisplaySession` (`coinpaper_wayland/session.py`) keeps an independent in-memory scene selection per screen name, creates one engine and adapter per screen through an injected adapter factory, switches scenes in place without recreating the engine or surface, releases adapter, engine and surface resources on disconnect, and restores the stored scene when the same output name returns during the session.
 
@@ -214,7 +242,7 @@ Requirements: `sway`, `swaymsg`, `grim`, `g++`, `pkg-config`, Qt 6 Wayland/OpenG
 
 The check starts a private headless Sway (`pixman`) with isolated runtime/config/cache/data directories, based on the W3 Sway stand, and verifies:
 
-- Core `v0.1.5` annotated tag, full commit and runtime layout;
+- Core `v0.1.6` annotated tag, full commit and runtime layout;
 - all five scenes one after another in the same engine and adapter without recreation, with non-empty internal and compositor frames and destruction of the previous scene item after each switch;
 - two virtual outputs with different scenes, independent switching (switching one output keeps the other scene and its motion), and resource release on each switch;
 - disconnect and reconnect of the second output with the same name (`output disable`/`enable`): adapter/engine/surface resources are released, the selected scene is preserved and restored on reconnect, and the primary output is unaffected;
@@ -339,13 +367,13 @@ Operations are transactional: before writing, snapshots (exact content, mode and
 
 Verification is isolated in temporary XDG directories: `tests/test_autostart.py` covers compositor detection, active-config selection/ambiguity and no-creation, `HYPRLAND_CONFIG`, all three formats, idempotent updates, exact user-content preservation, modified-block rejection (replace and remove), missing trailing newline, non-UTF-8, malformed/foreign blocks, symlink and mode preservation, current-compositor-only disable with other compositors' bytes/mode/mtime unchanged, explicit global disable, partial-write rollback with snapshots, incomplete-rollback reporting, and absence/mode restore; `tests/test_settings.py` covers the settings-window checkbox actual-state synchronization in Sway and Niri sessions, current-compositor-only enable/disable, rollback of snapshots on settings-save failure, incomplete-rollback reporting, language/config round-trip and unknown-compositor error; `tests/test_application.py` covers default-off status and duplicate-instance rejection of the generated autostart command. No live login session, active desktop configuration or physical Hyprland/Sway/Niri reboot test was performed. W5.1/W5.2/W5.3/W5.4/W5.5/W5.6 are implemented below.
 
-## W5.1 Core v0.1.5 pin and provenance verification
+## W5.1 Core v0.1.6 pin and provenance verification
 
-The stable Core runtime is pinned in `core.lock` (schema 1): tag `v0.1.5`, full commit `b0f9228a10c15879c3fe5f92e7ddf21a30913277`, 27 runtime files with Git path, mode, size and SHA-256, plus required licenses and attribution: `LICENSE` (MIT), `ORIGIN.md`, `data/NOTICE.md` (GeoNames and Beck et al., CC BY 4.0) and `data/SunCalc-LICENSE.txt` (BSD). Core files are still not copied into this repository.
+The stable Core runtime is pinned in `core.lock` (schema 1): tag `v0.1.6`, full commit `155ed0278b6289bfc83183378c2a1c4f5e9f75db`, 27 runtime files with Git path, mode, size and SHA-256, plus required licenses and attribution: `LICENSE` (MIT), `ORIGIN.md`, `data/NOTICE.md` (GeoNames and Beck et al., CC BY 4.0) and `data/SunCalc-LICENSE.txt` (BSD). Core files are still not copied into this repository.
 
 `coinpaper_wayland/core.py` verifies the annotated tag and its resolved full SHA, reads `runtime.txt` and files only from Git objects of the verified commit (`git ls-tree`/`git cat-file`), and compares the exact list, order, modes, sizes and SHA-256 values with `core.lock`. Symlink entries and any non-regular files in the Git tree are rejected. Export is allowed only into an empty real directory with no symbolic links in the path; files are created with `O_EXCL`/`O_NOFOLLOW` using the locked modes. After writing, the directory is rescanned without following links to check missing entries, extra files and directories, substituted content, modes and symbolic links. Paths containing a `..` component are rejected before normalization and before any write for both verification and export. `verify_exported_runtime()` checks every component of the runtime path with `lstat`, rejects any symbolic link in the path and never creates missing directories. Required license and attribution files are included in `core.lock` and verified like the rest of the runtime.
 
-W3 compatibility is preserved: explicit export for the pinned `W3_CORE_TAG`/`W3_CORE_COMMIT` (`v0.1.0`, `923214f2616c45e850d37b888d596a8f38abae88`) still verifies the annotated tag, `runtime.txt` and Git objects of that commit, requires licenses and attribution, and does not depend on the `v0.1.5` `core.lock`. Accepted W3 kits were not rebuilt.
+W3 compatibility is preserved: explicit export for the pinned `W3_CORE_TAG`/`W3_CORE_COMMIT` (`v0.1.0`, `923214f2616c45e850d37b888d596a8f38abae88`) still verifies the annotated tag, `runtime.txt` and Git objects of that commit, requires licenses and attribution, and does not depend on the `v0.1.6` `core.lock`. Accepted W3 kits were not rebuilt.
 
 Reproducible check (from the repository root; Core defaults to `../coinpaper-core`, override with `--core-repo`):
 
@@ -353,7 +381,7 @@ Reproducible check (from the repository root; Core defaults to `../coinpaper-cor
 ./tools/check-core.sh
 ```
 
-The command uses `TemporaryDirectory`, makes no network requests, requires no Qt and changes neither Core nor the system; it verifies `core.lock`, exports and verifies the `v0.1.5` runtime, and also confirms the W3 `v0.1.0` export. The package entry point is lazy, so `python3 -B -S -m coinpaper_wayland.check_core` works without site-packages or PySide6 while preserving the public package API. Targeted tests:
+The command uses `TemporaryDirectory`, makes no network requests, requires no Qt and changes neither Core nor the system; it verifies `core.lock`, exports and verifies the `v0.1.6` runtime, and also confirms the W3 `v0.1.0` export. The package entry point is lazy, so `python3 -B -S -m coinpaper_wayland.check_core` works without site-packages or PySide6 while preserving the public package API. Targeted tests:
 
 ```sh
 python3 -B -m unittest discover -s tests -p 'test_core.py' -v
@@ -365,7 +393,7 @@ Limitations: this verifies runtime export from the local Core Git repository and
 
 ## W5.2 standalone installation kit and clean install
 
-`tools/build-install-kit.py` builds a reproducible self-contained archive; for `0.1.0-beta.2` it is built with `--output-dir dist/0.1.0-beta.2` as `dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip` with `dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip.sha256`. It verifies and exports Core `v0.1.5` from Git objects according to `core.lock` (27 runtime files plus licenses and attribution), includes the Wayland package, the native Layer Shell helper prebuilt for the current Qt 6 ABI, `core.lock`, `install.py`, `install.sh`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, both READMEs, release notes, changelog, quick-start and compatibility documents and a deterministic schema 1 `manifest.json` with per-file mode, size and SHA-256. Archive entries are sorted and use fixed timestamps; repeated builds from the same tree are byte-identical.
+`tools/build-install-kit.py` builds a reproducible self-contained archive; for `0.1.0-beta.2` it is built with `--output-dir dist/0.1.0-beta.2` as `dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip` with `dist/0.1.0-beta.2/coinpaper-wayland-install-0.1.0-beta.2.zip.sha256`. It verifies and exports Core `v0.1.6` from Git objects according to `core.lock` (27 runtime files plus licenses and attribution), includes the Wayland package, the native Layer Shell helper prebuilt for the current Qt 6 ABI, `core.lock`, `install.py`, `install.sh`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, both READMEs, release notes, changelog, quick-start and compatibility documents and a deterministic schema 1 `manifest.json` with per-file mode, size and SHA-256. Archive entries are sorted and use fixed timestamps; repeated builds from the same tree are byte-identical.
 
 The prebuilt binary kit targets Linux `x86_64`; its native helper requires the
 system `libQt6Core.so.6` to provide the versioned symbol `Qt_6.12` (Qt 6.12
@@ -450,7 +478,7 @@ Coinpaper Wayland is distributed under the MIT License (`LICENSE`, Copyright (c)
 
 `THIRD_PARTY_NOTICES.md` documents both bundled third-party components and external dependencies that are not redistributed:
 
-- bundled Coinpaper Core `v0.1.5` under MIT (`core/LICENSE`, `core/ORIGIN.md`), GeoNames geographic data and Beck et al. climate classes under CC BY 4.0 (`core/data/NOTICE.md`), and SunCalc 2.1.4 under BSD 2-Clause (`core/data/SunCalc-LICENSE.txt`);
+- bundled Coinpaper Core `v0.1.6` under MIT (`core/LICENSE`, `core/ORIGIN.md`), GeoNames geographic data and Beck et al. climate classes under CC BY 4.0 (`core/data/NOTICE.md`), and SunCalc 2.1.4 under BSD 2-Clause (`core/data/SunCalc-LICENSE.txt`);
 - the prebuilt Layer Shell helper compiled from the project's MIT source and linked dynamically against the system Layer Shell Qt and Qt 6 libraries;
 - external runtime dependencies not bundled with the kit: Python 3 (PSF-2.0), PySide6/Qt 6 (LGPL-3.0/GPL-2.0/GPL-3.0 variants), Layer Shell Qt (tested package declares GPL-2.0-or-later/LGPL-2.0-or-later), Wayland/graphics/font libraries and compositor/tray services;
 - development/check-only tooling (Git, C++ compiler, `pkg-config`, Qt/Layer Shell Qt development headers, Xvfb, Sway and helper tools, Pillow for optional city-index rebuild) that is not required at runtime and not included in the kit.
@@ -600,7 +628,7 @@ hardware or live exchange run was performed for this release.
 
 ## W4 isolated load measurements
 
-`coinpaper_wayland/check_w4_perf.py` (wrapper `./tools/check-w4-perf.sh`) measures motion, pause and two-screen load through the W4 path: `DisplaySession` with the deterministic fixture and `LayerShellAdapter` surfaces on an isolated headless Sway (`WLR_BACKENDS=headless`, `WLR_RENDERER=pixman`). It creates private XDG directories and two `1280x720` scale `1.0` virtual outputs, exports the pinned Core (`v0.1.5` in the current tree; the recorded measurements used `v0.1.1`), uses Aurora BTC/USD 24H with the fixed Moscow city and fixed time, and never touches the active session. Each scenario runs in a fresh process: 3 s moving warmup, pause scenarios pause all engines and settle for 0.5 s, then a 10 s Qt event-loop sample with two repeats in symmetric order (`motion-1`, `pause-1`, `motion-2`, `pause-2`, then reversed). CPU is `process_time` across all threads as percent of one logical core, RSS is `VmRSS` at the end, and frame rate is `QQuickView.frameSwapped` per screen.
+`coinpaper_wayland/check_w4_perf.py` (wrapper `./tools/check-w4-perf.sh`) measures motion, pause and two-screen load through the W4 path: `DisplaySession` with the deterministic fixture and `LayerShellAdapter` surfaces on an isolated headless Sway (`WLR_BACKENDS=headless`, `WLR_RENDERER=pixman`). It creates private XDG directories and two `1280x720` scale `1.0` virtual outputs, exports the pinned Core (`v0.1.6` in the current tree; the recorded measurements used `v0.1.1`), uses Aurora BTC/USD 24H with the fixed Moscow city and fixed time, and never touches the active session. Each scenario runs in a fresh process: 3 s moving warmup, pause scenarios pause all engines and settle for 0.5 s, then a 10 s Qt event-loop sample with two repeats in symmetric order (`motion-1`, `pause-1`, `motion-2`, `pause-2`, then reversed). CPU is `process_time` across all threads as percent of one logical core, RSS is `VmRSS` at the end, and frame rate is `QQuickView.frameSwapped` per screen.
 
 Verified in isolation on 21 December 2026 with Qt 6.12.1, QPA `wayland`, OpenGL 4.6 Mesa 26.3.1 `llvmpipe` (software, no `/dev/dri` in the sandbox). The table shows the mean of two runs; parentheses give the CPU range:
 
@@ -640,7 +668,7 @@ Minimal future boundary (requires a separate design decision for the refactor, n
 
 ## Standalone live-verification kits (Hyprland and Niri)
 
-### W6.5 verification kits (current Core v0.1.5, W6.4.1 fixes)
+### W6.5 verification kits (current Core v0.1.6, W6.4.1 fixes)
 
 Separate W6.5 stands are built with `python3 tools/build-w6.5-kits.py`:
 
@@ -648,7 +676,7 @@ Separate W6.5 stands are built with `python3 tools/build-w6.5-kits.py`:
 - `dist/coinpaper-wayland-w6.5-niri-kit.zip`;
 - `dist/coinpaper-wayland-w6.5-kits.sha256`.
 
-They use the current Core `v0.1.5` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.5`. The beta.2 hardware verification covered Omarchy/Hyprland on eDP-1 at 125% and 187.5%; no Sway, Niri or 4K beta.2 hardware runs were performed. W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
+They use the current Core `v0.1.6` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.6`. The published beta.2 hardware verification (Core `v0.1.5`) covered Omarchy/Hyprland on eDP-1 at 125% and 187.5%; no Sway, Niri or 4K beta.2 hardware runs were performed, and no Core `v0.1.6` hardware verification has been performed yet. W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
 
 ### Historical W3 kits (Core v0.1.0)
 

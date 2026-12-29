@@ -1,15 +1,42 @@
 # Coinpaper Wayland compatibility matrix
 
-Coinpaper Wayland `0.1.0-beta.2` is built on stable Coinpaper Core `v0.1.5`
-(`b0f9228a10c15879c3fe5f92e7ddf21a30913277`). Public beta release
-`0.1.0-beta.1` (`09a7d1d`, updated 2026-12-27) remains unchanged on Core
-`v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`). This matrix records only
-checks that were actually performed and separates the current `0.1.0-beta.2`
-verification from historical beta.1/earlier evidence, the installed application
-from the `live_check` stand, physical sessions from nested sessions, and
-automated results from visual confirmation.
+Public beta release `0.1.0-beta.2` (`113b824`, updated 2026-12-29) ships with
+Coinpaper Core `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); published
+beta.2 archives remain on Core `v0.1.5`. Public beta.1 (`09a7d1d`, updated
+2026-12-27) remains unchanged on Core `v0.1.3`
+(`342db601c44a591bc9317e9e8f745d26db7d3727`). The current local
+`integration/core-0.1.6` branch keeps version `0.1.0-beta.2` and integrates
+stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). This matrix
+records only checks that were actually performed and separates the current Core
+0.1.6 integration checks from public beta.2/Core 0.1.5 verification and
+historical beta.1/earlier evidence, the installed application from the
+`live_check` stand, physical sessions from nested sessions, and automated
+results from visual confirmation.
 
-## Current release 0.1.0-beta.2 — verification status
+## Core v0.1.6 integration (unreleased, version 0.1.0-beta.2)
+
+The local `integration/core-0.1.6` branch (unreleased; not published) pins stable
+Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). `core.lock` records
+all 27 runtime files with Git mode, size and SHA-256; relative to `v0.1.5` only
+`Landscape.js`, `Sky.js` and `scripts/quotes.py` changed (`User-Agent:
+Coinpaper-Core/0.1.6`), while `runtime.txt`, both shader binaries, QML files,
+public interfaces and license/attribution files are unchanged. Core 0.1.6
+improves the Landscape night scene: moonlit rock faces stand out more clearly
+against distant slopes and mist; twilight contrast follows the balance of
+sunlight and moonlight; clouds softly dim the covered part of the Moon. Aurora,
+Blueprint, Terminal and Zen are unchanged.
+
+Isolated checks cover Core provenance/export for all 27 files, the changed
+Landscape/Sky runtime and `Coinpaper-Core/0.1.6` User-Agent, engine loading, all
+five scenes, pause/resume, pause color snap and Aurora's crisp-fill regression;
+W3 compatibility remains pinned to `v0.1.0`. The published beta.2 release and
+its hardware verification (including the Omarchy/Hyprland 125% and 187.5% run
+and supplementary nested 175% first frame) remain Core `v0.1.5` evidence. No
+physical hardware verification, 4K CPU/DRM measurement, new archive or
+publication has been performed for Core `v0.1.6`, and the application version
+remains `0.1.0-beta.2`.
+
+## Public release 0.1.0-beta.2 (Core v0.1.5) — verification status
 
 - **Core and software isolation:** `core.lock` pins Core `v0.1.5`
   (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`) with all 27 runtime files, Git
@@ -63,15 +90,15 @@ automated results from visual confirmation.
 
 | Component | Tested environment |
 |---|---|
-| Current beta.2 hardware check | Omarchy/Hyprland on laptop eDP-1 1920×1080 at 125% and 187.5% with a real BTC/USD 24H quote (29 December 2026); no Sway, Niri or 4K beta.2 hardware checks |
+| Public beta.2 hardware check (Core v0.1.5) | Omarchy/Hyprland on laptop eDP-1 1920×1080 at 125% and 187.5% with a real BTC/USD 24H quote (29 December 2026); no Sway, Niri or 4K beta.2 hardware checks |
 | Primary OS/session | Historical beta.1/W6.5 evidence: Omarchy 4.6.3 / Arch Linux `x86_64`, Hyprland on Intel i915 |
 | Python / PySide6 / Qt | Python 3.14.10, PySide6/Qt 6.12.1 |
 | Layer Shell Qt | layer-shell-qt 6.8.3 (W6.5/Omarchy); layer-shell-qt 6.8.4 (clean Arch container) (`libLayerShellQtInterface.so.6`) |
 | Graphics in isolation | Mesa 26.3.1 `llvmpipe`, OpenGL 4.6 (software, earlier isolated checks); Mesa 26.3.3 `llvmpipe` via Xvfb/xcb, OpenGL window API (clean Arch container) |
 | Nested compositor checks | Historical evidence: Hyprland 0.57.2 / Aquamarine 0.16.0, Sway 1.12, Niri 26.04, with `renderD128` where applicable |
-| Core | Historical beta.1 evidence: `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); current beta.2 pin: `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`), 27 runtime files |
+| Core | Historical beta.1 evidence: `v0.1.3` (`342db601c44a591bc9317e9e8f745d26db7d3727`); public beta.2 pin: `v0.1.5` (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`); current `integration/core-0.1.6` pin: `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`), 27 runtime files |
 
-## Core v0.1.5 verification details (beta.2, isolated)
+## Public release beta.2 Core v0.1.5 verification details (isolated)
 
 The beta.2 release pins stable Core `v0.1.5`
 (`b0f9228a10c15879c3fe5f92e7ddf21a30913277`): `core.lock` records all 27 runtime
@@ -187,14 +214,15 @@ The prebuilt binary kit targets Linux `x86_64`. Its native Layer Shell helper
 requires the system `libQt6Core.so.6` to export the versioned symbol
 `Qt_6.12` (Qt 6.12 ABI) and requires `libLayerShellQtInterface.so.6`.
 W5.5 preflight rejects an incompatible system before changing files. Core
-`v0.1.5` imports `QtQuick.Shapes` and `QtQuick.Effects`; Qt >= 6.5 is needed
+`v0.1.6` imports `QtQuick.Shapes` and `QtQuick.Effects`; Qt >= 6.5 is needed
 for the latter, and LayerShellQt >= 6.6 is required by the helper calls.
 GNOME Workstation and compositors without `wlr-layer-shell` are outside this
 adapter.
 
 ## Remaining limitations
 
-- Current `0.1.0-beta.2` hardware verification covers Omarchy/Hyprland on the
+- The current unreleased Core `v0.1.6` integration has isolated checks only; no physical hardware verification, 4K CPU/DRM measurement, new archive or publication has been performed. The public beta.2 hardware verification applies to Core `v0.1.5` and does not qualify Core `v0.1.6`; the application version remains `0.1.0-beta.2`.
+- Public beta.2 `0.1.0-beta.2` hardware verification (Core `v0.1.5`) covers Omarchy/Hyprland on the
   laptop eDP-1 1920×1080 at 125% and 187.5% with a real BTC/USD 24H quote, all
   five scenes, tray/settings, pause/resume, clean quit and wallpaper return,
   plus an isolated-profile update from public beta.1. Physical 175% was not
