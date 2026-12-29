@@ -2,6 +2,62 @@
 
 Each release lists its bundled Core version.
 
+## 0.1.0 - 2026-12-29
+
+First stable Coinpaper Wayland release, built on stable Coinpaper Core `v0.1.6`
+(`155ed0278b6289bfc83183378c2a1c4f5e9f75db`), unchanged from public
+`0.1.0-beta.3` (`084f8b3`). It keeps all beta.3 features and fixes and adds no
+new application features; earlier beta/alpha archives remain unchanged.
+
+### Changed
+
+- Application and installation-kit version is `0.1.0` in
+  `delivery.KIT_VERSION` and `coinpaper_wayland.__version__`; the archive is
+  `coinpaper-wayland-install-0.1.0.zip` with a separate `.sha256` and archive
+  root `coinpaper-wayland-0.1.0/`.
+- Target support matrix fixed for 0.1.0: **Hyprland — stable support**,
+  **Sway — preliminary support**, **Niri — experimental support**. Fedora 45
+  and openSUSE Tumbleweed remain deferred; stock Fedora 44, Debian 13, Ubuntu
+  24.04/26.04, GNOME Workstation, ARM64 and mixed pip PySide6/system
+  LayerShellQt setups remain unsupported by this binary kit.
+- Core `v0.1.6`, `core.lock` and application behavior are unchanged from
+  public beta.3 (27 runtime files, same shader binaries, QML files, public
+  interfaces and licenses/attribution). README, QUICKSTART, COMPATIBILITY,
+  CHANGELOG and RELEASE_NOTES EN/RU and the test version expectations were
+  updated for 0.1.0. Historical beta.3/beta.2/beta.1 verification and
+  limitations remain preserved and clearly separated.
+
+### Verified
+
+- Core provenance/export for all 27 runtime files, four license/attribution
+  files, annotated tag/full commit verification, unchanged W3 `v0.1.0`
+  compatibility and lazy `check_core` isolation passed.
+- One full isolated test-suite run of the 0.1.0 build passed (170 tests,
+  software/offscreen backend), including all five scene switches,
+  pause/resume, pause color snap and the crisp-fill Aurora regression.
+- The 0.1.0 installation ZIP is deterministic and verified by
+  `check-release-kit.py`; repeated builds are byte-identical. Clean install,
+  update from the published beta.3 archive with settings preserved (settings,
+  quote cache, monitor overrides and compositor configurations) and the
+  subsequent uninstall were verified in isolated temporary directories. Docs
+  links, shell syntax and EN/RU parity passed.
+
+### Limitations
+
+- **Final 0.1.0 hardware verification has not been performed yet.** Before
+  publication it must cover update beta.3 -> 0.1.0, two physical monitors with
+  different settings, disconnect/reconnect, sleep/wake, real login autostart
+  enable/disable, all five scenes, settings, tray, pause control, exit,
+  uninstall and restoration of the previous wallpaper, with safe cleanup and
+  restoration of the separate test profile.
+- The historical beta.3 hardware check (`aa9ba4f`, Core `v0.1.6`) covered only
+  Omarchy/Hyprland eDP-1 1920×1080 at 125%: nighttime Landscape, tray,
+  pause/resume, exit, wallpaper return and uninstall preserving settings/cache.
+  It did not cover all five scenes/settings on beta.3, Sway, Niri, 175%, 4K,
+  two monitors, reconnect, sleep or real login autostart. Public beta.2 and
+  beta.1/W6.5 results remain historical evidence and do not qualify 0.1.0. No
+  4K CPU/DRM measurements for Core 0.1.6 are available.
+
 ## 0.1.0-beta.3 - 2026-12-29
 
 Third public beta of Coinpaper Wayland, built on stable Coinpaper Core

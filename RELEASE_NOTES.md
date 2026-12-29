@@ -1,16 +1,60 @@
-# Coinpaper Wayland 0.1.0-beta.3
+# Coinpaper Wayland 0.1.0
 
-**Release `0.1.0-beta.3` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). The public beta.2 tag `v0.1.0-beta.2` (`113b824`) remains unchanged on Core `v0.1.5`; its historical release notes and hardware verification are preserved below.**
+**Stable release `0.1.0` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`), unchanged from public beta.3 (`084f8b3`). Target support matrix: Hyprland — stable support, Sway — preliminary support, Niri — experimental support. Final 0.1.0 hardware verification has not been performed yet; historical beta.3, beta.2 and beta.1 verification is preserved below.**
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
-compositors. The `0.1.0-beta.3` release builds on public beta.2
-(`113b824`) and updates the bundled Core from `v0.1.5` to stable `v0.1.6`; it
-keeps all beta.2 features and fixes and adds no new application features. It
-retains the W6.4.1 Hyprland visibility corrections and the settings-window UX
-fix from commit `5249824`. Earlier alpha, beta.1 and beta.2 archives remain
+compositors. The `0.1.0` stable release builds on public beta.3 (`084f8b3`)
+with the same stable Core `v0.1.6`; it keeps all beta.3 features and fixes and
+adds no new application features. It retains the W6.4.1 Hyprland visibility
+corrections and the settings-window UX fix from commit `5249824`. Core,
+`core.lock`, application behavior and earlier alpha/beta archives remain
 unchanged.
 
-## What changed in 0.1.0-beta.3
+## What changed in 0.1.0
+
+- The application and installation-kit version is `0.1.0`; the archive is
+  `coinpaper-wayland-install-0.1.0.zip` with a separate `.sha256` and archive
+  root `coinpaper-wayland-0.1.0/`.
+- **Target support matrix for 0.1.0:** **Hyprland — stable support** (primary
+  compositor on Omarchy/Arch Linux `x86_64` with the tested Qt/PySide6 6.12 and
+  LayerShellQt stack); **Sway — preliminary support** (nested runtime evidence
+  only; no physical qualification); **Niri — experimental support**
+  (fixed-fixture stand only; installed application and automatic visibility
+  unverified). Fedora 45 and openSUSE Tumbleweed are deferred; stock Fedora 44,
+  Debian 13, Ubuntu 24.04/26.04, GNOME Workstation, ARM64 and mixed pip
+  PySide6/system LayerShellQt setups are not supported by this binary kit.
+- Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`) and `core.lock`
+  are unchanged from public beta.3: all 27 runtime files, shader binaries, QML
+  files, public interfaces and license/attribution files remain as shipped in
+  beta.3. No application features or runtime dependencies were added. Bilingual
+  documentation, release metadata and test version expectations are updated for
+  0.1.0; historical beta.3/beta.2/beta.1 verification remains preserved.
+
+## Verification of 0.1.0 (Core v0.1.6)
+
+- Core provenance/export for all 27 runtime files, four license/attribution
+  files, annotated tag/full commit verification, unchanged W3 `v0.1.0`
+  compatibility and lazy `check_core` isolation passed (Core unchanged from
+  beta.3).
+- One full isolated test-suite run of the 0.1.0 build passed with the
+  software/offscreen backend (170 tests), including all five scene switches,
+  pause/resume, pause color snap and the crisp-fill Aurora regression.
+- The 0.1.0 installation kit is deterministic and passes
+  `check-release-kit.py` (archive composition, manifest, SHA-256 and Core
+  provenance). Clean install, update from published beta.3 with settings
+  preserved (settings, quote cache and compositor configurations) and the
+  subsequent uninstall were verified in isolated temporary directories.
+- **Final 0.1.0 hardware verification has not been performed yet.** The planned
+  final scenario covers update beta.3 -> 0.1.0, two physical monitors with
+  different settings, disconnect/reconnect, sleep/wake, real login autostart
+  enable/disable, all five scenes, settings, tray and pause control, exit,
+  uninstall and restoration of the previous wallpaper; results will be recorded
+  after that check. The historical beta.3 hardware check below is beta.3/Core
+  `v0.1.6` evidence and does not qualify 0.1.0. No 4K CPU/DRM measurements for
+  Core 0.1.6 are available; Sway, Niri, 175% and 4K are not hardware-validated
+  for 0.1.0.
+
+## Historical beta.3 changes (Core v0.1.6)
 
 - The bundled Core moves from `v0.1.5` (public beta.2) to stable `v0.1.6`
   (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). Relative to `v0.1.5` only
@@ -28,7 +72,7 @@ unchanged.
   documentation are updated for Core 0.1.6/beta.3. The public beta.2 release
   and its hardware verification remain historical Core `v0.1.5` evidence.
 
-## Verification of 0.1.0-beta.3 (Core v0.1.6)
+## Historical public beta.3 verification (Core v0.1.6)
 
 - Core provenance/export for all 27 runtime files, four license/attribution
   files, annotated tag/full commit verification, unchanged W3 `v0.1.0`
@@ -114,20 +158,20 @@ unchanged.
 
 ## Release artifacts
 
-- `coinpaper-wayland-install-0.1.0-beta.3.zip`
-- `coinpaper-wayland-install-0.1.0-beta.3.zip.sha256`
+- `coinpaper-wayland-install-0.1.0.zip`
+- `coinpaper-wayland-install-0.1.0.zip.sha256`
 
 Verify the downloaded archive before extracting:
 
 ```sh
-sha256sum -c coinpaper-wayland-install-0.1.0-beta.3.zip.sha256
+sha256sum -c coinpaper-wayland-install-0.1.0.zip.sha256
 ```
 
 The archive contains the application package, the bundled Coinpaper Core
-runtime (`v0.1.6`, MIT plus data attribution files; the public beta.2 archive
-remains on Core `v0.1.5`), the prebuilt Layer Shell helper, `install.sh`,
-`install.py`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`,
-README files and release/quick-start/compatibility documents.
+runtime (`v0.1.6`, unchanged from beta.3; MIT plus data attribution files), the
+prebuilt Layer Shell helper, `install.sh`, `install.py`, `uninstall.sh`,
+`launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, README files and
+release/quick-start/compatibility documents.
 
 **Binary kit requirements:** Linux `x86_64`; the system `libQt6Core.so.6`
 must provide the versioned symbol `Qt_6.12` (Qt 6.12 ABI), and the system
@@ -142,9 +186,9 @@ See [QUICKSTART.md](QUICKSTART.md) (English) or
 ```sh
 set -eu
 kit=$(mktemp -d)
-sha256sum -c coinpaper-wayland-install-0.1.0-beta.3.zip.sha256
-unzip coinpaper-wayland-install-0.1.0-beta.3.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-beta.3/install.sh"
+sha256sum -c coinpaper-wayland-install-0.1.0.zip.sha256
+unzip coinpaper-wayland-install-0.1.0.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0/install.sh"
 "$HOME/.local/bin/coinpaper-wayland" run
 ```
 
@@ -161,11 +205,34 @@ files. Settings, cache and foreign files survive update and uninstall.
 ## Compatibility and hardware verification scope
 
 See [COMPATIBILITY.md](COMPATIBILITY.md) and
-[COMPATIBILITY.ru.md](COMPATIBILITY.ru.md) for the full matrix. The beta.3
-release keeps the same binary requirements as beta.2. The historical
-beta.1 matrix and W6.5 results below apply to Core `v0.1.3`.
+[COMPATIBILITY.ru.md](COMPATIBILITY.ru.md) for the full matrix. The 0.1.0
+stable release adds no new application features over beta.3 and keeps the same
+binary kit requirements. **Final 0.1.0 physical hardware verification has not
+been performed yet:** update beta.3 -> 0.1.0, two physical monitors with
+different settings, disconnect/reconnect, sleep/wake, real login autostart
+enable/disable, all five scenes, settings, tray, pause, exit, uninstall and
+wallpaper restoration remain to be checked and documented. The historical
+beta.3 check (Core `v0.1.6`, `aa9ba4f`) on Omarchy/Hyprland eDP-1 at 125%
+(nighttime Landscape, tray, pause/resume, exit, wallpaper return and uninstall
+preserving settings/cache) is beta.3 evidence only. Public beta.2 hardware
+verification (Core `v0.1.5`, eDP-1 125% and 187.5%, all five scenes, settings,
+tray, pause/resume, clean quit, isolated beta.1->beta.2 update, supplementary
+nested 175% first frame) and beta.1/W6.5 results are historical evidence and do
+not qualify 0.1.0. Sway, Niri, 4K and physical 175% were not hardware-verified
+for beta.2, beta.3 or 0.1.0. No 4K CPU/DRM measurement is available for Core
+0.1.6.
 
-### Historical beta.1 support matrix (Core v0.1.3; historical evidence, not beta.2 or beta.3 qualification)
+### Support matrix for 0.1.0
+
+| Compositor / environment | Status |
+|---|---|
+| Hyprland on Omarchy/Arch Linux `x86_64` | Stable support (primary; final 0.1.0 physical check pending) |
+| Sway | Preliminary support (nested runtime evidence only; no physical qualification) |
+| Niri | Experimental support (fixed-fixture stand only; installed app/automatic visibility unverified) |
+| Fedora 45, openSUSE Tumbleweed | Deferred to separate checks |
+| Stock Fedora 44, Debian 13, Ubuntu 24.04/26.04, GNOME Workstation, ARM64, mixed pip PySide6/system LayerShellQt | Not supported by this binary kit |
+
+### Historical beta.1 support matrix (Core v0.1.3; historical evidence, not beta.2/beta.3/0.1.0 qualification)
 
 | Platform | Status (beta.1 evidence) |
 |---|---|
@@ -178,7 +245,7 @@ beta.1 matrix and W6.5 results below apply to Core `v0.1.3`.
 ### Historical W6.5 hardware/runtime basis (Core v0.1.3)
 
 Installed candidate `a38d462` and W6.5.1 stands `bc01b66` (Core `v0.1.3`; not
-the `07d1a36` build and not beta.2):
+the `07d1a36` build and not beta.2/beta.3/0.1.0):
 
 - **Hyprland (primary):** M1 — installed application in the active
   Omarchy/Hyprland session on eDP-1: Aurora with real quotes, tray, settings,
@@ -223,7 +290,9 @@ W6.5 hardware/runtime results above (installed candidate `a38d462` and stands
 `07d1a36` build. The beta.2 release with Core `v0.1.5` is covered by the
 verification above (physical Omarchy/Hyprland eDP-1 at 125% and 187.5%, plus a
 supplementary nested Hyprland 175% first-frame check); physical 175%, Sway,
-Niri and 4K were not hardware-verified for beta.2.
+Niri and 4K were not hardware-verified for beta.2. The historical beta.3
+hardware check (Core `v0.1.6`) is recorded above; final 0.1.0 hardware
+verification remains pending.
 
 ## Settings and visibility fixes inherited since 0.1.0-alpha.2
 
@@ -240,20 +309,29 @@ Niri and 4K were not hardware-verified for beta.2.
   does not create an explicit override, while existing explicit overrides are
   preserved.
 - At the beta.1 release Core was `v0.1.3`; the public beta.2 release remains on
-  Core `v0.1.5`; the beta.3 candidate integrates Core `v0.1.6` with the same
-  27-file runtime layout. No new runtime dependencies were added.
+  Core `v0.1.5`; public beta.3 and stable 0.1.0 use Core `v0.1.6` with the
+  same 27-file runtime layout. No new runtime dependencies were added.
 
 ## Known limitations
 
-- The beta.3 hardware check did not cover Sway, Niri, 175% scaling or 4K. No
-  4K CPU/DRM measurements were taken.
+- **Final 0.1.0 hardware verification has not been performed yet.** Before
+  publication the final physical scenario must cover update beta.3 -> 0.1.0,
+  two physical monitors with different settings, disconnect/reconnect,
+  sleep/wake, real login autostart enable/disable, all five scenes, settings,
+  tray, pause control, exit, uninstall and restoration of the previous
+  wallpaper. The historical beta.3 hardware check (Core `v0.1.6`, `aa9ba4f`)
+  covered only Omarchy/Hyprland eDP-1 at 1920×1080 and 125%: nighttime
+  Landscape, tray, pause/resume, exit, wallpaper return and uninstall
+  preserving settings/cache. It did not cover all five scenes/settings on
+  beta.3, Sway, Niri, 175% scaling, 4K, two monitors, reconnect, sleep or real
+  login autostart. No 4K CPU/DRM measurements for Core 0.1.6 were taken.
 - Public beta.2 `0.1.0-beta.2` hardware verification (Core `v0.1.5`) covers Omarchy/Hyprland on laptop
   eDP-1 1920×1080 at 125% and 187.5% with all five scenes, a real quote, tray,
   settings, pause/resume, clean quit and wallpaper return, plus an
   isolated-profile update from public beta.1. Physical 175% was not verified
   (the laptop used 125% and 187.5%); Sway, Niri and 4K were not
   hardware-verified for beta.2 and historical beta.1/W6.5 results do not
-  qualify beta.2 for them.
+  qualify beta.2 for them; these results do not qualify 0.1.0 either.
 - Risk of mutual wallpaper overlap when Coinpaper Wayland and Coinpaper Live
   (Omarchy) or another bottom/top/overlay wallpaper service run at the same
   time; use one live wallpaper engine per screen. W6.5 M1 observed the
@@ -267,15 +345,17 @@ Niri and 4K were not hardware-verified for beta.2.
   prior W3.1/W5.x results belong to earlier artifacts. The beta.2 physical
   check used eDP-1 at 125% and 187.5% (not physical 175%) and did not verify
   real login/reboot autostart, dual-monitor reconnect/sleep or long-duration
-  soak.
+  soak. The beta.3 check was limited to a single eDP-1 at 125%; the final 0.1.0
+  hardware verification of dual monitors, reconnect, sleep and real login
+  autostart remains pending.
 - Sway is preliminary for historical beta.1 evidence: nested runtime only;
   physical DRM/KMS, hotplug, sleep, tray, real login autostart and automatic
-  layer visibility remain unverified. Beta.2 has no Sway hardware verification.
+  layer visibility remain unverified. No physical Sway hardware verification exists for beta.2, beta.3 or 0.1.0.
 - Niri is experimental for historical beta.1 evidence: stand-only verification,
   automatic visibility `UNVERIFIED`, first-run empty-window observation
   unresolved, `complete=false`, no installed-app/settings/tray/autostart/real-
-  quotes verification, and no physical DRM/hotplug/sleep testing. Beta.2 has
-  no Niri hardware verification.
+  quotes verification, and no physical DRM/hotplug/sleep testing. No physical
+  Niri hardware verification exists for beta.2, beta.3 or 0.1.0.
 - M2 and M5 are targeted `complete=false` runs, not the full W3 matrix. Several
   results rely on owner visual confirmation rather than automated capture.
 - Fedora 45 and openSUSE Tumbleweed are deferred until separate checks; stock
@@ -286,13 +366,14 @@ Niri and 4K were not hardware-verified for beta.2.
   were not repeated in W6.5 (W6.1/W6.2 isolated baselines remain); cumulative
   transparency, Niri `Request::Layers` diagnostics and third-party service
   detectors are not implemented.
-- Current beta.2 with Core `v0.1.5`: the supplementary nested Hyprland 175%
+- Historical beta.2 with Core `v0.1.5`: the supplementary nested Hyprland 175%
   first-frame check showed crisp edges and halo, but physical 175% was not
   verified and Sway, Niri and 4K were not hardware-verified. No new hardware
-  4K CPU/DRM measurement for Core 0.1.5 is available; removing the EdgeFade
-  Canvas is expected to reduce the 0.1.4 Aurora overhead, but this is not
-  hardware-confirmed. Public beta.1 artifacts and historical R2/R3/W6.5
-  evidence remain on Core `v0.1.3`.
+  4K CPU/DRM measurement for Core 0.1.5 or 0.1.6 is available; removing the
+  EdgeFade Canvas was expected to reduce the 0.1.4 Aurora overhead, but this is
+  not hardware-confirmed. Public beta.1 artifacts and historical R2/R3/W6.5
+  evidence remain on Core `v0.1.3`; final 0.1.0 hardware verification remains
+  pending.
 
 ## Clock hint and licensing
 

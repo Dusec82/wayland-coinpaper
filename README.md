@@ -2,55 +2,86 @@
 
 [По-русски](README.ru.md) · Design and milestones (PLAN.md, in repository) · [Quick start](QUICKSTART.md) · [Compatibility](COMPATIBILITY.md) · [Changelog](CHANGELOG.md) · [Release notes](RELEASE_NOTES.md)
 
-**Release `0.1.0-beta.3` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). The public beta.2 tag `v0.1.0-beta.2` (`113b824`) remains unchanged on Core `v0.1.5` with its historical hardware verification below.**
+**Release `0.1.0` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). Target support matrix: Hyprland — stable support, Sway — preliminary support, Niri — experimental support. The public beta.3 tag `v0.1.0-beta.3` (`084f8b3`) and earlier beta releases remain unchanged; their hardware verification is preserved as historical evidence below.**
 
-Live wallpapers for Hyprland, Sway and Niri. The `0.1.0-beta.3` release
-builds on public beta.2 (`113b824`) and updates the bundled Core from `v0.1.5`
-to `v0.1.6`; it keeps all beta.2 features and fixes and adds no new application
-features. It retains the W6.4.1 Hyprland visibility fixes and the settings-window
-fix `5249824`. The public beta.2 release, its hardware verification and the
-earlier alpha/beta.1/beta.2 archives remain unchanged.
+Live wallpapers for Hyprland, Sway and Niri. The `0.1.0` stable release
+builds on public beta.3 (`084f8b3`) with the same stable Core `v0.1.6`; it
+keeps all beta.3 features and fixes and adds no new application features. It
+retains the W6.4.1 Hyprland visibility fixes and the settings-window fix
+`5249824`. Core, `core.lock`, application behavior and the earlier alpha/beta
+archives remain unchanged.
 
-## 0.1.0-beta.3 release
+## 0.1.0 release
 
-- **Version:** `0.1.0-beta.3` in the package and installation kit; the archive is
-  `coinpaper-wayland-install-0.1.0-beta.3.zip` with a separate `.sha256` and
-  root `coinpaper-wayland-0.1.0-beta.3/`.
+- **Version:** `0.1.0` in the package and installation kit; the archive is
+  `coinpaper-wayland-install-0.1.0.zip` with a separate `.sha256` and root
+  `coinpaper-wayland-0.1.0/`.
 - **Core:** stable `v0.1.6`, commit
-  `155ed0278b6289bfc83183378c2a1c4f5e9f75db`; `core.lock` records all 27 runtime
-  files with Git mode, size and SHA-256. Relative to `v0.1.5` only
-  `Landscape.js`, `Sky.js` and `scripts/quotes.py` changed (`User-Agent:
-  Coinpaper-Core/0.1.6`); the runtime list, both shader binaries, QML files,
-  public interfaces and license/attribution files are unchanged. Core 0.1.6
-  improves the Landscape night scene: moonlit rock faces stand out more clearly
-  against distant slopes and mist; at twilight the contrast follows the balance
-  of sunlight and moonlight; and clouds softly dim the part of the Moon they
-  cover. Aurora, Blueprint, Terminal and Zen are unchanged. Relative to beta.2
-  (Core `v0.1.5`), beta.3 updates the bundled Core to `v0.1.6` and the
-  application/archive version, with no new application features.
-- **Verification:** Core provenance/export for all 27 files, unchanged W3
-  `v0.1.0` compatibility, engine loading and all five scene switches,
-  pause/resume, pause color snap, the crisp-fill Aurora regression and a
-  moonlit-night Landscape probe passed; one full isolated test-suite run passed
-  (170 tests). The beta.3 installation kit is deterministic and passes
-  `check-release-kit.py`; clean install, update from public beta.2 with settings
-  preserved and subsequent uninstall were verified in isolated temporary
-  directories.
-- On 29 December 2026, beta.3 (aa9ba4f, Core v0.1.6) passed a live check on
-  Omarchy/Hyprland in an isolated profile on eDP-1 at 1920×1080 and 125%
-  scale. We verified nighttime Landscape (Moscow, BTC/USD 24H), the tray icon,
-  pause, resume, clean exit and restoration of the previous wallpaper.
-  Uninstall preserved settings and the quote cache. The beta.3 hardware check
-  did not cover Sway, Niri, 175% scaling or 4K. No 4K CPU/DRM measurements
-  were taken.
+  `155ed0278b6289bfc83183378c2a1c4f5e9f75db`, unchanged from public beta.3;
+  `core.lock` records all 27 runtime files with Git mode, size and SHA-256.
+  Relative to `v0.1.5` only `Landscape.js`, `Sky.js` and `scripts/quotes.py`
+  changed (`User-Agent: Coinpaper-Core/0.1.6`); the runtime list, both shader
+  binaries, QML files, public interfaces and license/attribution files are
+  unchanged. Core 0.1.6 improves the Landscape night scene: moonlit rock faces
+  stand out more clearly against distant slopes and mist; at twilight the
+  contrast follows the balance of sunlight and moonlight; and clouds softly dim
+  the part of the Moon they cover. Aurora, Blueprint, Terminal and Zen are
+  unchanged. Core and `core.lock` were not modified for 0.1.0.
+- **Target support matrix:** **Hyprland — stable support** (primary compositor;
+  Omarchy/Arch Linux `x86_64` with the tested Qt/PySide6 6.12 and
+  LayerShellQt stack). **Sway — preliminary support** (nested runtime evidence
+  only; no physical DRM/KMS, autostart, sleep or automatic visibility
+  qualification). **Niri — experimental support** (fixed-fixture stand only;
+  installed application and automatic visibility are not verified). Fedora 45
+  and openSUSE Tumbleweed remain deferred; stock Fedora 44, Debian 13, Ubuntu
+  24.04/26.04, GNOME Workstation, ARM64 and mixed pip PySide6/system
+  LayerShellQt setups are not supported by this binary kit. See
+  [COMPATIBILITY.md](COMPATIBILITY.md) for evidence boundaries.
+- **Verification:** Core provenance/export for all 27 files and unchanged W3
+  `v0.1.0` compatibility passed; one full isolated test-suite run of the 0.1.0
+  build passed (170 tests, software/offscreen backend). The 0.1.0
+  installation kit is deterministic and passes `check-release-kit.py`; clean
+  install, update from published beta.3 with settings preserved and subsequent
+  uninstall were verified in isolated temporary directories. **Final 0.1.0
+  hardware verification has not been performed yet and must not be inferred
+  from earlier releases.** The 29 December 2026 beta.3 live check on
+  Omarchy/Hyprland (eDP-1 1920×1080, 125%) remains historical beta.3/Core
+  `v0.1.6` evidence; it did not cover all five scenes and the settings window
+  on beta.3, two monitors, reconnect, sleep, real login autostart, 175%, 4K,
+  Sway or Niri, and no 4K CPU/DRM measurements were taken.
 
 Release artifacts are built in a separate ignored directory:
 
 ```sh
-python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.3
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0
 python3 -B tools/check-release-kit.py \
-  --archive dist/0.1.0-beta.3/coinpaper-wayland-install-0.1.0-beta.3.zip
+  --archive dist/0.1.0/coinpaper-wayland-install-0.1.0.zip
 ```
+
+## Historical public release 0.1.0-beta.3 (Core v0.1.6)
+
+- **Version and Core:** public beta.3 (`084f8b3`, tag `v0.1.0-beta.3`) shipped
+  archive `coinpaper-wayland-install-0.1.0-beta.3.zip` with root
+  `coinpaper-wayland-0.1.0-beta.3/` and stable Core `v0.1.6`
+  (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`); relative to `v0.1.5` only
+  `Landscape.js`, `Sky.js` and `scripts/quotes.py` changed (`User-Agent:
+  Coinpaper-Core/0.1.6`). The 27-file runtime list, shader binaries, QML files,
+  public interfaces and licenses/attribution were unchanged.
+- **Verification:** Core provenance/export, W3 `v0.1.0`, engine loading and all
+  five scene switches, pause/resume, pause color snap, crisp Aurora regression
+  and a moonlit-night Landscape probe passed; one full isolated test-suite run
+  passed (170 tests). The beta.3 kit was deterministic and verified by
+  `check-release-kit.py`; clean install, update from public beta.2 and
+  uninstall were verified in isolated temporary directories.
+- **Hardware check (29 December 2026):** beta.3 (`aa9ba4f`, release commit
+  `084f8b3` changed documents only; public archive SHA-256 starts
+  `5b48f1be...`) passed a live check on Omarchy/Hyprland in an isolated profile
+  on eDP-1 at 1920×1080 and 125% scale: nighttime Landscape (Moscow, BTC/USD
+  24H), tray icon, pause, resume, clean exit, restoration of the previous
+  wallpaper and uninstall preserving settings and quote cache. It did not
+  cover Sway, Niri, 175% scaling, 4K, two monitors, reconnect, sleep, real
+  login autostart or all five scenes/settings on beta.3; no 4K CPU/DRM
+  measurements were taken.
 
 ## Historical public release 0.1.0-beta.2 (Core v0.1.5)
 
@@ -100,7 +131,7 @@ python3 -B tools/check-release-kit.py \
   beta.2; historical results in this repository for those areas are
   beta.1/earlier-artifact evidence on Core `v0.1.3` and do not qualify beta.2.
 
-## Historical beta.1 verification (Core v0.1.3, not beta.2 qualification)
+## Historical beta.1 verification (Core v0.1.3, historical evidence, not beta.2/beta.3/0.1.0 qualification)
 
 The public `0.1.0-beta.1` build from commit `07d1a36` (release commit `09a7d1d`)
 was built on Coinpaper Core `v0.1.3`
@@ -398,7 +429,7 @@ Limitations: this verifies runtime export from the local Core Git repository and
 
 ## W5.2 standalone installation kit and clean install
 
-`tools/build-install-kit.py` builds a reproducible self-contained archive; for `0.1.0-beta.3` it is built with `--output-dir dist/0.1.0-beta.3` as `dist/0.1.0-beta.3/coinpaper-wayland-install-0.1.0-beta.3.zip` with `dist/0.1.0-beta.3/coinpaper-wayland-install-0.1.0-beta.3.zip.sha256`. It verifies and exports Core `v0.1.6` from Git objects according to `core.lock` (27 runtime files plus licenses and attribution), includes the Wayland package, the native Layer Shell helper prebuilt for the current Qt 6 ABI, `core.lock`, `install.py`, `install.sh`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, both READMEs, release notes, changelog, quick-start and compatibility documents and a deterministic schema 1 `manifest.json` with per-file mode, size and SHA-256. Archive entries are sorted and use fixed timestamps; repeated builds from the same tree are byte-identical.
+`tools/build-install-kit.py` builds a reproducible self-contained archive; for `0.1.0` it is built with `--output-dir dist/0.1.0` as `dist/0.1.0/coinpaper-wayland-install-0.1.0.zip` with `dist/0.1.0/coinpaper-wayland-install-0.1.0.zip.sha256`. It verifies and exports Core `v0.1.6` from Git objects according to `core.lock` (27 runtime files plus licenses and attribution), includes the Wayland package, the native Layer Shell helper prebuilt for the current Qt 6 ABI, `core.lock`, `install.py`, `install.sh`, `uninstall.sh`, `launch.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, both READMEs, release notes, changelog, quick-start and compatibility documents and a deterministic schema 1 `manifest.json` with per-file mode, size and SHA-256. Archive entries are sorted and use fixed timestamps; repeated builds from the same tree are byte-identical.
 
 The prebuilt binary kit targets Linux `x86_64`; its native helper requires the
 system `libQt6Core.so.6` to provide the versioned symbol `Qt_6.12` (Qt 6.12
@@ -409,11 +440,11 @@ network and no system package changes:
 
 ```sh
 set -eu
-python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.3
-(cd dist/0.1.0-beta.3 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.3.zip.sha256)
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0
+(cd dist/0.1.0 && sha256sum -c coinpaper-wayland-install-0.1.0.zip.sha256)
 kit=$(mktemp -d)
-unzip dist/0.1.0-beta.3/coinpaper-wayland-install-0.1.0-beta.3.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-beta.3/install.sh"
+unzip dist/0.1.0/coinpaper-wayland-install-0.1.0.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0/install.sh"
 ```
 
 The archive SHA-256 is verified against the separate `.sha256` file before extraction; `set -eu` stops the sequence on a checksum or extraction error, and `mktemp -d` creates a unique temporary directory for the extracted kit. The build helper uses exclusive temporary files and atomic replacement so existing symlinked archive/checksum paths are replaced without touching their targets. The installer can also be called as `python3 -B .../install.py [--python PATH]`; `--version` prints the kit version and `--python` selects an interpreter that already has PySide6/Qt 6. The default installation is `$XDG_DATA_HOME/coinpaper-wayland` (`~/.local/share/coinpaper-wayland` if unset) with a launcher symlink at `~/.local/bin/coinpaper-wayland`. The installed tree contains the package, bundled `core/` runtime, `core.lock`, `manifest.json`, `install.json`, a generated shell wrapper and the prebuilt native helper. Existing installation directories, launchers or path collisions are refused for clean install; use `--update` from W5.3 below to update an owned Coinpaper installation. Paths containing `..` are rejected before normalization for environment paths and for an explicit bundled `--core-dir`. The installer never modifies compositor configuration files, autostart entries, settings or cache, and autostart stays opt-in in the settings window.
@@ -430,11 +461,11 @@ The verified kit updates an existing owned Coinpaper Wayland installation in pla
 
 ```sh
 set -eu
-python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.3
-(cd dist/0.1.0-beta.3 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.3.zip.sha256)
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0
+(cd dist/0.1.0 && sha256sum -c coinpaper-wayland-install-0.1.0.zip.sha256)
 kit=$(mktemp -d)
-unzip dist/0.1.0-beta.3/coinpaper-wayland-install-0.1.0-beta.3.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-beta.3/install.sh" --update
+unzip dist/0.1.0/coinpaper-wayland-install-0.1.0.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0/install.sh" --update
 ```
 
 `install.py --update` (or `install.sh --update`) first verifies the downloaded kit with its standard-library pre-check and full delivery/Core verification. Before changing anything it checks that the target directory is a real owned Coinpaper installation: `install.json` matches `manifest.json` (kit name, version, Core pin and manifest SHA-256), every file listed by the existing manifest matches its mode, size and SHA-256, the bundled Core matches `core.lock` and `verify_exported_runtime()`, the launcher wrapper matches the recorded Python interpreter, and `~/.local/bin/coinpaper-wayland` is the expected symlink. A foreign directory, missing or changed owned file, invalid metadata or foreign launcher is refused without changes. Existing foreign files inside the installation directory are allowed and preserved; a new managed path that collides with a foreign path is refused before writes.
@@ -451,12 +482,12 @@ The verified kit removes an owned installation, its launcher and its managed aut
 
 ```sh
 set -eu
-python3 -B tools/build-install-kit.py --output-dir dist/0.1.0-beta.3
-(cd dist/0.1.0-beta.3 && sha256sum -c coinpaper-wayland-install-0.1.0-beta.3.zip.sha256)
+python3 -B tools/build-install-kit.py --output-dir dist/0.1.0
+(cd dist/0.1.0 && sha256sum -c coinpaper-wayland-install-0.1.0.zip.sha256)
 kit=$(mktemp -d)
-unzip dist/0.1.0-beta.3/coinpaper-wayland-install-0.1.0-beta.3.zip -d "$kit"
-"$kit/coinpaper-wayland-0.1.0-beta.3/uninstall.sh"
-# or: "$kit/coinpaper-wayland-0.1.0-beta.3/install.sh" --uninstall
+unzip dist/0.1.0/coinpaper-wayland-install-0.1.0.zip -d "$kit"
+"$kit/coinpaper-wayland-0.1.0/uninstall.sh"
+# or: "$kit/coinpaper-wayland-0.1.0/install.sh" --uninstall
 ```
 
 `uninstall.sh` and `install.py --uninstall` verify the kit with the standard-library pre-check and full delivery/Core verification, then acquire the same exclusive single-instance lock as the application for the whole uninstall, including ownership checks, autostart cleanup and file removal. While held, neither the application nor an update/uninstall can start; if the application is running or an update/uninstall holds the lock, uninstallation refuses before changes. The lock is released on success, refusal and every failure.
@@ -681,7 +712,7 @@ Separate W6.5 stands are built with `python3 tools/build-w6.5-kits.py`:
 - `dist/coinpaper-wayland-w6.5-niri-kit.zip`;
 - `dist/coinpaper-wayland-w6.5-kits.sha256`.
 
-They use the current Core `v0.1.6` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.6`. The published beta.2 hardware verification (Core `v0.1.5`) covered Omarchy/Hyprland on eDP-1 at 125% and 187.5%; no Sway, Niri or 4K beta.2 hardware runs were performed. W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
+They use the current Core `v0.1.6` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.6`. The published beta.2 hardware verification (Core `v0.1.5`) covered Omarchy/Hyprland on eDP-1 at 125% and 187.5%; no Sway, Niri or 4K beta.2 hardware runs were performed. The beta.3 hardware check (Core `v0.1.6`, historical beta.3 evidence, not a 0.1.0 qualification) covered a 125% eDP-1 night Landscape, tray, pause/resume, exit, wallpaper restoration and uninstall preserving settings/cache; final 0.1.0 hardware verification with two monitors, reconnect, sleep and real login autostart is still pending. W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2/beta.3/0.1.0 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
 
 ### Historical W3 kits (Core v0.1.0)
 
