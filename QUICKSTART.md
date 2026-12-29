@@ -6,8 +6,8 @@ This is a short guide for the `0.1.0-beta.3` release candidate: see
 [COMPATIBILITY.md](COMPATIBILITY.md) and the limitations below.
 
 The `0.1.0-beta.3` candidate bundles stable Core `v0.1.6`
-(`155ed0278b6289bfc83183378c2a1c4f5e9f75db`); public beta.2 (`09a7d1d` is
-beta.1; `113b824` is beta.2) remains on Core `v0.1.5`. Beta.3 builds on public
+(`155ed0278b6289bfc83183378c2a1c4f5e9f75db`); public beta.2 (`113b824`) remains
+on Core `v0.1.5`. Beta.3 builds on public
 beta.2, keeps all beta.2 features and fixes, adds no new application features,
 and has passed isolated software/kit checks: Core provenance/export for all 27
 files, unchanged W3 `v0.1.0`, all five scene switches, pause/resume, pause color
@@ -50,7 +50,7 @@ Cancel/Отмена when new changes appear; viewing a monitor that inherits def
 does not create an override.
 
 Historical beta.2 verification (Core `v0.1.5`; not beta.3 qualification): the
-`0.1.0-beta.2` build from commit `07d1a36` (release commit `09a7d1d`/`113b824`)
+`0.1.0-beta.2` build from commit `36f0e9b` (release commit `113b824`)
 was verified in an isolated profile and updated from public beta.1; both ZIP
 checksums matched, settings were preserved and four host configuration
 checksums stayed unchanged. With a real BTC/USD 24H quote, visual checks
