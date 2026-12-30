@@ -10,16 +10,23 @@ import stat
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from . import helper_arch
+
 KIT_NAME = "coinpaper-wayland"
 KIT_VERSION = "0.1.0"
 MANIFEST_NAME = "manifest.json"
 MANIFEST_SCHEMA = 1
+MANIFEST_SCHEMA_V2 = 2
+LEGACY_MANIFEST_ARCH = helper_arch.ARCH_X86_64
 INSTALL_METADATA_NAME = "install.json"
 CORE_LOCK_NAME = "core.lock"
 CORE_DIR_NAME = "core"
 LAUNCHER_NAME = "coinpaper-wayland"
 DESKTOP_NAME = "coinpaper-wayland.desktop"
 ICON_KIT_PATH = "icons/hicolor/scalable/apps/coinpaper-wayland.svg"
+HELPER_SOURCE_PATH = "coinpaper_wayland/native/layershell_helper.cpp"
+HELPER_DIRECTORY = ".local/coinpaper-wayland"
+HELPER_LIBRARY_PREFIX = "liblayershell_helper_"
 
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -153,9 +160,24 @@ def build_manifest(
     kit_root: Path,
     *,
     kit_version: str = KIT_VERSION,
+    schema: int = MANIFEST_SCHEMA,
+    arch: str | None = None,
 ) -> dict[str, Any]:
     from .core import load_core_lock
 
+    schema = _validate_manifest_schema(schema)
+    if schema == MANIFEST_SCHEMA:
+        if arch is not None:
+            raise DeliveryError(
+                "manifest schema 1 does not support the arch field"
+            )
+        manifest_arch: str | None = None
+    else:
+        if arch is None:
+            raise DeliveryError(
+                "manifest schema 2 requires canonical arch (x86_64 or aarch64)"
+            )
+        manifest_arch = _validate_manifest_arch(arch)
     root = Path(kit_root)
     lock = load_core_lock(root / CORE_LOCK_NAME)
     files, _directories = _scan_tree(root)
@@ -176,8 +198,8 @@ def build_manifest(
                 "sha256": sha256_bytes(data),
             }
         )
-    return {
-        "schema": MANIFEST_SCHEMA,
+    document: dict[str, Any] = {
+        "schema": schema,
         "kit": KIT_NAME,
         "kit_version": kit_version,
         "core": {
@@ -188,11 +210,27 @@ def build_manifest(
         },
         "files": entries,
     }
+    if manifest_arch is not None:
+        document["arch"] = manifest_arch
+    return document
 
 
-def write_manifest(kit_root: Path, manifest: dict[str, Any] | None = None) -> Path:
+def write_manifest(
+    kit_root: Path,
+    manifest: dict[str, Any] | None = None,
+    *,
+    schema: int = MANIFEST_SCHEMA,
+    arch: str | None = None,
+) -> Path:
     root = Path(kit_root)
-    document = build_manifest(root) if manifest is None else manifest
+    if manifest is None:
+        document = build_manifest(root, schema=schema, arch=arch)
+    else:
+        if schema != MANIFEST_SCHEMA or arch is not None:
+            raise DeliveryError(
+                "schema/arch options cannot be combined with an explicit manifest"
+            )
+        document = manifest
     path = root / MANIFEST_NAME
     path.write_text(
         json.dumps(
@@ -223,17 +261,43 @@ def _require_exact_mapping(
     return value
 
 
+def _validate_manifest_schema(schema: object) -> int:
+    if type(schema) is not int or schema not in (
+        MANIFEST_SCHEMA,
+        MANIFEST_SCHEMA_V2,
+    ):
+        raise DeliveryError(f"unsupported manifest schema: {schema!r}")
+    return schema
+
+
+def _validate_manifest_arch(arch: object) -> str:
+    if (
+        not isinstance(arch, str)
+        or arch not in helper_arch.SUPPORTED_ARCHITECTURES
+    ):
+        raise DeliveryError(
+            "manifest arch must be canonical x86_64 or aarch64, "
+            f"got {arch!r}"
+        )
+    return arch
+
+
 def validate_manifest(document: object) -> dict[str, Any]:
+    if not isinstance(document, dict):
+        raise DeliveryError(f"{MANIFEST_NAME} must be a JSON object")
+    schema = _validate_manifest_schema(document.get("schema"))
+    keys = {"schema", "kit", "kit_version", "core", "files"}
+    arch: str | None = None
+    if schema == MANIFEST_SCHEMA_V2:
+        if "arch" not in document:
+            raise DeliveryError("manifest schema 2 requires arch")
+        arch = _validate_manifest_arch(document["arch"])
+        keys.add("arch")
     data = _require_exact_mapping(
         document,
-        {"schema", "kit", "kit_version", "core", "files"},
+        keys,
         MANIFEST_NAME,
     )
-    schema = data["schema"]
-    if type(schema) is not int or schema != MANIFEST_SCHEMA:
-        raise DeliveryError(
-            f"unsupported manifest schema: {schema!r}"
-        )
     if data["kit"] != KIT_NAME:
         raise DeliveryError(
             f"unexpected kit name: {data['kit']!r}"
@@ -305,7 +369,7 @@ def validate_manifest(document: object) -> dict[str, Any]:
                 "sha256": digest,
             }
         )
-    return {
+    result: dict[str, Any] = {
         "schema": schema,
         "kit": KIT_NAME,
         "kit_version": version,
@@ -317,6 +381,9 @@ def validate_manifest(document: object) -> dict[str, Any]:
         },
         "files": entries,
     }
+    if arch is not None:
+        result["arch"] = arch
+    return result
 
 
 def load_manifest(manifest_path: Path) -> dict[str, Any]:
@@ -329,6 +396,82 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
             f"invalid kit manifest {path}: {error}"
         ) from error
     return validate_manifest(document)
+
+
+def _verify_kit_helper(root: Path, manifest: dict[str, Any]) -> None:
+    """Verify the single source-hash-named helper ELF against manifest arch."""
+    files = {entry["path"] for entry in manifest["files"]}
+    if HELPER_SOURCE_PATH not in files:
+        raise DeliveryError(
+            "kit is missing Layer Shell helper source: "
+            f"{HELPER_SOURCE_PATH}"
+        )
+    source = read_regular_file(
+        root / HELPER_SOURCE_PATH,
+        "Layer Shell helper source",
+    )
+    digest = sha256_bytes(source)[:16]
+    expected_helper = (
+        f"{HELPER_DIRECTORY}/{HELPER_LIBRARY_PREFIX}{digest}.so"
+    )
+    helper_candidates = sorted(
+        path
+        for path in files
+        if path.startswith(f"{HELPER_DIRECTORY}/")
+        and (
+            PurePosixPath(path).name.startswith(HELPER_LIBRARY_PREFIX)
+            or ".so" in PurePosixPath(path).name
+        )
+    )
+    if not helper_candidates:
+        raise DeliveryError(
+            "kit is missing the Layer Shell helper library: "
+            f"expected {expected_helper}"
+        )
+    if expected_helper not in helper_candidates:
+        raise DeliveryError(
+            "kit Layer Shell helper does not match its source digest: "
+            f"expected {expected_helper} "
+            f"(found {', '.join(helper_candidates)})"
+        )
+    unexpected = [
+        path for path in helper_candidates if path != expected_helper
+    ]
+    if unexpected:
+        raise DeliveryError(
+            "kit must contain exactly one Layer Shell helper library in "
+            f"{HELPER_DIRECTORY}: expected {expected_helper}, "
+            f"unexpected {', '.join(unexpected)}"
+        )
+    expected_arch = (
+        manifest["arch"]
+        if manifest["schema"] == MANIFEST_SCHEMA_V2
+        else LEGACY_MANIFEST_ARCH
+    )
+    helper_data = read_regular_file(
+        root / expected_helper,
+        "Layer Shell helper",
+    )
+    try:
+        actual_arch = helper_arch.elf_arch(helper_data)
+    except helper_arch.HelperArchError as error:
+        raise DeliveryError(
+            f"invalid Layer Shell helper ELF header "
+            f"{expected_helper}: {error}"
+        ) from error
+    try:
+        helper_arch.verify_arch(actual_arch, expected_arch)
+    except helper_arch.HelperArchError as error:
+        origin = (
+            f"manifest arch {expected_arch}"
+            if manifest["schema"] == MANIFEST_SCHEMA_V2
+            else "legacy schema 1 (x86_64)"
+        )
+        raise DeliveryError(
+            "Layer Shell helper architecture mismatch: "
+            f"{expected_helper} is {actual_arch}, "
+            f"expected {expected_arch} ({origin})"
+        ) from error
 
 
 def verify_kit(
@@ -411,6 +554,7 @@ def verify_kit(
             "kit is missing required files: "
             + ", ".join(missing_required)
         )
+    _verify_kit_helper(root, manifest)
 
     from .core import (
         CORE_COMMIT,

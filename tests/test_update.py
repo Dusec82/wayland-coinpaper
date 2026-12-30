@@ -19,6 +19,7 @@ from unittest.mock import patch
 from coinpaper_wayland import installer
 from coinpaper_wayland.autostart import AutostartManager
 from coinpaper_wayland.delivery import (
+    DeliveryError,
     KIT_VERSION,
     build_manifest,
     verify_kit,
@@ -788,7 +789,10 @@ class UpdateTests(unittest.TestCase):
         helper.rename(renamed)
         manifest = build_manifest(broken)
         write_manifest(broken, manifest)
-        verify_kit(broken)
+        with self.assertRaisesRegex(
+            DeliveryError, "does not match its source digest"
+        ):
+            verify_kit(broken)
         result = subprocess.run(
             [str(broken / "install.sh"), "--update"],
             cwd=env["HOME"],

@@ -1,0 +1,575 @@
+"""Delivery manifest schema 1/2 and helper-architecture tests.
+
+All schema/arch/helper/composition checks in ``AutonomousDeliveryTests`` use
+only TemporaryDirectory fixtures assembled from tracked repository files.
+EXPLICITLY SYNTHETIC ELF64 headers (x86_64 and aarch64) are used for the
+helper; they are only byte strings and are never loaded or executed.
+
+``ReleasedArchiveIntegrationTests`` is a separate integration check for the
+released 0.1.0 ZIP. It verifies the published SHA-256 before extraction,
+checks the archive root and every relative path after stripping that root,
+extracts only inside a TemporaryDirectory and is skipped only when the archive
+path is absent (including a patched path in-process).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import struct
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path, PurePosixPath
+from unittest.mock import patch
+
+from coinpaper_wayland import core, delivery, helper_arch
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+RELEASED_ARCHIVE = (
+    PROJECT_ROOT
+    / "dist"
+    / "stable-0.1.0"
+    / "coinpaper-wayland-install-0.1.0.zip"
+)
+RELEASED_ARCHIVE_SHA256 = (
+    "86fb79547464caf1e417d45d18c8090a65083c9b7ffd9c63d48b2b5174ecf9e0"
+)
+ARCHIVE_ROOT_NAME = f"{delivery.KIT_NAME}-{delivery.KIT_VERSION}"
+HELPER_SOURCE_REL = "coinpaper_wayland/native/layershell_helper.cpp"
+HELPER_DIR_REL = ".local/coinpaper-wayland"
+HELPER_PREFIX = "liblayershell_helper_"
+
+# Tracked repository files used to assemble autonomous kit fixtures.
+TRACKED_KIT_FILES = {
+    "install.py": "install.py",
+    "install.sh": "install.sh",
+    "launch.py": "launch.py",
+    delivery.DESKTOP_NAME: f"packaging/{delivery.DESKTOP_NAME}",
+    delivery.ICON_KIT_PATH: f"packaging/{delivery.ICON_KIT_PATH}",
+    "LICENSE": "LICENSE",
+    "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+    "core.lock": "core.lock",
+    "coinpaper_wayland/__init__.py": "coinpaper_wayland/__init__.py",
+    "coinpaper_wayland/application.py": "coinpaper_wayland/application.py",
+    "coinpaper_wayland/delivery.py": "coinpaper_wayland/delivery.py",
+    "coinpaper_wayland/installer.py": "coinpaper_wayland/installer.py",
+    HELPER_SOURCE_REL: HELPER_SOURCE_REL,
+}
+
+
+def _synthetic_elf_header(
+    machine: int,
+    *,
+    magic: bytes = b"\x7fELF",
+) -> bytes:
+    """Return an EXPLICITLY SYNTHETIC ELF64 LE ET_DYN header (never loaded)."""
+    ident = bytearray(16)
+    ident[:4] = magic
+    ident[4] = 2  # ELFCLASS64
+    ident[5] = 1  # ELFDATA2LSB
+    ident[6] = 1  # EV_CURRENT
+    ident[7] = 0
+    header = struct.pack(
+        "<16sHHIQQQIHHHHHH",
+        bytes(ident),
+        3,  # ET_DYN
+        machine,
+        1,  # EV_CURRENT
+        0, 0, 0, 0, 64, 0, 0, 0, 0, 0,
+    )
+    assert len(header) == 64
+    return header
+
+
+# EXPLICITLY SYNTHETIC fixtures; only header bytes, never executed/loaded.
+SYNTHETIC_X86_64_ELF = _synthetic_elf_header(62)
+SYNTHETIC_AARCH64_ELF = _synthetic_elf_header(183)
+
+
+def _expected_helper_rel(kit: Path) -> str:
+    source = (kit / HELPER_SOURCE_REL).read_bytes()
+    digest = hashlib.sha256(source).hexdigest()[:16]
+    return f"{HELPER_DIR_REL}/{HELPER_PREFIX}{digest}.so"
+
+
+def _make_autonomous_kit(directory: Path, helper_bytes: bytes) -> Path:
+    kit = directory / "kit"
+    kit.mkdir()
+    for relative, source_relative in TRACKED_KIT_FILES.items():
+        source = PROJECT_ROOT / source_relative
+        if not source.is_file():
+            raise AssertionError(
+                f"tracked fixture file missing: {source_relative}"
+            )
+        target = kit / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    helper = kit / _expected_helper_rel(kit)
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    helper.write_bytes(helper_bytes)
+    return kit
+
+
+def _write_manifest(kit: Path, *, schema: int = 1, arch: str | None = None) -> dict:
+    manifest = delivery.build_manifest(kit, schema=schema, arch=arch)
+    delivery.write_manifest(kit, manifest)
+    return manifest
+
+
+def _verify_kit_autonomous(kit: Path) -> dict:
+    # Core export files are not needed for manifest/helper delivery checks.
+    with patch.object(core, "verify_exported_runtime"):
+        return delivery.verify_kit(kit)
+
+
+def _archive_member_parts(
+    name: str,
+    *,
+    root_name: str = ARCHIVE_ROOT_NAME,
+) -> tuple[str, ...] | None:
+    """Validate a ZIP member name; return safe relative parts (None for dir)."""
+    if not name or "\0" in name or "\\" in name or name.startswith("/"):
+        raise AssertionError(f"unsafe archive path: {name!r}")
+    parts = name.split("/")
+    if not parts[0] or parts[0] in (".", ".."):
+        raise AssertionError(f"unsafe archive root component: {name!r}")
+    prefix = f"{root_name}/"
+    if name == f"{root_name}/":
+        return None
+    if not name.startswith(prefix):
+        raise AssertionError(
+            f"archive entry outside root {root_name!r}: {name!r}"
+        )
+    relative = name[len(prefix):]
+    if not relative:
+        raise AssertionError(f"empty relative archive path: {name!r}")
+    is_directory = relative.endswith("/")
+    if is_directory:
+        relative = relative[:-1]
+    raw_parts = relative.split("/")
+    if not raw_parts or any(part in ("", ".", "..") for part in raw_parts):
+        raise AssertionError(
+            f"unsafe relative archive path after root: {name!r}"
+        )
+    normalized = PurePosixPath(*raw_parts)
+    if normalized.is_absolute() or normalized.parts != tuple(raw_parts):
+        raise AssertionError(
+            f"unsafe normalized archive path: {name!r}"
+        )
+    return None if is_directory else tuple(raw_parts)
+
+
+def _safe_extract_released_archive(
+    archive_path: Path,
+    destination: Path,
+) -> Path:
+    archive_path = Path(archive_path)
+    destination = Path(destination)
+    if destination.is_symlink() or not destination.is_dir():
+        raise AssertionError(
+            f"extraction destination must be a real directory: {destination}"
+        )
+    destination_resolved = destination.resolve()
+    with zipfile.ZipFile(archive_path) as bundle:
+        infos = bundle.infolist()
+        roots: set[str] = set()
+        for info in infos:
+            name = info.filename
+            if not name or "\0" in name or "\\" in name or name.startswith("/"):
+                raise AssertionError(f"unsafe archive path: {name!r}")
+            first = name.split("/", 1)[0]
+            if not first or first in (".", ".."):
+                raise AssertionError(f"unsafe archive root: {name!r}")
+            roots.add(first)
+            if stat.S_ISLNK((info.external_attr >> 16) & 0xFFFF):
+                raise AssertionError(f"symlink not allowed in archive: {name!r}")
+            _archive_member_parts(name)
+        if roots != {ARCHIVE_ROOT_NAME}:
+            raise AssertionError(
+                f"unexpected archive root(s): {sorted(roots)}; "
+                f"expected {ARCHIVE_ROOT_NAME}"
+            )
+        kit_root = destination_resolved / ARCHIVE_ROOT_NAME
+        entries: list[tuple[zipfile.ZipInfo, tuple[str, ...]]] = []
+        for info in infos:
+            parts = _archive_member_parts(info.filename)
+            if parts is None:
+                continue
+            target = kit_root.joinpath(*parts)
+            try:
+                target.resolve(strict=False).relative_to(destination_resolved)
+            except ValueError as error:
+                raise AssertionError(
+                    f"archive path escapes temporary directory: "
+                    f"{info.filename!r}"
+                ) from error
+            entries.append((info, parts))
+        kit_root.mkdir(parents=True, exist_ok=True)
+        for info, parts in entries:
+            target = kit_root.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(bundle.read(info))
+            mode = (info.external_attr >> 16) & 0o777
+            os.chmod(target, 0o755 if mode & 0o111 else 0o644)
+    if not kit_root.is_dir() or kit_root.is_symlink():
+        raise AssertionError(
+            f"archive root directory missing after extraction: {kit_root}"
+        )
+    return kit_root
+
+
+class AutonomousDeliveryTests(unittest.TestCase):
+    """Autonomous schema/arch/composition/ELF tests without dist archive."""
+
+    def _kit(self, helper_bytes: bytes = SYNTHETIC_X86_64_ELF) -> Path:
+        temporary = tempfile.TemporaryDirectory(
+            prefix="arm55-autonomous-delivery-"
+        )
+        self.addCleanup(temporary.cleanup)
+        return _make_autonomous_kit(Path(temporary.name), helper_bytes)
+
+    def test_schema1_autonomous_build_read_and_verify(self) -> None:
+        kit = self._kit(SYNTHETIC_X86_64_ELF)
+        manifest = delivery.build_manifest(kit)
+        self.assertEqual(manifest["schema"], 1)
+        self.assertNotIn("arch", manifest)
+        delivery.write_manifest(kit, manifest)
+        written = json.loads(
+            (kit / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(written["schema"], 1)
+        self.assertNotIn("arch", written)
+        loaded = delivery.load_manifest(kit / "manifest.json")
+        self.assertEqual(loaded, manifest)
+        self.assertEqual(
+            delivery.validate_manifest(written)["schema"], 1
+        )
+        with patch.object(
+            helper_arch,
+            "host_arch",
+            side_effect=AssertionError("must not compare host architecture"),
+        ), patch.object(
+            helper_arch,
+            "read_helper_arch",
+            side_effect=AssertionError("must use safe read_regular_file"),
+        ):
+            verified = _verify_kit_autonomous(kit)
+        self.assertEqual(verified["schema"], 1)
+        self.assertNotIn("arch", verified)
+        self.assertEqual(
+            helper_arch.elf_arch((kit / _expected_helper_rel(kit)).read_bytes()),
+            "x86_64",
+        )
+
+    def test_schema2_explicit_creation_for_x86_64_and_aarch64(self) -> None:
+        cases = (
+            ("x86_64", SYNTHETIC_X86_64_ELF),
+            ("aarch64", SYNTHETIC_AARCH64_ELF),
+        )
+        for arch, header in cases:
+            with self.subTest(arch=arch):
+                kit = self._kit(header)
+                manifest = delivery.build_manifest(
+                    kit, schema=2, arch=arch
+                )
+                self.assertEqual(manifest["schema"], 2)
+                self.assertEqual(manifest["arch"], arch)
+                delivery.write_manifest(kit, schema=2, arch=arch)
+                written = json.loads(
+                    (kit / "manifest.json").read_text(encoding="utf-8")
+                )
+                self.assertEqual(written["schema"], 2)
+                self.assertEqual(written["arch"], arch)
+                self.assertEqual(
+                    delivery.validate_manifest(written)["arch"], arch
+                )
+                with patch.object(
+                    helper_arch,
+                    "host_arch",
+                    side_effect=AssertionError(
+                        "must not compare host architecture"
+                    ),
+                ), patch.object(
+                    helper_arch,
+                    "read_helper_arch",
+                    side_effect=AssertionError(
+                        "must use safe read_regular_file"
+                    ),
+                ):
+                    verified = _verify_kit_autonomous(kit)
+                self.assertEqual(verified["schema"], 2)
+                self.assertEqual(verified["arch"], arch)
+                delivery.write_manifest(kit, manifest)
+                self.assertEqual(
+                    json.loads(
+                        (kit / "manifest.json").read_text(encoding="utf-8")
+                    ),
+                    manifest,
+                )
+
+    def test_schema2_mismatch_is_rejected_in_both_directions(self) -> None:
+        cases = (
+            ("x86_64", "aarch64", SYNTHETIC_X86_64_ELF),
+            ("aarch64", "x86_64", SYNTHETIC_AARCH64_ELF),
+        )
+        for actual, declared, header in cases:
+            with self.subTest(actual=actual, declared=declared):
+                kit = self._kit(header)
+                _write_manifest(kit, schema=2, arch=declared)
+                with self.assertRaises(delivery.DeliveryError) as raised:
+                    _verify_kit_autonomous(kit)
+                message = str(raised.exception)
+                self.assertIn("architecture mismatch", message)
+                self.assertIn(actual, message)
+                self.assertIn(declared, message)
+
+    def test_arm_helper_cannot_masquerade_as_legacy_schema1(self) -> None:
+        kit = self._kit(SYNTHETIC_AARCH64_ELF)
+        _write_manifest(kit, schema=1)
+        loaded = delivery.load_manifest(kit / "manifest.json")
+        self.assertEqual(loaded["schema"], 1)
+        self.assertNotIn("arch", loaded)
+        with self.assertRaises(delivery.DeliveryError) as raised:
+            _verify_kit_autonomous(kit)
+        message = str(raised.exception)
+        self.assertIn("architecture mismatch", message)
+        self.assertIn("legacy schema 1", message)
+        self.assertIn("aarch64", message)
+        self.assertIn("x86_64", message)
+
+        legacy_with_arch = json.loads(json.dumps(loaded))
+        legacy_with_arch["arch"] = "x86_64"
+        with self.assertRaises(delivery.DeliveryError):
+            delivery.validate_manifest(legacy_with_arch)
+
+    def test_unknown_missing_or_noncanonical_arch_is_rejected(self) -> None:
+        for value in (
+            "amd64",
+            "x86-64",
+            "arm64",
+            "ARM64",
+            "riscv64",
+            "",
+            None,
+            183,
+            ["aarch64"],
+        ):
+            with self.subTest(arch=value):
+                kit = self._kit()
+                with self.assertRaises(delivery.DeliveryError):
+                    delivery.build_manifest(kit, schema=2, arch=value)
+        kit = self._kit()
+        with self.assertRaises(delivery.DeliveryError):
+            delivery.build_manifest(kit, schema=2)
+        with self.assertRaises(delivery.DeliveryError):
+            delivery.build_manifest(kit, schema=1, arch="x86_64")
+        with self.assertRaises(delivery.DeliveryError):
+            delivery.build_manifest(kit, schema=3, arch="x86_64")
+
+        base_manifest = delivery.build_manifest(
+            self._kit(), schema=2, arch="x86_64"
+        )
+        for arch in ("amd64", "arm64", "riscv64", "", None, 183):
+            with self.subTest(validate_arch=arch):
+                manifest = json.loads(json.dumps(base_manifest))
+                manifest["arch"] = arch
+                with self.assertRaisesRegex(
+                    delivery.DeliveryError, "manifest arch"
+                ):
+                    delivery.validate_manifest(manifest)
+        missing = json.loads(json.dumps(base_manifest))
+        del missing["arch"]
+        with self.assertRaisesRegex(delivery.DeliveryError, "requires arch"):
+            delivery.validate_manifest(missing)
+
+        kit = self._kit()
+        manifest = json.loads(json.dumps(base_manifest))
+        manifest["arch"] = "arm64"
+        delivery.write_manifest(kit, manifest)
+        with self.assertRaises(delivery.DeliveryError):
+            delivery.verify_kit(kit)
+
+    def test_missing_extra_or_renamed_helper_is_rejected(self) -> None:
+        # Missing expected helper with a consistent manifest (schema 2/1).
+        for schema, arch in ((2, "x86_64"), (1, None)):
+            with self.subTest(missing_schema=schema):
+                kit = self._kit()
+                helper = kit / _expected_helper_rel(kit)
+                helper.unlink()
+                helper.parent.rmdir()
+                helper.parent.parent.rmdir()
+                _write_manifest(kit, schema=schema, arch=arch)
+                with self.assertRaises(delivery.DeliveryError) as raised:
+                    _verify_kit_autonomous(kit)
+                self.assertIn("Layer Shell helper", str(raised.exception))
+                self.assertIn("missing", str(raised.exception))
+
+        # Extra helper library in the helper directory.
+        kit = self._kit()
+        extra = (
+            kit
+            / HELPER_DIR_REL
+            / "liblayershell_helper_0000000000000000.so"
+        )
+        extra.write_bytes(SYNTHETIC_X86_64_ELF)
+        _write_manifest(kit, schema=2, arch="x86_64")
+        with self.assertRaises(delivery.DeliveryError) as raised:
+            _verify_kit_autonomous(kit)
+        self.assertIn("exactly one", str(raised.exception))
+        self.assertIn("unexpected", str(raised.exception))
+
+        # Any additional .so, including in a nested helper dir, is rejected.
+        kit = self._kit()
+        extra = kit / HELPER_DIR_REL / "nested" / "libextra.so"
+        extra.parent.mkdir(parents=True)
+        extra.write_bytes(SYNTHETIC_X86_64_ELF)
+        _write_manifest(kit, schema=2, arch="x86_64")
+        with self.assertRaisesRegex(
+            delivery.DeliveryError, "exactly one"
+        ):
+            _verify_kit_autonomous(kit)
+
+        # Expected helper renamed away from the source-digest path.
+        kit = self._kit()
+        helper = kit / _expected_helper_rel(kit)
+        renamed = helper.with_name(
+            "liblayershell_helper_0000000000000000.so"
+        )
+        helper.rename(renamed)
+        _write_manifest(kit, schema=2, arch="x86_64")
+        with self.assertRaises(delivery.DeliveryError) as raised:
+            _verify_kit_autonomous(kit)
+        message = str(raised.exception)
+        self.assertIn("does not match its source digest", message)
+        self.assertIn("expected", message)
+
+    def test_corrupted_helper_elf_header_is_rejected(self) -> None:
+        cases = (
+            ("truncated", b"\x7fELF"),
+            ("bad-magic", _synthetic_elf_header(62, magic=b"NOPE")),
+            ("not-elf", b"not an ELF helper fixture" * 3),
+        )
+        for label, data in cases:
+            with self.subTest(case=label):
+                kit = self._kit(data)
+                _write_manifest(kit, schema=2, arch="x86_64")
+                with self.assertRaises(delivery.DeliveryError) as raised:
+                    _verify_kit_autonomous(kit)
+                message = str(raised.exception)
+                self.assertIn("invalid Layer Shell helper ELF header", message)
+                self.assertIn("Layer Shell helper", message)
+
+    def test_schema2_keeps_composition_checksum_path_and_type_checks(
+        self,
+    ) -> None:
+        kit = self._kit()
+        _write_manifest(kit, schema=2, arch="x86_64")
+        license_path = kit / "LICENSE"
+        license_path.write_bytes(license_path.read_bytes() + b"tampered\n")
+        with self.assertRaisesRegex(
+            delivery.DeliveryError, "integrity mismatch"
+        ):
+            _verify_kit_autonomous(kit)
+
+        kit = self._kit()
+        _write_manifest(kit, schema=2, arch="x86_64")
+        (kit / "unexpected.txt").write_bytes(b"extra\n")
+        with self.assertRaisesRegex(
+            delivery.DeliveryError, "unexpected files"
+        ):
+            _verify_kit_autonomous(kit)
+
+        kit = self._kit()
+        _write_manifest(kit, schema=2, arch="x86_64")
+        helper = kit / _expected_helper_rel(kit)
+        target = kit / "synthetic-helper-target.so"
+        target.write_bytes(helper.read_bytes())
+        helper.unlink()
+        helper.symlink_to(target)
+        with self.assertRaisesRegex(
+            delivery.DeliveryError, "symbolic link not allowed"
+        ):
+            _verify_kit_autonomous(kit)
+
+        kit = self._kit()
+        _write_manifest(kit, schema=2, arch="x86_64")
+        os.chmod(kit / "install.sh", 0o644)
+        with self.assertRaisesRegex(
+            delivery.DeliveryError, "mode differs"
+        ):
+            _verify_kit_autonomous(kit)
+
+    def test_archive_extractor_enforces_root_and_safe_relative_paths(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="arm55-archive-safety-"
+        ) as temporary:
+            root = Path(temporary)
+            archive = root / "synthetic-bad.zip"
+            cases = (
+                "outside/install.py",
+                f"{ARCHIVE_ROOT_NAME}/../escape.txt",
+                f"/{ARCHIVE_ROOT_NAME}/install.py",
+                f"{ARCHIVE_ROOT_NAME}/a/./b.txt",
+                f"{ARCHIVE_ROOT_NAME}/a//b.txt",
+            )
+            for index, bad_name in enumerate(cases):
+                with self.subTest(member=bad_name):
+                    archive.write_bytes(b"")
+                    with zipfile.ZipFile(archive, "w") as bundle:
+                        bundle.writestr(bad_name, b"unsafe")
+                    destination = root / f"extract-{index}"
+                    destination.mkdir()
+                    with self.assertRaises(AssertionError):
+                        _safe_extract_released_archive(archive, destination)
+                    self.assertEqual(list(destination.iterdir()), [])
+                    self.assertFalse((root / "escape.txt").exists())
+            # A safe minimal archive with the expected root extracts inside
+            # the temporary destination only.
+            archive.write_bytes(b"")
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr(f"{ARCHIVE_ROOT_NAME}/ok.txt", b"safe\n")
+            destination = root / "extract-ok"
+            destination.mkdir()
+            kit_root = _safe_extract_released_archive(archive, destination)
+            self.assertEqual(kit_root, (destination / ARCHIVE_ROOT_NAME).resolve())
+            self.assertEqual((kit_root / "ok.txt").read_bytes(), b"safe\n")
+            self.assertEqual(
+                list(destination.resolve().rglob("ok.txt")),
+                [kit_root / "ok.txt"],
+            )
+
+
+class ReleasedArchiveIntegrationTests(unittest.TestCase):
+    """Separate integration check for the released 0.1.0 ZIP."""
+
+    def test_released_010_archive_hash_root_paths_and_manifest(self) -> None:
+        archive = RELEASED_ARCHIVE
+        if not archive.is_file():
+            self.skipTest(f"released 0.1.0 ZIP is unavailable: {archive}")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        self.assertEqual(digest, RELEASED_ARCHIVE_SHA256)
+        with tempfile.TemporaryDirectory(
+            prefix="arm55-released-archive-"
+        ) as temporary:
+            destination = Path(temporary)
+            kit = _safe_extract_released_archive(archive, destination)
+            self.assertEqual(kit, (destination / ARCHIVE_ROOT_NAME).resolve())
+            manifest = delivery.verify_kit(kit)
+            self.assertEqual(manifest["schema"], 1)
+            self.assertNotIn("arch", manifest)
+            helper = kit / _expected_helper_rel(kit)
+            self.assertTrue(helper.is_file())
+            self.assertEqual(
+                helper_arch.elf_arch(helper.read_bytes()),
+                "x86_64",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -745,12 +745,15 @@ class InstallKitTests(unittest.TestCase):
         helper.parent.parent.rmdir()
         manifest = build_manifest(kit)
         write_manifest(kit, manifest)
-        verify_kit(kit)
+        with self.assertRaisesRegex(
+            DeliveryError, "Layer Shell helper"
+        ):
+            verify_kit(kit)
         env = self.base_env(base)
         result = self.run_installer(kit, env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Layer Shell helper", result.stderr)
-        self.assertIn("found 0", result.stderr)
+        self.assertIn("missing", result.stderr)
         install_dir = (
             Path(env["XDG_DATA_HOME"]) / "coinpaper-wayland"
         )
@@ -790,7 +793,10 @@ class InstallKitTests(unittest.TestCase):
         helper.rename(renamed)
         manifest = build_manifest(kit)
         write_manifest(kit, manifest)
-        verify_kit(kit)
+        with self.assertRaisesRegex(
+            DeliveryError, "does not match its source digest"
+        ):
+            verify_kit(kit)
         env = self.base_env(base)
         result = self.run_installer(kit, env)
         self.assertNotEqual(result.returncode, 0)
