@@ -53,7 +53,7 @@ jobs:
           # Do NOT install Ubuntu qt6-* or liblayershellqtinterface-dev (Qt 6.4.2/Qt5).
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config ca-certificates curl \
+            build-essential cmake meson libffi-dev libexpat1-dev ninja-build pkg-config ca-certificates curl \
             libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev \
             libgl1-mesa-dev libegl1-mesa-dev libfontconfig1 libdbus-1-3 \
             python3-venv python3-pip
@@ -100,6 +100,23 @@ jobs:
           LD_LIBRARY_PATH="$QT_ROOT/lib" "$QT_ROOT/bin/qmake6" -query QT_VERSION | grep -Fx "$QT_VERSION"
           echo "QT_ROOT=$QT_ROOT" >> "$GITHUB_ENV"
 
+      - name: Build Wayland 1.24 for Qt Wayland private headers
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL "https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.24.0/downloads/wayland-1.24.0.tar.xz" -o wayland.tar.xz
+          echo "82892487a01ad67b334eca83b54317a7c86a03a89cfadacfef5211f11a5d0536  wayland.tar.xz" | sha256sum -c -
+          tar -xf wayland.tar.xz
+          WL_PREFIX="$RUNNER_TEMP/wayland-prefix"
+          meson setup wayland-build wayland-1.24.0 --prefix="$WL_PREFIX" --libdir=lib \
+            -Dtests=false -Ddocumentation=false -Ddtd_validation=false
+          meson install -C wayland-build
+          grep -F 'struct wl_fixes' "$WL_PREFIX/include/wayland-client-protocol.h"
+          echo "WL_PREFIX=$WL_PREFIX" >> "$GITHUB_ENV"
+          echo "$WL_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "PKG_CONFIG_PATH=$WL_PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$WL_PREFIX/lib" >> "$GITHUB_ENV"
+
       - name: Build pinned ECM 6.30.0
         run: |
           set -euo pipefail
@@ -123,13 +140,14 @@ jobs:
             -o "$RUNNER_TEMP/layer-shell-qt.tar.xz"
           echo "$LAYER_SHELL_QT_SHA256  $RUNNER_TEMP/layer-shell-qt.tar.xz" | sha256sum -c -
           tar -xf "$RUNNER_TEMP/layer-shell-qt.tar.xz" -C "$RUNNER_TEMP"
+          pkg-config --exact-version=1.24.0 wayland-client wayland-server
           cmake -S "$RUNNER_TEMP/layer-shell-qt-$LAYER_SHELL_QT_VERSION" \
             -B "$RUNNER_TEMP/layer-shell-qt-build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/layer-shell-qt-prefix" \
             -DKDE_INSTALL_LIBDIR=lib \
             -DKDE_INSTALL_INCLUDEDIR=include \
-            -DCMAKE_PREFIX_PATH="$QT_ROOT;$ECM_PREFIX" \
+            -DCMAKE_PREFIX_PATH="$WL_PREFIX;$QT_ROOT;$ECM_PREFIX" \
             -DCMAKE_SKIP_RPATH=ON \
             -DBUILD_TESTING=OFF
           cmake --build "$RUNNER_TEMP/layer-shell-qt-build"
@@ -267,7 +285,7 @@ jobs:
           export QT_QPA_PLATFORM=offscreen
           export LD_LIBRARY_PATH="$(
             "$RUNNER_TEMP/venv/bin/python" -c 'import PySide6, pathlib; print(pathlib.Path(PySide6.__file__).resolve().parent / "Qt" / "lib")'
-          ):$LS_PREFIX/lib"
+          ):$LS_PREFIX/lib:$WL_PREFIX/lib"
           "$RUNNER_TEMP/venv/bin/python" -B - <<'PY'
           import ctypes, json, os, pathlib, platform, re
           import PySide6, shiboken6
