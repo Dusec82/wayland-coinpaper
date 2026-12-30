@@ -1,0 +1,331 @@
+name: ARM.5.1 aarch64 Layer Shell probe
+
+on:
+  push:
+    branches:
+      - ci/arm64-layer-shell
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe-layer-shell-aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      QT_VERSION: "6.12.1"
+      QT_PACKAGE_VERSION: "6.12.1-0-202611180427"
+      QT_UPDATES_SHA256: "d24359912dd737ed26f39494d3b2eff0b3c2e79150b592d88fd33193861b5c88"
+      QT_REPO: "https://download.qt.io/online/qtsdkrepository/linux_arm64/desktop/qt6_6121/qt6_6121"
+      PYSIDE_VERSION: "6.12.1"
+      ECM_VERSION: "6.30.0"
+      ECM_SHA256: "22c9f7ff930dae7329faebf2942d2424f4a298c43bb3f11e217be6b12f227f6e"
+      LAYER_SHELL_QT_VERSION: "6.8.3"
+      LAYER_SHELL_QT_SHA256: "af3e56be10eb95a5993600449d6c811a08d491f7905c40a1203040b5baf98f9e"
+      HELPER_SOURCE_SHA256: "50fd305d0dc32da82a8275eef5a5b40bf54d2290054f7922932b99e854cc1855"
+      LC_ALL: "C"
+    steps:
+      - name: Checkout (contents read only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check host and Python architecture
+        run: |
+          set -euo pipefail
+          uname -a
+          test "$(uname -m)" = "aarch64"
+          python3 - <<'PY'
+          import platform, struct, sys
+          assert platform.machine() == "aarch64", platform.machine()
+          assert sys.maxsize > 2**32 and struct.calcsize("P") == 8
+          print("python", sys.version.split()[0], platform.machine())
+          PY
+          ldd --version | head -n 1
+          cat /etc/os-release
+
+      - name: Verify source digest and install build dependencies
+        run: |
+          set -euo pipefail
+          echo "$HELPER_SOURCE_SHA256  coinpaper_wayland/native/layershell_helper.cpp" | sha256sum -c -
+          git rev-parse HEAD
+          # Do NOT install Ubuntu qt6-* or liblayershellqtinterface-dev (Qt 6.4.2/Qt5).
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config ca-certificates curl \
+            libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libfontconfig1 libdbus-1-3 \
+            python3-venv python3-pip
+          command -v wayland-scanner
+          wayland-scanner --version
+
+      - name: Install pinned PySide6 6.12.1 aarch64 wheels
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          cat > "$RUNNER_TEMP/pyside-requirements.txt" <<'REQ'
+          PySide6-Essentials==6.12.1 --hash=sha256:4974e608791e40f5280a5f6f001151705be0a3f5624c789b953a54ca56939b55
+          shiboken6==6.12.1 --hash=sha256:dfaa78c84515c0ca6c960092e0482e92792073020afaa986e6ac5d4e35fb4cab
+          REQ
+          "$RUNNER_TEMP/venv/bin/python" -m pip install \
+            --only-binary=:all: --require-hashes --no-cache-dir \
+            -r "$RUNNER_TEMP/pyside-requirements.txt"
+          "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          import platform, pathlib, PySide6, shiboken6
+          from PySide6 import QtCore, QtGui, QtQml, QtQuick, QtWidgets
+          assert platform.machine() == "aarch64"
+          assert PySide6.__version__ == "6.12.1", PySide6.__version__
+          assert QtCore.qVersion() == "6.12.1", QtCore.qVersion()
+          qtlib = pathlib.Path(PySide6.__file__).resolve().parent / "Qt" / "lib"
+          for name in ("libQt6Core.so.6", "libQt6Gui.so.6", "libQt6WaylandClient.so.6"):
+              assert (qtlib / name).is_file(), (name, qtlib)
+          print("PySide6", PySide6.__version__, "Qt", QtCore.qVersion(), "at", QtCore.__file__)
+          PY
+
+      - name: Install pinned Qt 6.12.1 ARM64 SDK
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/python" -m pip install "aqtinstall==3.3.0"
+          curl -fsSL "$QT_REPO/Updates.xml" -o "$RUNNER_TEMP/Updates.xml"
+          echo "$QT_UPDATES_SHA256  $RUNNER_TEMP/Updates.xml" | sha256sum -c -
+          grep -F "<Version>$QT_PACKAGE_VERSION</Version>" "$RUNNER_TEMP/Updates.xml"
+          "$RUNNER_TEMP/venv/bin/aqt" install-qt linux_arm64 desktop \
+            "$QT_VERSION" linux_gcc_arm64 --outputdir "$RUNNER_TEMP/Qt"
+          QT_ROOT="$RUNNER_TEMP/Qt/$QT_VERSION/gcc_arm64"
+          test -f "$QT_ROOT/lib/cmake/Qt6WaylandClientPrivate/Qt6WaylandClientPrivateConfig.cmake"
+          test -f "$QT_ROOT/lib/cmake/Qt6Qml/Qt6QmlConfig.cmake"
+          test -f "$QT_ROOT/lib/pkgconfig/Qt6Core.pc"
+          test -f "$QT_ROOT/lib/pkgconfig/Qt6Gui.pc"
+          LD_LIBRARY_PATH="$QT_ROOT/lib" "$QT_ROOT/bin/qmake6" -query QT_VERSION | grep -Fx "$QT_VERSION"
+          echo "QT_ROOT=$QT_ROOT" >> "$GITHUB_ENV"
+
+      - name: Build pinned ECM 6.30.0
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://download.kde.org/stable/frameworks/6.30/extra-cmake-modules-$ECM_VERSION.tar.xz" \
+            -o "$RUNNER_TEMP/ecm.tar.xz"
+          echo "$ECM_SHA256  $RUNNER_TEMP/ecm.tar.xz" | sha256sum -c -
+          tar -xf "$RUNNER_TEMP/ecm.tar.xz" -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/extra-cmake-modules-$ECM_VERSION" \
+            -B "$RUNNER_TEMP/ecm-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/ecm-prefix" \
+            -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/ecm-build"
+          cmake --install "$RUNNER_TEMP/ecm-build"
+          echo "ECM_PREFIX=$RUNNER_TEMP/ecm-prefix" >> "$GITHUB_ENV"
+
+      - name: Build pinned LayerShellQt 6.8.3
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://download.kde.org/stable/plasma/6.8.3/layer-shell-qt-$LAYER_SHELL_QT_VERSION.tar.xz" \
+            -o "$RUNNER_TEMP/layer-shell-qt.tar.xz"
+          echo "$LAYER_SHELL_QT_SHA256  $RUNNER_TEMP/layer-shell-qt.tar.xz" | sha256sum -c -
+          tar -xf "$RUNNER_TEMP/layer-shell-qt.tar.xz" -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/layer-shell-qt-$LAYER_SHELL_QT_VERSION" \
+            -B "$RUNNER_TEMP/layer-shell-qt-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/layer-shell-qt-prefix" \
+            -DKDE_INSTALL_LIBDIR=lib \
+            -DKDE_INSTALL_INCLUDEDIR=include \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT;$ECM_PREFIX" \
+            -DCMAKE_SKIP_RPATH=ON \
+            -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/layer-shell-qt-build"
+          cmake --install "$RUNNER_TEMP/layer-shell-qt-build"
+          LS_PREFIX="$RUNNER_TEMP/layer-shell-qt-prefix"
+          grep -Eq '^KDE_INSTALL_LIBDIR:[^=]+=lib$' "$RUNNER_TEMP/layer-shell-qt-build/CMakeCache.txt"
+          grep -Eq '^KDE_INSTALL_INCLUDEDIR:[^=]+=include$' "$RUNNER_TEMP/layer-shell-qt-build/CMakeCache.txt"
+          test -f "$LS_PREFIX/include/LayerShellQt/Window"
+          test -f "$LS_PREFIX/lib/libLayerShellQtInterface.so.6"
+          echo "LS_PREFIX=$LS_PREFIX" >> "$GITHUB_ENV"
+
+      - name: Clean-build current layershell_helper.cpp (no cache)
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/python" -B - <<'PY'
+          import os, pathlib
+          for candidate in (pathlib.Path(".local"), pathlib.Path(".local/coinpaper-wayland")):
+              if os.path.lexists(candidate):
+                  raise SystemExit(
+                      f"ERROR: unexpected existing build path (refusing to remove or reuse): {candidate}"
+                  )
+          print("CLEAN_BUILD_DIR_ABSENT: .local/coinpaper-wayland (including broken symlink)")
+          PY
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/pkg-config" <<'SH'
+          #!/bin/sh
+          exec /usr/bin/pkg-config --define-variable=prefix="$QT_ROOT" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/bin/pkg-config"
+          export PATH="$RUNNER_TEMP/bin:$QT_ROOT/bin:$PATH"
+          export PKG_CONFIG_PATH="$QT_ROOT/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          export CXX="g++ -I$LS_PREFIX/include -L$LS_PREFIX/lib"
+          export QT_QPA_PLATFORM=offscreen
+          export PYTHONDONTWRITEBYTECODE=1
+          "$RUNNER_TEMP/venv/bin/python" -B -m coinpaper_wayland.prepare_helper
+          HELPER=".local/coinpaper-wayland/liblayershell_helper_50fd305d0dc32da8.so"
+          "$RUNNER_TEMP/venv/bin/python" -B - <<'PY'
+          import pathlib
+          build_dir = pathlib.Path(".local/coinpaper-wayland")
+          entries = sorted(build_dir.iterdir(), key=lambda path: path.name)
+          assert [path.name for path in entries] == ["liblayershell_helper_50fd305d0dc32da8.so"], entries
+          assert entries[0].is_file() and not entries[0].is_symlink(), entries
+          print("CLEAN_BUILD_OUTPUT_OK:", entries[0])
+          PY
+          echo "HELPER=$HELPER" >> "$GITHUB_ENV"
+
+      - name: Static ELF, ABI, version-symbol and export checks
+        run: |
+          set -euo pipefail
+          file "$HELPER"
+          "$RUNNER_TEMP/venv/bin/python" -B - <<'PY'
+          import hashlib, os, pathlib, struct, subprocess
+          helper = pathlib.Path(os.environ["HELPER"])
+          source = pathlib.Path("coinpaper_wayland/native/layershell_helper.cpp").read_bytes()
+          digest = hashlib.sha256(source).hexdigest()
+          assert digest == "50fd305d0dc32da82a8275eef5a5b40bf54d2290054f7922932b99e854cc1855"
+          assert helper.name == f"liblayershell_helper_{digest[:16]}.so"
+
+          def readelf(*args):
+              command = ["readelf", *map(str, args)]
+              try:
+                  return subprocess.check_output(command, text=True)
+              except subprocess.CalledProcessError as error:
+                  output = (error.output or "").strip()
+                  raise SystemExit(
+                      f"readelf {' '.join(command[1:])} failed (rc={error.returncode}): {output}"
+                  )
+              except OSError as error:
+                  raise SystemExit(f"cannot run readelf {' '.join(command[1:])}: {error}")
+
+          data = helper.read_bytes()
+          assert data[:4] == b"\x7fELF"
+          assert data[4] == 2 and data[5] == 1  # ELFCLASS64, ELFDATA2LSB
+          e_type, e_machine = struct.unpack_from("<HH", data, 16)
+          assert e_type == 3, e_type          # ET_DYN
+          assert e_machine == 183, e_machine  # EM_AARCH64
+          dyn = readelf("-d", helper)
+          print(dyn.strip())
+          needed = set()
+          for line in dyn.splitlines():
+              if "(NEEDED)" in line and "[" in line:
+                  needed.add(line.split("[", 1)[1].split("]", 1)[0])
+          for required in ("libLayerShellQtInterface.so.6", "libQt6Gui.so.6", "libQt6Core.so.6"):
+              assert required in needed, (required, sorted(needed))
+          assert not any("Qt5" in name for name in needed), sorted(needed)
+          versions = readelf("--version-info", helper)
+          assert "Qt_6.12" in versions
+          dynsym = readelf("-W", "--dyn-syms", helper)
+          matches = []
+          for line in dynsym.splitlines():
+              fields = line.split()
+              if len(fields) >= 8 and fields[-1] == "coinpaper_layer_shell_configure":
+                  matches.append(line.strip())
+          assert len(matches) == 1, matches
+          fields = matches[0].split()
+          assert len(fields) == 8, fields
+          num, value, size, sym_type, bind, vis, ndx, name = fields
+          assert name == "coinpaper_layer_shell_configure", fields
+          assert sym_type == "FUNC" and bind == "GLOBAL", fields
+          assert ndx.isdigit() and int(ndx) > 0, fields  # defined section index, not UND
+          print("SYMBOL_OK", matches[0])
+          ls_lib = pathlib.Path(os.environ["LS_PREFIX"]) / "lib" / "libLayerShellQtInterface.so.6"
+          qt_root = os.environ["QT_ROOT"]
+          qt_root_resolved = str(pathlib.Path(qt_root).resolve())
+          for label, path in (("helper", helper), ("LayerShellQt", ls_lib)):
+              try:
+                  dynamic = subprocess.check_output(
+                      ["readelf", "-d", str(path)], text=True
+                  )
+              except subprocess.CalledProcessError as error:
+                  output = (error.output or "").strip()
+                  raise SystemExit(
+                      f"readelf -d failed for {label} {path} (rc={error.returncode}): {output}"
+                  )
+              except OSError as error:
+                  raise SystemExit(f"cannot run readelf -d for {label} {path}: {error}")
+              rpath_entries = [
+                  line.strip()
+                  for line in dynamic.splitlines()
+                  if "(RPATH)" in line or "(RUNPATH)" in line
+              ]
+              for entry in rpath_entries:
+                  if qt_root in entry or qt_root_resolved in entry:
+                      raise SystemExit(
+                          f"ERROR: {label} {path} embeds build-time Qt SDK RPATH/RUNPATH: {entry}"
+                      )
+              print("RPATH_OK", label, rpath_entries)
+          print("HELPER_ELF_OK", {"size": len(data), "e_machine": e_machine, "needed": sorted(needed)})
+          PY
+
+      - name: Real RTLD_NOW load with imported PySide6 and single-Qt check
+        run: |
+          set -euo pipefail
+          unset DISPLAY WAYLAND_DISPLAY
+          export QT_QPA_PLATFORM=offscreen
+          export LD_LIBRARY_PATH="$(
+            "$RUNNER_TEMP/venv/bin/python" -c 'import PySide6, pathlib; print(pathlib.Path(PySide6.__file__).resolve().parent / "Qt" / "lib")'
+          ):$LS_PREFIX/lib"
+          "$RUNNER_TEMP/venv/bin/python" -B - <<'PY'
+          import ctypes, json, os, pathlib, platform, re
+          import PySide6, shiboken6
+          from PySide6 import QtCore, QtGui, QtQml, QtQuick, QtWidgets
+          assert platform.machine() == "aarch64"
+          assert PySide6.__version__ == "6.12.1"
+          assert QtCore.qVersion() == "6.12.1"
+          helper = pathlib.Path(os.environ["HELPER"]).resolve()
+          # RTLD_NOW resolves all undefined symbols; the function is deliberately
+          # NOT called and no QGuiApplication / dummy pointers are constructed.
+          lib = ctypes.CDLL(
+              str(helper),
+              mode=getattr(os, "RTLD_NOW", 0) | getattr(os, "RTLD_LOCAL", 0),
+          )
+          configure = lib.coinpaper_layer_shell_configure
+          assert callable(configure)
+          loaded = set()
+          for line in pathlib.Path("/proc/self/maps").read_text().splitlines():
+              fields = line.split()
+              if fields and fields[-1].startswith("/"):
+                  path = pathlib.Path(fields[-1].split(" (deleted)", 1)[0]).resolve()
+                  if path.exists():
+                      loaded.add(path)
+          pyside_qt_lib = (pathlib.Path(PySide6.__file__).resolve().parent / "Qt" / "lib").resolve()
+          qt_by_soname = {}
+          for path in loaded:
+              if re.fullmatch(r"libQt6.*\.so(\.\d+)*", path.name):
+                  soname = re.sub(r"(\.so\.\d+)(?:\.\d+)+$", r"\1", path.name)
+                  qt_by_soname.setdefault(soname, set()).add(path)
+          for soname in ("libQt6Core.so.6", "libQt6Gui.so.6", "libQt6WaylandClient.so.6"):
+              assert soname in qt_by_soname, (soname, sorted(qt_by_soname))
+              assert len(qt_by_soname[soname]) == 1, (soname, qt_by_soname[soname])
+              assert next(iter(qt_by_soname[soname])).parent == pyside_qt_lib, (
+                  soname, qt_by_soname[soname], pyside_qt_lib
+              )
+          for soname, paths in qt_by_soname.items():
+              assert len(paths) == 1, (soname, paths)
+              assert next(iter(paths)).parent == pyside_qt_lib, (soname, paths)
+          ls_paths = {p for p in loaded if p.name.startswith("libLayerShellQtInterface.so.6")}
+          ls_lib = (pathlib.Path(os.environ["LS_PREFIX"]).resolve() / "lib")
+          assert len(ls_paths) == 1 and next(iter(ls_paths)).parent == ls_lib, (ls_paths, ls_lib)
+          assert helper in loaded, (helper, sorted(p for p in loaded if "layershell" in p.name))
+          assert not any(str(path).startswith(str(pathlib.Path(os.environ["QT_ROOT"]).resolve()))
+                         for path in loaded), "build-time Qt SDK library was loaded"
+          print(json.dumps({
+              "python": platform.machine(),
+              "pyside6": PySide6.__version__,
+              "qt": QtCore.qVersion(),
+              "helper": str(helper),
+              "layer_shell_qt": str(next(iter(ls_paths))),
+              "qt_libraries": {k: sorted(str(p) for p in v) for k, v in sorted(qt_by_soname.items())},
+              "single_qt_copy": True,
+          }, indent=2, sort_keys=True))
+          PY
+
+      - name: Architecture rejection sanity (no product install)
+        run: |
+          set -euo pipefail
+          # Negative check for the future installer/ELF guard is intentionally
+          # left to ARM.5.2; this probe only reports the built helper.
+          echo "Probe complete; no product files, tests, artifacts or releases were produced."
