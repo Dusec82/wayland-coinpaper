@@ -22,7 +22,9 @@ from coinpaper_wayland.autostart import (
     default_launch_command,
 )
 from coinpaper_wayland.delivery import (
+    DESKTOP_NAME,
     DeliveryError,
+    ICON_KIT_PATH,
     KIT_VERSION,
     build_manifest,
     sha256_file,
@@ -199,6 +201,8 @@ class InstallKitTests(unittest.TestCase):
             "COMPATIBILITY.md",
             "COMPATIBILITY.ru.md",
             "coinpaper_wayland/application.py",
+            DESKTOP_NAME,
+            ICON_KIT_PATH,
         ):
             self.assertIn(required, relative)
         self.assertFalse(
@@ -219,6 +223,12 @@ class InstallKitTests(unittest.TestCase):
             (kit / "THIRD_PARTY_NOTICES.md").read_bytes(),
             (PROJECT_ROOT / "THIRD_PARTY_NOTICES.md").read_bytes(),
         )
+        for relative in (DESKTOP_NAME, ICON_KIT_PATH):
+            self.assertEqual(
+                (kit / relative).read_bytes(),
+                (PROJECT_ROOT / "packaging" / relative).read_bytes(),
+                relative,
+            )
         for name in (
             "CHANGELOG.md",
             "CHANGELOG.ru.md",

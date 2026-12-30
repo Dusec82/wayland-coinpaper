@@ -492,19 +492,47 @@ def _desktop_file_bytes_env(template: bytes, launcher: Path) -> bytes:
     )
 
 
-def _desktop_launcher_exec(launcher: Path) -> str:
-    encoded = _desktop_exec_argument(str(launcher))
-    if Path(_DESKTOP_SETSID).is_file() and os.access(
+def _setsid_available() -> bool:
+    return Path(_DESKTOP_SETSID).is_file() and os.access(
         _DESKTOP_SETSID, os.X_OK
-    ):
-        return f"{_DESKTOP_SETSID} -- {encoded} open-settings"
+    )
+
+
+def _desktop_exec_with_setsid(launcher: Path) -> str:
+    encoded = _desktop_exec_argument(str(launcher))
+    return f"{_DESKTOP_SETSID} -- {encoded} open-settings"
+
+
+def _desktop_exec_with_env_chdir(launcher: Path) -> str:
     # Fallback without util-linux setsid: env changes directory itself and
     # then executes the launcher with its fixed basename, never as an
     # assignment-bearing argument.
     encoded_dir = _desktop_exec_argument(str(launcher.parent))
     encoded_name = _desktop_exec_argument("./" + launcher.name)
-    return (
-        f"{_DESKTOP_ENV} -C {encoded_dir} {encoded_name} open-settings"
+    return f"{_DESKTOP_ENV} -C {encoded_dir} {encoded_name} open-settings"
+
+
+def _desktop_launcher_exec(launcher: Path) -> str:
+    if _setsid_available():
+        return _desktop_exec_with_setsid(launcher)
+    return _desktop_exec_with_env_chdir(launcher)
+
+
+def _desktop_file_bytes_setsid(
+    template: bytes, launcher: Path
+) -> bytes:
+    return _desktop_file_bytes_with_exec(
+        template,
+        _desktop_exec_with_setsid(launcher),
+    )
+
+
+def _desktop_file_bytes_env_chdir(
+    template: bytes, launcher: Path
+) -> bytes:
+    return _desktop_file_bytes_with_exec(
+        template,
+        _desktop_exec_with_env_chdir(launcher),
     )
 
 
@@ -1257,6 +1285,14 @@ def _managed_external_files(
                 )
             elif desktop_variant == "env":
                 desktop_content = _desktop_file_bytes_env(
+                    template, launcher
+                )
+            elif desktop_variant == "setsid":
+                desktop_content = _desktop_file_bytes_setsid(
+                    template, launcher
+                )
+            elif desktop_variant == "env_chdir":
+                desktop_content = _desktop_file_bytes_env_chdir(
                     template, launcher
                 )
             elif desktop_variant == "current":
@@ -2012,15 +2048,9 @@ def _update_kit_locked(
             existing["manifest"],
             launcher,
             values,
-            desktop_variant="legacy",
-        ),
-        _managed_external_files(
-            target_dir,
-            existing["manifest"],
-            launcher,
-            values,
-            desktop_variant="env",
-        ),
+            desktop_variant=variant,
+        )
+        for variant in ("legacy", "env", "setsid", "env_chdir")
     ]
     new_external = _managed_external_files(
         root, manifest, launcher, values
@@ -2812,16 +2842,9 @@ def _uninstall_locked(
             launcher,
             values,
             tolerate_missing=True,
-            desktop_variant="legacy",
-        ),
-        _managed_external_files(
-            target_dir,
-            installation["manifest"],
-            launcher,
-            values,
-            tolerate_missing=True,
-            desktop_variant="env",
-        ),
+            desktop_variant=variant,
+        )
+        for variant in ("legacy", "env", "setsid", "env_chdir")
     ]
     removed_external: list[Path] = []
     for path, (data, mode) in sorted(expected_external.items()):

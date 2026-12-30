@@ -40,17 +40,19 @@ alpha/beta archives remain unchanged.
   their behavior. `Exec` uses `/usr/bin/setsid --` (or `/usr/bin/env -C`
   fallback) with two-layer Desktop Entry string/Exec escaping for the absolute
   launcher path, supporting spaces, `%`, `$`, quotes, backslashes and `=`
-  without shell interpretation; desktop files from 2623f75 and 626870a
-  installations are recognized during update/uninstall. Update/uninstall
-  manage owned desktop and optional icon files atomically and preserve
-  modified/foreign files.
+  without shell interpretation. Both modern Exec formats are recognized
+  regardless of current `setsid` availability; desktop files from 2623f75 and
+  626870a installations are recognized during update/uninstall. The kit
+  includes the approved Coinpaper brand SVG icon `coinpaper-wayland.svg`,
+  installed at `$XDG_DATA_HOME/icons/hicolor/scalable/apps/coinpaper-wayland.svg`
+  and referenced by `Icon=coinpaper-wayland`. Update/uninstall manage owned
+  desktop/icon files atomically and preserve modified/foreign files; earlier
+  installations without the icon are recognized.
 - Fixed late tray appearance with an event-driven StatusNotifierWatcher watch
   and bounded retry backoff, keeping `--no-tray`/tray-less behavior safe and
   avoiding duplicate icons. Fixed autostart bytecode leaks by adding `-B` to
   generated autostart commands and the quote subprocess, disabling bytecode
-  writes before Core load and keeping legacy managed blocks compatible. A
-  dedicated brand SVG icon is not yet included, so menus may show the theme
-  fallback icon.
+  writes before Core load and keeping legacy managed blocks compatible.
 
 ## Verification of 0.1.0 (Core v0.1.6)
 
@@ -64,8 +66,10 @@ alpha/beta archives remain unchanged.
   fixes and W7.3 desktop-menu integration, targeted isolated regression tests
   passed for late tray/no-tray/no duplicates, legacy autostart blocks, repeated
   bytecode-free autostart launches and quit, desktop-entry/icon
-  install-update-uninstall and relaunch, and `desktop-file-validate`; the full
-  suite was not rerun.
+  install-update-uninstall and relaunch, the approved brand SVG icon in
+  kit/manifest/install/update/removal, real `gio launch` paths in both modern
+  Exec formats, `setsid` availability transitions, rollback and
+  `desktop-file-validate`; the full suite was not rerun.
 - The 0.1.0 installation kit is deterministic and passes
   `check-release-kit.py` (archive composition, manifest, SHA-256 and Core
   provenance). Clean install, update from published beta.3 with settings

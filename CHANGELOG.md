@@ -32,10 +32,15 @@ and earlier beta/alpha archives remain unchanged.
   behavior. `Exec` uses `/usr/bin/setsid --` (or `/usr/bin/env -C` fallback)
   with two-layer Desktop Entry string/Exec escaping for the absolute launcher
   path, supporting spaces, `%`, `$`, quotes, backslashes and `=` without shell
-  interpretation; legacy desktop files from 2623f75 and 626870a are recognized
-  during update/uninstall. Installer updates and uninstalls owned files
-  atomically, preserves modified/foreign files and supports optional user icon
-  installation when a brand SVG is packaged.
+  interpretation. Both modern Exec formats (`setsid --` and the `env -C`
+  fallback) are recognized regardless of current `setsid` availability, and
+  legacy desktop files from 2623f75 and 626870a are recognized during
+  update/uninstall. The kit includes the approved Coinpaper brand SVG icon
+  `coinpaper-wayland.svg` (installed at
+  `$XDG_DATA_HOME/icons/hicolor/scalable/apps/coinpaper-wayland.svg` and
+  referenced by `Icon=coinpaper-wayland`); installer updates and uninstalls
+  owned desktop/icon files atomically, preserves modified/foreign files and
+  recognizes earlier installations without the icon.
 - Fixed late tray appearance when `StatusNotifierWatcher` becomes available
   after startup using an event-driven DBus watcher with bounded backoff; no
   duplicate icons are created, `--no-tray` keeps tray polling disabled and
@@ -62,8 +67,10 @@ and earlier beta/alpha archives remain unchanged.
   W7.3 menu integration, targeted isolated regression tests passed for late
   tray/no-tray/duplicate prevention, legacy autostart blocks, two bytecode-free
   autostart launches followed by quit, desktop-entry/icon
-  install-update-uninstall and relaunch, and `desktop-file-validate`; the full
-  suite was not rerun.
+  install-update-uninstall and relaunch, the approved brand SVG icon in
+  kit/manifest/install/update/removal, real `gio launch` paths in both modern
+  Exec formats, `setsid` availability transitions, rollback and
+  `desktop-file-validate`; the full suite was not rerun.
 - The 0.1.0 installation ZIP is deterministic and verified by
   `check-release-kit.py`; repeated builds are byte-identical. Clean install,
   update from the published beta.3 archive with settings preserved (settings,
@@ -73,9 +80,6 @@ and earlier beta/alpha archives remain unchanged.
 
 ### Limitations
 
-- A dedicated brand SVG icon is not yet included; the desktop entry references
-  `Icon=coinpaper-wayland` and may show the menu theme fallback until the icon
-  is added.
 - **Final 0.1.0 hardware verification has not been performed yet.** Before
   publication it must cover update beta.3 -> 0.1.0, two physical monitors with
   different settings, disconnect/reconnect, sleep/wake, real login autostart

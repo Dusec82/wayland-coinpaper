@@ -111,9 +111,11 @@ def _copy_desktop_integration(staging: Path) -> None:
         staging / DESKTOP_NAME,
         0o644,
     )
-    optional_icon = PROJECT_ROOT / "packaging" / ICON_KIT_PATH
-    if optional_icon.exists() or optional_icon.is_symlink():
-        _copy_file(optional_icon, staging / ICON_KIT_PATH, 0o644)
+    _copy_file(
+        PROJECT_ROOT / "packaging" / ICON_KIT_PATH,
+        staging / ICON_KIT_PATH,
+        0o644,
+    )
 
 
 def _atomic_write(

@@ -18,6 +18,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from coinpaper_wayland.delivery import (
+    DESKTOP_NAME,
+    ICON_KIT_PATH,
     KIT_NAME,
     KIT_VERSION,
     verify_kit,
@@ -129,6 +131,23 @@ def check_release_kit(archive: Path, core_repo: Path) -> str:
                 "manifest kit_version mismatch: "
                 f"{manifest['kit_version']!r} != {KIT_VERSION!r}"
             )
+        for relative, source in (
+            (DESKTOP_NAME, PROJECT_ROOT / "packaging" / DESKTOP_NAME),
+            (
+                ICON_KIT_PATH,
+                PROJECT_ROOT / "packaging" / ICON_KIT_PATH,
+            ),
+        ):
+            path = kit_root / relative
+            if not path.is_file():
+                raise RuntimeError(
+                    f"release kit is missing {relative}"
+                )
+            if path.read_bytes() != source.read_bytes():
+                raise RuntimeError(
+                    f"release kit {relative} differs from repository "
+                    "packaging asset"
+                )
         for relative in REQUIRED_RELEASE_FILES:
             path = kit_root / relative
             if not path.is_file():

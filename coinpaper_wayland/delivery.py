@@ -31,6 +31,7 @@ _REQUIRED_KIT_FILES = frozenset(
         "install.sh",
         "launch.py",
         DESKTOP_NAME,
+        ICON_KIT_PATH,
         "LICENSE",
         "THIRD_PARTY_NOTICES.md",
         CORE_LOCK_NAME,

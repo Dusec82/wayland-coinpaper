@@ -50,13 +50,17 @@ the earlier alpha/beta archives remain unchanged.
   the absolute launcher path escaped per Desktop Entry string/Exec rules
   (falling back to `/usr/bin/env -C` when `setsid` is unavailable), supporting
   spaces, `%`, `$`, quotes, backslashes and `=` without shell
-  interpretation; desktop files from earlier 2623f75 and 626870a installations
-  are recognized during update and removal. Autostart at login still runs `run`
-  without opening settings, and existing CLI commands keep their behavior.
-  Update replaces the owned desktop/icon files and uninstall removes only
-  unchanged files owned by the application; user-modified or foreign files
-  are preserved. A dedicated brand SVG icon is not yet packaged in this
-  release, so menus may show their fallback icon until the icon is added.
+  interpretation. Both modern Exec formats (`setsid --` and the `env -C`
+  fallback) are recognized regardless of current `setsid` availability, and
+  desktop files from earlier 2623f75 and 626870a installations are recognized
+  during update and removal. Autostart at login still runs `run` without
+  opening settings, and existing CLI commands keep their behavior. The kit
+  includes the approved Coinpaper brand SVG icon `coinpaper-wayland.svg`
+  (installed at `$XDG_DATA_HOME/icons/hicolor/scalable/apps/coinpaper-wayland.svg`,
+  referenced by `Icon=coinpaper-wayland`). Update replaces the owned
+  desktop/icon files and uninstall removes only unchanged files owned by the
+  application; user-modified or foreign files are preserved, and installations
+  from earlier kits without the icon are recognized during update/removal.
 - **Verification:** Core provenance/export for all 27 files and unchanged W3
   `v0.1.0` compatibility passed; one full isolated test-suite run of the 0.1.0
   build passed (170 tests, software/offscreen backend). The 0.1.0
@@ -65,8 +69,10 @@ the earlier alpha/beta archives remain unchanged.
   uninstall were verified in isolated temporary directories. Follow-up isolated
   targeted tests passed for late tray recovery, legacy autostart blocks,
   bytecode-free repeated autostart launches, desktop-entry/icon
-  install-update-uninstall and menu relaunch; the full suite was not rerun
-  after those fixes. **Final 0.1.0 hardware verification has not been performed
+  install-update-uninstall and menu relaunch, the approved brand SVG icon in
+  kit/manifest/install/update/removal, real `gio launch` paths in both modern
+  Exec formats, `setsid` availability transitions and rollback; the full suite
+  was not rerun after those fixes. **Final 0.1.0 hardware verification has not been performed
   yet and must not be inferred from earlier releases.** The 29 December 2026 beta.3 live check on
   Omarchy/Hyprland (eDP-1 1920×1080, 125%) remains historical beta.3/Core
   `v0.1.6` evidence; it did not cover all five scenes and the settings window

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -37,6 +38,9 @@ ICON_1 = (
 ICON_2 = (
     b'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">'
     b'<rect width="32" height="32" fill="#111827"/></svg>\n'
+)
+APPROVED_ICON_SHA256 = (
+    "b9f7f22be3efa349eb492ede9ea42cf12b802ab6e0c73993542e343981cb5430"
 )
 
 
@@ -208,6 +212,22 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertIn("Keywords=", text)
         self.assertIn("Keywords[ru]=", text)
 
+    def test_approved_brand_icon_is_packaged(self) -> None:
+        asset = PROJECT_ROOT / "packaging" / ICON_KIT_PATH
+        data = asset.read_bytes()
+        self.assertEqual(
+            hashlib.sha256(data).hexdigest(), APPROVED_ICON_SHA256
+        )
+        self.assertEqual((self.kit / ICON_KIT_PATH).read_bytes(), data)
+        manifest = json.loads(
+            (self.kit / "manifest.json").read_text(encoding="utf-8")
+        )
+        entries = {entry["path"]: entry for entry in manifest["files"]}
+        self.assertIn(ICON_KIT_PATH, entries)
+        self.assertEqual(
+            entries[ICON_KIT_PATH]["sha256"], APPROVED_ICON_SHA256
+        )
+
     def test_install_and_uninstall_desktop_entry_with_xdg_paths(self) -> None:
         base = self.root / "desktop-paths"
         base.mkdir()
@@ -229,8 +249,13 @@ class DesktopIntegrationTests(unittest.TestCase):
 
         messages = self.install(self.kit, env)
         self.assertIn(f"Desktop entry {desktop}", messages)
+        self.assertIn(f"Icon {icon}", messages)
         self.assertTrue(desktop.is_file())
-        self.assertFalse(icon.exists())
+        self.assertTrue(icon.is_file())
+        self.assertEqual(
+            icon.read_bytes(), (self.kit / ICON_KIT_PATH).read_bytes()
+        )
+        self.assertEqual(stat.S_IMODE(icon.stat().st_mode), 0o644)
         self.assertEqual(stat.S_IMODE(desktop.stat().st_mode), 0o644)
         self.assertFalse(
             (
@@ -292,6 +317,7 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertFalse(install_dir.exists())
         self.assertFalse(os.path.lexists(launcher))
         self.assertIn(f"Removed desktop entry {desktop}", removed)
+        self.assertIn(f"Removed icon {icon}", removed)
         self.assert_snapshot(snapshot)
 
     def test_desktop_exec_opens_settings_and_reuses_running_instance(
@@ -571,6 +597,33 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertFalse(installer.desktop_path(rollback_env).exists())
         self.assertFalse(installer.applications_dir(rollback_env).exists())
 
+        icon_rollback_base = self.root / "desktop-icon-rollback"
+        icon_rollback_base.mkdir()
+        icon_rollback_env = self.base_env(icon_rollback_base)
+        icon_target = installer.icon_path(icon_rollback_env)
+        original_write = installer._write_external_new_atomic
+
+        def fail_icon_write(path: Path, data: bytes, mode: int):
+            if path == icon_target:
+                raise OSError("simulated icon write failure")
+            return original_write(path, data, mode)
+
+        with patch.object(
+            installer,
+            "_write_external_new_atomic",
+            side_effect=fail_icon_write,
+        ):
+            with self.assertRaises(OSError):
+                self.install(self.kit, icon_rollback_env)
+        self.assertFalse(
+            installer.desktop_path(icon_rollback_env).exists()
+        )
+        self.assertFalse(icon_target.exists())
+        self.assertFalse(installer.install_dir(icon_rollback_env).exists())
+        self.assertFalse(
+            os.path.lexists(installer.launcher_path(icon_rollback_env))
+        )
+
     def test_modified_desktop_refused_on_update_and_preserved_on_remove(
         self,
     ) -> None:
@@ -614,8 +667,11 @@ class DesktopIntegrationTests(unittest.TestCase):
         env = self.base_env(base)
         self.install(self.kit, env)
         desktop = installer.desktop_path(env)
+        icon = installer.icon_path(env)
+        self.assertTrue(icon.is_file())
         install_dir = installer.install_dir(env)
         desktop_before = self.snapshot([desktop])
+        icon_before = self.snapshot([icon])
         target_files_before = {
             path.relative_to(install_dir): (
                 path.read_bytes(),
@@ -628,13 +684,14 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.add_icon(kit_icon, ICON_1)
         with patch.object(
             installer,
-            "_write_external_new_atomic",
-            side_effect=OSError("simulated icon write failure"),
+            "_replace_external_atomic",
+            side_effect=OSError("simulated icon update failure"),
         ):
             with self.assertRaises(OSError):
                 self.update(kit_icon, env)
         self.assert_snapshot(desktop_before)
-        self.assertFalse(installer.icon_path(env).exists())
+        self.assert_snapshot(icon_before)
+        self.assertNotEqual(icon.read_bytes(), ICON_1)
         target_files_after = {
             path.relative_to(install_dir): (
                 path.read_bytes(),
@@ -652,7 +709,10 @@ class DesktopIntegrationTests(unittest.TestCase):
                 installer.launcher_path(env),
                 env,
             ),
-            {desktop: (desktop_before[desktop][0], 0o644)},
+            {
+                desktop: (desktop_before[desktop][0], 0o644),
+                icon: (icon_before[icon][0], 0o644),
+            },
         )
 
     def test_gio_launch_handles_special_launcher_paths_without_shell(
@@ -686,56 +746,149 @@ class DesktopIntegrationTests(unittest.TestCase):
             ("equals", "a=b"),
             ("equals-percent", "a=b 50%"),
         )
-        for index, (label, component) in enumerate(cases):
-            with self.subTest(case=label):
-                case = base / f"case-{index}"
-                launcher_dir = case / component / "bin"
-                launcher_dir.mkdir(parents=True)
-                launcher = launcher_dir / "coinpaper-wayland"
-                launcher.write_text(stub, encoding="utf-8")
-                os.chmod(launcher, 0o755)
-                desktop = desktop_dir / f"case-{index}.desktop"
-                desktop.write_bytes(
-                    installer._desktop_file_bytes(template, launcher)
+        formats = (
+            ("current", installer._desktop_file_bytes),
+            ("env_chdir", installer._desktop_file_bytes_env_chdir),
+        )
+        for format_label, builder in formats:
+            for index, (label, component) in enumerate(cases):
+                with self.subTest(exec_format=format_label, case=label):
+                    case = base / f"{format_label}-{index}"
+                    launcher_dir = case / component / "bin"
+                    launcher_dir.mkdir(parents=True)
+                    launcher = launcher_dir / "coinpaper-wayland"
+                    launcher.write_text(stub, encoding="utf-8")
+                    os.chmod(launcher, 0o755)
+                    desktop = desktop_dir / f"{format_label}-{index}.desktop"
+                    desktop.write_bytes(builder(template, launcher))
+                    self.validate_desktop(desktop)
+                    output = case / "stub.out"
+                    runtime = case / "run"
+                    runtime.mkdir(mode=0o700)
+                    env = os.environ.copy()
+                    env.update(
+                        {
+                            "COINPAPER_STUB_OUT": str(output),
+                            "XDG_RUNTIME_DIR": str(runtime),
+                            "bar": "shell-expansion-must-not-happen",
+                        }
+                    )
+                    result = subprocess.run(
+                        [gio, "launch", str(desktop)],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                    )
+                    self.assertEqual(
+                        result.returncode,
+                        0,
+                        result.stdout + result.stderr,
+                    )
+                    deadline = time.monotonic() + 5.0
+                    while not output.exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    self.assertTrue(
+                        output.exists(),
+                        f"stub was not executed for {label!r}",
+                    )
+                    lines = output.read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(len(lines), 2, lines)
+                    invoked = Path(lines[0])
+                    if not invoked.is_absolute():
+                        invoked = launcher.parent / invoked
+                    self.assertEqual(invoked.resolve(), launcher.resolve())
+                    self.assertEqual(lines[1], "ARG:open-settings")
+
+    def test_setsid_availability_transitions_on_update_and_uninstall(
+        self,
+    ) -> None:
+        template = (self.kit / DESKTOP_NAME).read_bytes()
+
+        def expected(env: dict[str, str], variant: str) -> bytes:
+            builder = (
+                installer._desktop_file_bytes_setsid
+                if variant == "setsid"
+                else installer._desktop_file_bytes_env_chdir
+            )
+            return builder(template, installer.launcher_path(env))
+
+        for name, initial_variant, updated_variant in (
+            ("no-setsid-to-setsid", "env_chdir", "setsid"),
+            ("setsid-to-no-setsid", "setsid", "env_chdir"),
+        ):
+            with self.subTest(transition=name):
+                base = self.root / f"desktop-setsid-transition-{name}"
+                base.mkdir()
+                env = self.base_env(base)
+                desktop = installer.desktop_path(env)
+                icon = installer.icon_path(env)
+                with patch.object(
+                    installer,
+                    "_setsid_available",
+                    return_value=initial_variant == "setsid",
+                ):
+                    messages = self.install(self.kit, env)
+                self.assertIn(f"Desktop entry {desktop}", messages)
+                self.assertEqual(
+                    desktop.read_bytes(), expected(env, initial_variant)
+                )
+                self.assertTrue(icon.is_file())
+                self.validate_desktop(desktop)
+                with patch.object(
+                    installer,
+                    "_setsid_available",
+                    return_value=updated_variant == "setsid",
+                ):
+                    messages = self.update(self.kit, env)
+                self.assertIn(f"Desktop entry {desktop}", messages)
+                self.assertEqual(
+                    desktop.read_bytes(), expected(env, updated_variant)
                 )
                 self.validate_desktop(desktop)
-                output = case / "stub.out"
-                runtime = case / "run"
-                runtime.mkdir(mode=0o700)
-                env = os.environ.copy()
-                env.update(
-                    {
-                        "COINPAPER_STUB_OUT": str(output),
-                        "XDG_RUNTIME_DIR": str(runtime),
-                        "bar": "shell-expansion-must-not-happen",
-                    }
-                )
-                result = subprocess.run(
-                    [gio, "launch", str(desktop)],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                )
+                with patch.object(
+                    installer,
+                    "_setsid_available",
+                    return_value=updated_variant == "setsid",
+                ):
+                    removed: list[str] = []
+                    installer.uninstall_kit(env=env, output=removed.append)
+                self.assertFalse(desktop.exists())
+                self.assertFalse(icon.exists())
+                self.assertFalse(installer.install_dir(env).exists())
+                self.assertIn(f"Removed desktop entry {desktop}", removed)
+                self.assertIn(f"Removed icon {icon}", removed)
+
+        for name, installed_variant in (
+            ("no-setsid-uninstall-with-setsid", "env_chdir"),
+            ("setsid-uninstall-without-setsid", "setsid"),
+        ):
+            with self.subTest(direct_uninstall=name):
+                base = self.root / f"desktop-setsid-uninstall-{name}"
+                base.mkdir()
+                env = self.base_env(base)
+                desktop = installer.desktop_path(env)
+                icon = installer.icon_path(env)
+                with patch.object(
+                    installer,
+                    "_setsid_available",
+                    return_value=installed_variant == "setsid",
+                ):
+                    self.install(self.kit, env)
                 self.assertEqual(
-                    result.returncode,
-                    0,
-                    result.stdout + result.stderr,
+                    desktop.read_bytes(), expected(env, installed_variant)
                 )
-                deadline = time.monotonic() + 5.0
-                while not output.exists() and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                self.assertTrue(
-                    output.exists(),
-                    f"stub was not executed for {label!r}",
-                )
-                lines = output.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(len(lines), 2, lines)
-                invoked = Path(lines[0])
-                if not invoked.is_absolute():
-                    invoked = launcher.parent / invoked
-                self.assertEqual(invoked.resolve(), launcher.resolve())
-                self.assertEqual(lines[1], "ARG:open-settings")
+                with patch.object(
+                    installer,
+                    "_setsid_available",
+                    return_value=installed_variant != "setsid",
+                ):
+                    removed = []
+                    installer.uninstall_kit(env=env, output=removed.append)
+                self.assertFalse(desktop.exists())
+                self.assertFalse(icon.exists())
+                self.assertIn(f"Removed desktop entry {desktop}", removed)
+                self.assertIn(f"Removed icon {icon}", removed)
 
     def test_update_and_uninstall_accept_legacy_desktop_encoding(
         self,

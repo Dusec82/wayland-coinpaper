@@ -177,16 +177,18 @@ and is read by the application launchers used in Hyprland, Sway and Niri.
 - The installed `Exec` uses `/usr/bin/setsid --` with the absolute launcher
   path escaped for Desktop Entry string and Exec rules (falling back to
   `/usr/bin/env -C` if `setsid` is unavailable), so paths with spaces, `%`,
-  `$`, quotes, backslashes and `=` are passed without shell interpretation;
-  desktop files from earlier 2623f75 and 626870a installations are recognized
-  on update/uninstall.
+  `$`, quotes, backslashes and `=` are passed without shell interpretation.
+  Both modern Exec formats are recognized regardless of current `setsid`
+  availability; desktop files from earlier 2623f75 and 626870a installations
+  are also recognized on update/uninstall.
 
-The desktop file is installed in the user XDG data directory and is updated
-automatically by `install.sh --update`. Uninstall removes only unchanged
-desktop/icon files owned by Coinpaper Wayland; user-modified or foreign files
-are preserved and reported, together with all user settings and cache. A
-dedicated brand SVG icon is not yet packaged in this release, so launchers
-may show their theme fallback icon until the icon is added.
+The desktop file and the approved Coinpaper brand icon
+`$XDG_DATA_HOME/icons/hicolor/scalable/apps/coinpaper-wayland.svg`
+(`Icon=coinpaper-wayland`) are installed in the user XDG data directory and
+updated automatically by `install.sh --update`. Uninstall removes only
+unchanged desktop/icon files owned by Coinpaper Wayland; user-modified or
+foreign files are preserved and reported, together with all user settings and
+cache.
 
 ## Update
 
