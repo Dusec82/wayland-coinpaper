@@ -402,6 +402,7 @@ def _wrapper_script(python: Path) -> str:
 
 _DESKTOP_EXEC_SAFE = re.compile(r"[A-Za-z0-9_./:@+\-]+\Z")
 _DESKTOP_ENV = "/usr/bin/env"
+_DESKTOP_SETSID = "/usr/bin/setsid"
 
 
 def _desktop_exec_argument(value: str) -> str:
@@ -469,8 +470,7 @@ def _desktop_file_bytes_with_exec(
 def _desktop_file_bytes(template: bytes, launcher: Path) -> bytes:
     return _desktop_file_bytes_with_exec(
         template,
-        f"{_DESKTOP_ENV} {_desktop_exec_argument(str(launcher))} "
-        "open-settings",
+        _desktop_launcher_exec(launcher),
     )
 
 
@@ -480,6 +480,31 @@ def _desktop_file_bytes_legacy(
     return _desktop_file_bytes_with_exec(
         template,
         f"{_desktop_exec_argument_legacy(str(launcher))} open-settings",
+    )
+
+
+def _desktop_file_bytes_env(template: bytes, launcher: Path) -> bytes:
+    """Intermediate /usr/bin/env encoding used by W7.3.1 (626870a)."""
+    return _desktop_file_bytes_with_exec(
+        template,
+        f"{_DESKTOP_ENV} {_desktop_exec_argument(str(launcher))} "
+        "open-settings",
+    )
+
+
+def _desktop_launcher_exec(launcher: Path) -> str:
+    encoded = _desktop_exec_argument(str(launcher))
+    if Path(_DESKTOP_SETSID).is_file() and os.access(
+        _DESKTOP_SETSID, os.X_OK
+    ):
+        return f"{_DESKTOP_SETSID} -- {encoded} open-settings"
+    # Fallback without util-linux setsid: env changes directory itself and
+    # then executes the launcher with its fixed basename, never as an
+    # assignment-bearing argument.
+    encoded_dir = _desktop_exec_argument(str(launcher.parent))
+    encoded_name = _desktop_exec_argument("./" + launcher.name)
+    return (
+        f"{_DESKTOP_ENV} -C {encoded_dir} {encoded_name} open-settings"
     )
 
 
@@ -1205,7 +1230,7 @@ def _managed_external_files(
     env: Mapping[str, str],
     *,
     tolerate_missing: bool = False,
-    legacy_desktop: bool = False,
+    desktop_variant: str = "current",
 ) -> dict[Path, tuple[bytes, int]]:
     paths = {entry["path"] for entry in manifest["files"]}
     result: dict[Path, tuple[bytes, int]] = {}
@@ -1226,11 +1251,22 @@ def _managed_external_files(
     if DESKTOP_NAME in paths:
         template = read_optional(DESKTOP_NAME, "desktop template")
         if template is not None:
-            desktop_content = (
-                _desktop_file_bytes_legacy(template, launcher)
-                if legacy_desktop
-                else _desktop_file_bytes(template, launcher)
-            )
+            if desktop_variant == "legacy":
+                desktop_content = _desktop_file_bytes_legacy(
+                    template, launcher
+                )
+            elif desktop_variant == "env":
+                desktop_content = _desktop_file_bytes_env(
+                    template, launcher
+                )
+            elif desktop_variant == "current":
+                desktop_content = _desktop_file_bytes(
+                    template, launcher
+                )
+            else:
+                raise InstallError(
+                    f"unknown desktop variant: {desktop_variant}"
+                )
             result[desktop_path(env)] = (
                 desktop_content,
                 0o644,
@@ -1443,7 +1479,10 @@ def _replace_external_atomic(
 def _plan_external_update(
     old_external: Mapping[Path, tuple[bytes, int]],
     new_external: Mapping[Path, tuple[bytes, int]],
-    legacy_external: Mapping[Path, tuple[bytes, int]] | None = None,
+    extra_external_variants: Sequence[
+        Mapping[Path, tuple[bytes, int]]
+    ]
+    | None = None,
 ) -> list[
     tuple[
         Path,
@@ -1456,13 +1495,10 @@ def _plan_external_update(
     ] = {}
     for path, (data, mode) in old_external.items():
         candidates = [(data, mode)]
-        legacy = (
-            legacy_external.get(path)
-            if legacy_external is not None
-            else None
-        )
-        if legacy is not None and legacy != (data, mode):
-            candidates.append(legacy)
+        for variant in extra_external_variants or ():
+            extra = variant.get(path)
+            if extra is not None and extra not in candidates:
+                candidates.append(extra)
         _check_existing_components(
             path.parent, "desktop integration directory"
         )
@@ -1970,18 +2006,27 @@ def _update_kit_locked(
     old_external = _managed_external_files(
         target_dir, existing["manifest"], launcher, values
     )
-    old_external_legacy = _managed_external_files(
-        target_dir,
-        existing["manifest"],
-        launcher,
-        values,
-        legacy_desktop=True,
-    )
+    old_external_variants = [
+        _managed_external_files(
+            target_dir,
+            existing["manifest"],
+            launcher,
+            values,
+            desktop_variant="legacy",
+        ),
+        _managed_external_files(
+            target_dir,
+            existing["manifest"],
+            launcher,
+            values,
+            desktop_variant="env",
+        ),
+    ]
     new_external = _managed_external_files(
         root, manifest, launcher, values
     )
     external_plans = _plan_external_update(
-        old_external, new_external, old_external_legacy
+        old_external, new_external, old_external_variants
     )
     all_files: set[str] = existing["all_files"]
     all_dirs: set[str] = existing["all_dirs"]
@@ -2760,20 +2805,31 @@ def _uninstall_locked(
         values,
         tolerate_missing=True,
     )
-    legacy_external = _managed_external_files(
-        target_dir,
-        installation["manifest"],
-        launcher,
-        values,
-        tolerate_missing=True,
-        legacy_desktop=True,
-    )
+    external_variants = [
+        _managed_external_files(
+            target_dir,
+            installation["manifest"],
+            launcher,
+            values,
+            tolerate_missing=True,
+            desktop_variant="legacy",
+        ),
+        _managed_external_files(
+            target_dir,
+            installation["manifest"],
+            launcher,
+            values,
+            tolerate_missing=True,
+            desktop_variant="env",
+        ),
+    ]
     removed_external: list[Path] = []
     for path, (data, mode) in sorted(expected_external.items()):
         candidates = [(data, mode)]
-        legacy = legacy_external.get(path)
-        if legacy is not None and legacy != (data, mode):
-            candidates.append(legacy)
+        for variant in external_variants:
+            extra = variant.get(path)
+            if extra is not None and extra not in candidates:
+                candidates.append(extra)
         try:
             state = _remove_external_owned_file(path, candidates)
         except InstallError as error:

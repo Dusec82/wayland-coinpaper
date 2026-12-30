@@ -37,10 +37,11 @@ alpha/beta archives remain unchanged.
   `open-settings`. Launching starts wallpaper and settings when stopped, or
   opens the existing instance's settings without a second process; autostart
   still runs `run` without opening settings, and existing CLI commands keep
-  their behavior. `Exec` uses `/usr/bin/env` with two-layer Desktop Entry
-  string/Exec escaping for the absolute launcher path, supporting spaces, `%`,
-  `$`, quotes and backslashes without shell interpretation; desktop files from
-  2623f75 installations are recognized during update/uninstall. Update/uninstall
+  their behavior. `Exec` uses `/usr/bin/setsid --` (or `/usr/bin/env -C`
+  fallback) with two-layer Desktop Entry string/Exec escaping for the absolute
+  launcher path, supporting spaces, `%`, `$`, quotes, backslashes and `=`
+  without shell interpretation; desktop files from 2623f75 and 626870a
+  installations are recognized during update/uninstall. Update/uninstall
   manage owned desktop and optional icon files atomically and preserve
   modified/foreign files.
 - Fixed late tray appearance with an event-driven StatusNotifierWatcher watch

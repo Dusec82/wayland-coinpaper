@@ -250,11 +250,17 @@ class DesktopIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             exec_line,
-            f'Exec=/usr/bin/env "{launcher}" open-settings',
+            f"Exec={installer._desktop_launcher_exec(launcher)}",
         )
+        if shutil.which("setsid"):
+            self.assertTrue(
+                exec_line.startswith('Exec=/usr/bin/setsid -- "')
+            )
         self.assertEqual(
             shlex.split(exec_line[len("Exec=") :]),
-            ["/usr/bin/env", str(launcher), "open-settings"],
+            shlex.split(
+                installer._desktop_launcher_exec(launcher)
+            ),
         )
         self.assertEqual(
             installer.desktop_path({"HOME": env["HOME"]}),
@@ -308,7 +314,9 @@ class DesktopIntegrationTests(unittest.TestCase):
         exec_args = shlex.split(exec_line[len("Exec=") :])
         self.assertEqual(
             exec_args,
-            ["/usr/bin/env", str(launcher), "open-settings"],
+            shlex.split(
+                installer._desktop_launcher_exec(launcher)
+            ),
         )
 
         stopped_settings = subprocess.run(
@@ -675,6 +683,8 @@ class DesktopIntegrationTests(unittest.TestCase):
             ("backslash", "foo\\bar"),
             ("backtick", "foo`bar"),
             ("combined", 'a $%"`\\ b'),
+            ("equals", "a=b"),
+            ("equals-percent", "a=b 50%"),
         )
         for index, (label, component) in enumerate(cases):
             with self.subTest(case=label):
@@ -719,10 +729,13 @@ class DesktopIntegrationTests(unittest.TestCase):
                     output.exists(),
                     f"stub was not executed for {label!r}",
                 )
-                self.assertEqual(
-                    output.read_text(encoding="utf-8").splitlines(),
-                    [str(launcher), "ARG:open-settings"],
-                )
+                lines = output.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(lines), 2, lines)
+                invoked = Path(lines[0])
+                if not invoked.is_absolute():
+                    invoked = launcher.parent / invoked
+                self.assertEqual(invoked.resolve(), launcher.resolve())
+                self.assertEqual(lines[1], "ARG:open-settings")
 
     def test_update_and_uninstall_accept_legacy_desktop_encoding(
         self,
@@ -737,11 +750,24 @@ class DesktopIntegrationTests(unittest.TestCase):
         template = (install_dir / DESKTOP_NAME).read_bytes()
         current = installer._desktop_file_bytes(template, launcher)
         legacy = installer._desktop_file_bytes_legacy(template, launcher)
+        env_legacy = installer._desktop_file_bytes_env(
+            template, launcher
+        )
         self.assertNotEqual(legacy, current)
+        self.assertNotEqual(env_legacy, current)
         self.assertNotIn(b"/usr/bin/env", legacy)
-        self.assertIn(b"/usr/bin/env", current)
+        self.assertIn(b"/usr/bin/env", env_legacy)
+        if shutil.which("setsid"):
+            self.assertIn(b"/usr/bin/setsid -- ", current)
 
         desktop.write_bytes(legacy)
+        os.chmod(desktop, 0o644)
+        messages = self.update(self.kit, env)
+        self.assertIn(f"Desktop entry {desktop}", messages)
+        self.assertEqual(desktop.read_bytes(), current)
+        self.validate_desktop(desktop)
+
+        desktop.write_bytes(env_legacy)
         os.chmod(desktop, 0o644)
         messages = self.update(self.kit, env)
         self.assertIn(f"Desktop entry {desktop}", messages)
@@ -755,6 +781,28 @@ class DesktopIntegrationTests(unittest.TestCase):
         self.assertFalse(desktop.exists())
         self.assertFalse(install_dir.exists())
         self.assertIn(f"Removed desktop entry {desktop}", removed)
+
+        env_uninstall_base = self.root / "desktop-legacy-env-uninstall"
+        env_uninstall_base.mkdir()
+        env_uninstall_env = self.base_env(env_uninstall_base)
+        self.install(self.kit, env_uninstall_env)
+        env_desktop = installer.desktop_path(env_uninstall_env)
+        env_install_dir = installer.install_dir(env_uninstall_env)
+        env_template = (env_install_dir / DESKTOP_NAME).read_bytes()
+        env_desktop.write_bytes(
+            installer._desktop_file_bytes_env(
+                env_template,
+                installer.launcher_path(env_uninstall_env),
+            )
+        )
+        os.chmod(env_desktop, 0o644)
+        removed = []
+        installer.uninstall_kit(
+            env=env_uninstall_env, output=removed.append
+        )
+        self.assertFalse(env_desktop.exists())
+        self.assertFalse(env_install_dir.exists())
+        self.assertIn(f"Removed desktop entry {env_desktop}", removed)
 
         legacy_modified_base = self.root / "desktop-legacy-modified"
         legacy_modified_base.mkdir()

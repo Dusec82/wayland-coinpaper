@@ -174,10 +174,12 @@ and is read by the application launchers used in Hyprland, Sway and Niri.
   keep their previous behavior.
 - Autostart at login is unchanged: it still starts `run` without opening
   settings.
-- The installed `Exec` uses `/usr/bin/env` with the absolute launcher path
-  escaped for Desktop Entry string and Exec rules, so paths with spaces, `%`,
-  `$`, quotes and backslashes are passed without shell interpretation; desktop
-  files from earlier 2623f75 installations are recognized on update/uninstall.
+- The installed `Exec` uses `/usr/bin/setsid --` with the absolute launcher
+  path escaped for Desktop Entry string and Exec rules (falling back to
+  `/usr/bin/env -C` if `setsid` is unavailable), so paths with spaces, `%`,
+  `$`, quotes, backslashes and `=` are passed without shell interpretation;
+  desktop files from earlier 2623f75 and 626870a installations are recognized
+  on update/uninstall.
 
 The desktop file is installed in the user XDG data directory and is updated
 automatically by `install.sh --update`. Uninstall removes only unchanged
