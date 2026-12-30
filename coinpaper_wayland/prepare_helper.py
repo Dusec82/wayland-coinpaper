@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .adapters.layer_shell import build_helper, helper_path
+from .adapters.layer_shell import build_helper, check_helper
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -13,14 +13,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="only verify that the helper is already built",
+        help=(
+            "only verify the existing helper header and host architecture "
+            "without building"
+        ),
     )
     args = parser.parse_args(argv)
     try:
-        path = helper_path()
         if args.check:
-            if not path.is_file():
-                raise RuntimeError(f"Layer Shell helper is not built: {path}")
+            path = check_helper()
         else:
             path = build_helper()
     except (OSError, RuntimeError) as error:

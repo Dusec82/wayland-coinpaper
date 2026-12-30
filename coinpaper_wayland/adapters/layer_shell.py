@@ -7,6 +7,7 @@ import hashlib
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -15,6 +16,7 @@ import shiboken6
 from PySide6.QtGui import QGuiApplication, QScreen
 from PySide6.QtQuick import QQuickView
 
+from .. import helper_arch
 from ..engine import RenderEngine
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -36,10 +38,198 @@ def helper_path() -> Path:
     return BUILD_DIR / f"liblayershell_helper_{digest}.so"
 
 
+def _file_type_name(mode: int) -> str:
+    if stat.S_ISFIFO(mode):
+        return "FIFO"
+    if stat.S_ISDIR(mode):
+        return "directory"
+    if stat.S_ISSOCK(mode):
+        return "socket"
+    if stat.S_ISCHR(mode):
+        return "character device"
+    if stat.S_ISBLK(mode):
+        return "block device"
+    return f"mode {mode:#o}"
+
+
+def _trusted_cache_parts() -> tuple[str, ...]:
+    """Return cache path components below the trusted project root."""
+    root = Path(PROJECT_ROOT)
+    cache_dir = Path(BUILD_DIR)
+    try:
+        relative = cache_dir.relative_to(root)
+    except ValueError:
+        raise RuntimeError(
+            f"refusing to use Layer Shell helper build directory "
+            f"{cache_dir}: outside trusted project root {root}"
+        ) from None
+    parts = relative.parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise RuntimeError(
+            f"refusing to use Layer Shell helper build directory "
+            f"{cache_dir}: invalid path relative to trusted project root "
+            f"{root}"
+        )
+    return parts
+
+
+def _validate_cache_directory(*, create: bool) -> bool:
+    """Validate every cache path component from PROJECT_ROOT to BUILD_DIR.
+
+    Only components strictly below PROJECT_ROOT are inspected, so symlinks in
+    external ancestors of the project root remain allowed. Existing symlinks
+    (including broken ones) and non-directory components are rejected without
+    deleting or replacing them. When ``create`` is true, missing components
+    are created one by one inside the trusted root and revalidated.
+    """
+    root = Path(PROJECT_ROOT)
+    current = root
+    for part in _trusted_cache_parts():
+        current = current / part
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            if not create:
+                return False
+            try:
+                os.mkdir(current)
+            except FileExistsError:
+                pass
+            except OSError as error:
+                raise RuntimeError(
+                    f"cannot create Layer Shell helper build directory "
+                    f"{current}: {error}"
+                ) from error
+            try:
+                info = os.lstat(current)
+            except OSError as error:
+                raise RuntimeError(
+                    f"cannot inspect Layer Shell helper build directory "
+                    f"{current}: {error}"
+                ) from error
+        except OSError as error:
+            raise RuntimeError(
+                f"cannot inspect Layer Shell helper build directory "
+                f"{current}: {error}"
+            ) from error
+        if stat.S_ISLNK(info.st_mode):
+            kind = (
+                "broken symbolic link"
+                if not os.path.exists(current)
+                else "symbolic link"
+            )
+            raise RuntimeError(
+                f"refusing to use Layer Shell helper build directory "
+                f"{current}: {kind}"
+            )
+        if not stat.S_ISDIR(info.st_mode):
+            raise RuntimeError(
+                f"refusing to use Layer Shell helper build directory "
+                f"{current}: not a directory "
+                f"({_file_type_name(info.st_mode)})"
+            )
+    return True
+
+
+def _inspect_build_directory() -> bool:
+    """Validate an existing build directory without altering it."""
+    return _validate_cache_directory(create=False)
+
+
+def _ensure_build_directory() -> None:
+    if not _validate_cache_directory(create=True):
+        raise RuntimeError(
+            f"Layer Shell helper build directory was not created: "
+            f"{BUILD_DIR}"
+        )
+
+
+def _validate_helper_object(
+    path: Path,
+    *,
+    missing_ok: bool,
+    label: str = "Layer Shell helper",
+) -> str | None:
+    """Validate an existing helper object without loading or modifying it."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        if missing_ok:
+            return None
+        raise RuntimeError(f"{label} is not built: {path}") from None
+    except OSError as error:
+        raise RuntimeError(
+            f"cannot inspect {label} {path}: {error}"
+        ) from error
+    if stat.S_ISLNK(info.st_mode):
+        kind = (
+            "broken symbolic link"
+            if not os.path.exists(path)
+            else "symbolic link"
+        )
+        raise RuntimeError(
+            f"refusing to use {label} {path}: {kind}"
+        )
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeError(
+            f"refusing to use {label} {path}: not a regular file "
+            f"({_file_type_name(info.st_mode)})"
+        )
+    try:
+        actual = helper_arch.read_helper_arch(path)
+    except OSError as error:
+        raise RuntimeError(
+            f"cannot read {label} {path}: {error}"
+        ) from error
+    except helper_arch.HelperArchError as error:
+        raise RuntimeError(
+            f"invalid {label} header {path}: {error}"
+        ) from error
+    try:
+        expected = helper_arch.host_arch()
+    except helper_arch.HelperArchError as error:
+        raise RuntimeError(
+            f"cannot determine host architecture for {label}: {error}"
+        ) from error
+    try:
+        helper_arch.verify_arch(actual, expected)
+    except helper_arch.HelperArchError as error:
+        raise RuntimeError(
+            f"{label} architecture mismatch for {path}: "
+            f"helper is {actual}, host is {expected}"
+        ) from error
+    return actual
+
+
+def check_helper() -> Path:
+    """Verify the existing helper header and host architecture without building."""
+    _inspect_build_directory()
+    path = helper_path()
+    _validate_helper_object(path, missing_ok=False)
+    return path
+
+
+def _remove_temporary_helper(path: Path) -> None:
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        return
+    if stat.S_ISDIR(info.st_mode):
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
 def build_helper() -> Path:
     """Build the native Layer Shell helper explicitly before GUI startup."""
+    _inspect_build_directory()
     output = helper_path()
-    if output.is_file():
+    existing = _validate_helper_object(output, missing_ok=True)
+    if existing is not None:
         return output
     if not HELPER_SOURCE.is_file():
         raise RuntimeError(f"Layer Shell helper source missing: {HELPER_SOURCE}")
@@ -48,7 +238,6 @@ def build_helper() -> Path:
             "LayerShellQt helper build requires pkg-config and Qt6 "
             "development files"
         )
-    BUILD_DIR.mkdir(parents=True, exist_ok=True)
     try:
         flags = subprocess.check_output(
             ["pkg-config", "--cflags", "--libs", "Qt6Gui", "Qt6Core"],
@@ -71,6 +260,7 @@ def build_helper() -> Path:
             "LayerShellQt helper build requires a C++ compiler: "
             f"{compiler!r} not found"
         )
+    _ensure_build_directory()
     temporary = tempfile.NamedTemporaryFile(
         prefix=".layershell-", suffix=".so", dir=BUILD_DIR, delete=False
     )
@@ -106,12 +296,29 @@ def build_helper() -> Path:
                 "LayerShellQt helper build failed: "
                 + (result.stderr or result.stdout).strip()
             )
-        if not temporary_path.is_file():
+        try:
+            os.lstat(temporary_path)
+        except FileNotFoundError:
             raise RuntimeError("LayerShellQt helper build produced no library")
-        os.replace(temporary_path, output)
+        _validate_helper_object(
+            temporary_path,
+            missing_ok=False,
+            label="newly built Layer Shell helper",
+        )
+        try:
+            os.link(temporary_path, output)
+        except FileExistsError:
+            _validate_helper_object(output, missing_ok=False)
+            return output
+        except OSError as error:
+            raise RuntimeError(
+                f"cannot publish Layer Shell helper {output}: {error}"
+            ) from error
+        _remove_temporary_helper(temporary_path)
+        temporary_path = None
     finally:
-        if temporary_path.exists():
-            temporary_path.unlink()
+        if temporary_path is not None:
+            _remove_temporary_helper(temporary_path)
     return output
 
 
@@ -120,13 +327,13 @@ _build_helper = build_helper
 
 class _Helper:
     def __init__(self) -> None:
+        _inspect_build_directory()
         path = helper_path()
-        if not path.is_file():
-            raise RuntimeError(
-                "Layer Shell native helper is not built; run "
-                "`python3 -m coinpaper_wayland.prepare_helper` before "
-                f"starting the GUI ({path})"
-            )
+        _validate_helper_object(
+            path,
+            missing_ok=False,
+            label="Layer Shell native helper",
+        )
         try:
             self._library = ctypes.CDLL(str(path))
         except OSError as error:
