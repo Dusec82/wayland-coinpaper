@@ -4,8 +4,9 @@ beta.3 (`084f8b3`). Target support matrix: Hyprland — stable support, Sway —
 preliminary support, Niri — experimental support. Public beta.3 (`084f8b3`,
 Core `v0.1.6`), beta.2 (`113b824`, Core `v0.1.5`) and beta.1 (`09a7d1d`, Core
 `v0.1.3`) remain unchanged. This matrix records only checks that were actually
-performed and separates 0.1.0 software/kit verification and pending final
-hardware verification from historical beta.3/beta.2/beta.1 hardware evidence.
+performed and records 0.1.0 software/kit verification and hardware checks on
+builds `5303e17`, `38a2d44` and `e43ba6f`, separate from historical
+beta.3/beta.2/beta.1 hardware evidence.
 
 ## Release 0.1.0 (Core v0.1.6) — verification status
 
@@ -19,32 +20,47 @@ hardware verification from historical beta.3/beta.2/beta.1 hardware evidence.
   night scene: moonlit rock faces stand out against distant slopes and mist;
   twilight contrast follows the balance of sunlight and moonlight; clouds softly
   dim the covered part of the Moon. Aurora, Blueprint, Terminal and Zen are
-  unchanged. Relative to beta.3, 0.1.0 updates the application/archive version
-  and documentation only, keeps all beta.3 features/fixes and adds no new
-  application features.
+  unchanged. Relative to beta.3, 0.1.0 keeps Core unchanged and adds the XDG
+  desktop entry, approved brand icon and `open-settings` launch integration,
+  fixes late tray availability and autostart bytecode leaks, and updates the
+  application/archive version and documentation; no new wallpaper scenes or
+  Core runtime features were added.
 - **Software and migration checks:** Core provenance/export for all 27 files,
   unchanged W3 `v0.1.0` compatibility, engine loading and all five scene
   switches, pause/resume, pause color snap, the crisp-fill Aurora regression and
-  a night Landscape probe passed; one full isolated test-suite run of the 0.1.0
-  build passed (170 tests, software/offscreen backend). The 0.1.0
-  installation kit is deterministic and passes `check-release-kit.py`; clean
-  install, update from published beta.3 with settings preserved and subsequent
-  uninstall were verified in isolated temporary directories.
-- **Hardware verification:** **final 0.1.0 physical hardware verification has
-  not been performed yet.** The planned final scenario covers update beta.3 ->
-  0.1.0, two physical monitors with different settings, disconnect/reconnect,
-  sleep/wake, real login autostart enable/disable, all five scenes, settings,
-  tray and pause control, exit, uninstall and restoration of the previous
-  wallpaper, with results to be documented after completion. The historical
-  beta.3 hardware check below is beta.3/Core `v0.1.6` evidence only and is not a
-  0.1.0 hardware qualification. No 4K CPU/DRM measurements for Core 0.1.6 are
-  available.
+  a night Landscape probe passed. The full isolated test-suite run of the final
+  build `e43ba6f` passed (188 tests, all successful, software/offscreen
+  backend), including late tray/autostart, desktop entry and approved brand
+  icon, real `gio launch` paths in both modern Exec formats, `setsid`
+  availability transitions and rollback. The 0.1.0 installation kit is
+  deterministic and passes `check-release-kit.py`; clean install, update from
+  published beta.3 with settings preserved and subsequent uninstall were
+  verified in isolated temporary directories.
+- **Hardware verification (grouped by tested build; not attributed to one
+  archive):**
+  - `5303e17`: update from beta.3; two physical monitors (1920×1080 at 125%
+    and 3840×2160 at 200%) with different per-monitor settings;
+    disconnect/reconnect; sleep/wake; all five scenes; pause; settings; tray;
+    exit; uninstall and restoration of the previous wallpaper. This includes
+    a functional 4K check, but no CPU/DRM performance/load measurements at 4K
+    were taken.
+  - `38a2d44`: two consecutive successful logins with autostart; tray
+    registration; no Python cache; successful autostart disable and a control
+    third login.
+  - `e43ba6f`: update of an installed version; approved brand icon; first and
+    repeated launches from the Omarchy application menu; no duplicate process
+    or icon.
+  - Remaining limits: Sway and Niri have no physical hardware verification for
+    0.1.0; physical 175% hardware verification was not performed for 0.1.0;
+    4K was verified functionally only, and CPU/DRM performance measurements at
+    4K are not available for Core 0.1.6. Historical beta.3/beta.2/beta.1
+    checks below remain evidence for their own artifacts only.
 
 ### Target support matrix for 0.1.0
 
 | Platform / compositor | Status | Scope and evidence boundary |
 |---|---|---|
-| **Hyprland** | **Stable support** | Primary compositor on Omarchy/Arch Linux `x86_64` with the tested Qt/PySide6 6.12 and LayerShellQt 6.8.x stack. Physical beta.1/beta.2/beta.3 checks and CI provide the basis; final 0.1.0 hardware verification (dual monitors, reconnect, sleep, real login autostart) is pending. Not a claim for every Hyprland configuration, 4K or every fractional scale. |
+| **Hyprland** | **Stable support** | Primary compositor on Omarchy/Arch Linux `x86_64` with the tested Qt/PySide6 6.12 and LayerShellQt 6.8.x stack. 0.1.0 physical checks on builds `5303e17`, `38a2d44` and `e43ba6f` covered dual monitors (1920×1080 125% and 3840×2160 200%, functional 4K), reconnect, sleep/wake, real login autostart, update, menu/icon launch and uninstall; earlier beta.1/beta.2/beta.3 checks and CI provide historical basis. Not a claim for every Hyprland configuration or every fractional scale; physical 175% and 4K CPU/DRM performance measurements are not verified for 0.1.0. |
 | **Sway** | **Preliminary support** | Historical beta.1/W6.5 nested runtime evidence only (M4, earlier isolated headless checks); no physical DRM/KMS, hotplug, sleep, tray, real login autostart or automatic layer visibility; no physical hardware verification for beta.2, beta.3 or 0.1.0. |
 | **Niri** | **Experimental support** | Historical beta.1/W6.5 fixed-fixture stand only (M5); installed application, settings/tray/autostart and automatic layer visibility are not verified, first-run empty-window observation unresolved, `complete=false`; no physical hardware verification for beta.2, beta.3 or 0.1.0. |
 | **Fedora 45, openSUSE Tumbleweed** | **Deferred to separate checks** | Not claimed as supported in 0.1.0; package/ABI audit W6.3 exists, clean-VM/preflight checks remain separate work. |
@@ -134,7 +150,9 @@ hardware verification from historical beta.3/beta.2/beta.1 hardware evidence.
 
 | Component | Tested environment |
 |---|---|
-| Final 0.1.0 hardware check (Core v0.1.6) | Pending; not yet performed. Planned scope: update beta.3 -> 0.1.0, two physical monitors with different settings, disconnect/reconnect, sleep/wake, real login autostart enable/disable, all five scenes, settings, tray, pause, exit, uninstall and wallpaper restoration |
+| 0.1.0 hardware check — build `5303e17` (Core v0.1.6) | Omarchy/Hyprland: update beta.3 -> 0.1.0; two physical monitors 1920×1080 at 125% and 3840×2160 at 200% with different settings; disconnect/reconnect; sleep/wake; all five scenes; pause; settings; tray; exit; uninstall; wallpaper restoration. Functional 4K check only; no CPU/DRM performance/load measurements at 4K |
+| 0.1.0 hardware check — build `38a2d44` (Core v0.1.6) | Omarchy/Hyprland: two consecutive successful logins with autostart; tray registration; no Python cache; successful autostart disable and control third login |
+| 0.1.0 hardware check — build `e43ba6f` (Core v0.1.6) | Omarchy/Hyprland: update of installed version; approved brand icon; first and repeated launches through the Omarchy application menu; no duplicate process or icon. Full isolated test-suite run of `e43ba6f`: 188 tests, all successful |
 | Historical beta.3 hardware check (Core v0.1.6) | Omarchy/Hyprland laptop eDP-1 1920×1080 at 125%, isolated profile (29 December 2026): nighttime Landscape, tray, pause/resume, exit, wallpaper return and uninstall preserving settings/cache; no Sway, Niri, 175%, 4K, dual monitors, reconnect, sleep or real login autostart |
 | Public beta.2 hardware check (Core v0.1.5) | Omarchy/Hyprland on laptop eDP-1 1920×1080 at 125% and 187.5% with a real BTC/USD 24H quote (29 December 2026); no Sway, Niri or 4K beta.2 hardware checks |
 | Primary OS/session | Historical beta.1/W6.5 evidence: Omarchy 4.6.3 / Arch Linux `x86_64`, Hyprland on Intel i915 |
@@ -267,17 +285,23 @@ adapter.
 
 ## Remaining limitations
 
-- **Final 0.1.0 hardware verification has not been performed yet:** update
-  beta.3 -> 0.1.0, two physical monitors with different settings,
-  disconnect/reconnect, sleep/wake, real login autostart enable/disable, all
-  five scenes, settings, tray, pause control, exit, uninstall and restoration
-  of the previous wallpaper remain to be checked before publication. The
-  historical beta.3 hardware check (Core `v0.1.6`, `aa9ba4f`) covered only
+- **0.1.0 hardware verification and remaining limits:** checks were performed
+  on separate builds and must not be attributed to one archive. `5303e17`:
+  update from beta.3, two physical monitors 1920×1080 at 125% and 3840×2160 at
+  200% with different settings, disconnect/reconnect, sleep/wake, all five
+  scenes, pause, settings, tray, exit, uninstall and restoration of the
+  previous wallpaper (functional 4K check only). `38a2d44`: two consecutive
+  successful autostart logins, tray registration, no Python cache, successful
+  autostart disable and control third login. `e43ba6f`: installed-version
+  update, approved brand icon, first and repeated Omarchy menu launches, no
+  duplicate process or icon. Remaining limits: Sway and Niri have no physical
+  hardware verification for 0.1.0; physical 175% was not hardware-verified for
+  0.1.0; the functional 4K check is not a CPU/DRM load measurement and no 4K
+  CPU/DRM performance measurements for Core 0.1.6 are available. The historical
+  beta.3 hardware check (Core `v0.1.6`, `aa9ba4f`) covered only
   Omarchy/Hyprland eDP-1 1920×1080 at 125%: nighttime Landscape, tray,
-  pause/resume, exit, wallpaper return and uninstall preserving settings/cache.
-  It did not cover all five scenes/settings on beta.3, Sway, Niri, 175%, 4K,
-  two monitors, reconnect, sleep or real login autostart; no 4K CPU/DRM
-  measurements were taken.
+  pause/resume, exit, wallpaper return and uninstall preserving settings/cache,
+  and remains evidence for beta.3 only.
 - Public beta.2 `0.1.0-beta.2` hardware verification (Core `v0.1.5`) covers Omarchy/Hyprland on the
   laptop eDP-1 1920×1080 at 125% and 187.5% with a real BTC/USD 24H quote, all
   five scenes, tray/settings, pause/resume, clean quit and wallpaper return,
@@ -286,10 +310,11 @@ adapter.
   hardware-verified for beta.2; these results do not qualify 0.1.0.
 - The supplementary beta.2 nested Hyprland 175% first-frame check (1344×756)
   showed crisp edges and halo; the repeat scale-transition trial was invalid
-  and is not counted. Nested sessions are not physical DRM. No new hardware 4K
-  CPU/DRM measurement for Core 0.1.5 or 0.1.6 is available; removing EdgeFade Canvas is
-  expected to reduce the 0.1.4 Aurora overhead, but this is not
-  hardware-confirmed.
+  and is not counted. Nested sessions are not physical DRM. The functional 4K
+  check on `5303e17` is not a CPU/DRM load measurement; no new hardware 4K
+  CPU/DRM performance measurement for Core 0.1.5 or 0.1.6 is available.
+  Removing EdgeFade Canvas is expected to reduce the 0.1.4 Aurora overhead,
+  but this is not hardware-confirmed by load measurements.
 - Historical beta.1/W6.5 hardware results in this matrix (beta.1 build
   `07d1a36`, W6.5 M1–M5, clean Arch container, earlier W3/W5 runs) were
   collected on Core `v0.1.3`/earlier artifacts and do not qualify beta.2, beta.3 or 0.1.0 for
@@ -318,9 +343,10 @@ adapter.
   it did not verify physical 175%, real login/reboot autostart, dual-monitor
   reconnect/sleep or long-duration soak. The beta.3 check added a 125%
   eDP-1 night Landscape, tray, pause/resume, exit, wallpaper return and
-  isolated uninstall, but did not cover dual monitors, reconnect, sleep or
-  real login autostart on the final 0.1.0 code/docs; these remain the final
-  0.1.0 verification gate.
+  isolated uninstall. The 0.1.0 checks on builds `5303e17`, `38a2d44` and
+  `e43ba6f` are recorded above and covered dual monitors, reconnect,
+  sleep/wake, real login autostart and menu/icon launch; physical 175% and
+  Sway/Niri remain unverified for 0.1.0.
 - M2/M5 are targeted `complete=false` runs; owner visual confirmation does not
   equal `visibility_confirmed` where automated visibility is unavailable.
 - Fedora 45 and openSUSE Tumbleweed are deferred to separate checks; stock

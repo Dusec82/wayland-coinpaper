@@ -62,22 +62,32 @@ the earlier alpha/beta archives remain unchanged.
   application; user-modified or foreign files are preserved, and installations
   from earlier kits without the icon are recognized during update/removal.
 - **Verification:** Core provenance/export for all 27 files and unchanged W3
-  `v0.1.0` compatibility passed; one full isolated test-suite run of the 0.1.0
-  build passed (170 tests, software/offscreen backend). The 0.1.0
-  installation kit is deterministic and passes `check-release-kit.py`; clean
-  install, update from published beta.3 with settings preserved and subsequent
-  uninstall were verified in isolated temporary directories. Follow-up isolated
-  targeted tests passed for late tray recovery, legacy autostart blocks,
-  bytecode-free repeated autostart launches, desktop-entry/icon
-  install-update-uninstall and menu relaunch, the approved brand SVG icon in
-  kit/manifest/install/update/removal, real `gio launch` paths in both modern
-  Exec formats, `setsid` availability transitions and rollback; the full suite
-  was not rerun after those fixes. **Final 0.1.0 hardware verification has not been performed
-  yet and must not be inferred from earlier releases.** The 29 December 2026 beta.3 live check on
-  Omarchy/Hyprland (eDP-1 1920×1080, 125%) remains historical beta.3/Core
-  `v0.1.6` evidence; it did not cover all five scenes and the settings window
-  on beta.3, two monitors, reconnect, sleep, real login autostart, 175%, 4K,
-  Sway or Niri, and no 4K CPU/DRM measurements were taken.
+  `v0.1.0` compatibility passed; the full isolated test-suite run of the final
+  build `e43ba6f` passed (188 tests, all successful, software/offscreen
+  backend), including all five scene switches, pause/resume, pause color snap,
+  crisp-fill Aurora regression, late tray/autostart, desktop entry and approved
+  brand icon, real `gio launch` paths in both modern Exec formats, `setsid`
+  availability transitions and rollback. The 0.1.0 installation kit is
+  deterministic and passes `check-release-kit.py`; clean install, update from
+  published beta.3 with settings preserved and subsequent uninstall were
+  verified in isolated temporary directories. Docs links, shell syntax and
+  EN/RU parity passed.
+- **Hardware verification (0.1.0, grouped by tested build):** the checks must
+  not be attributed to a single archive. `5303e17`: update from beta.3; two
+  physical monitors (1920×1080 at 125% and 3840×2160 at 200%) with different
+  per-monitor settings; disconnect/reconnect; sleep/wake; all five scenes;
+  pause; settings; tray; exit; uninstall and restoration of the previous
+  wallpaper. This includes a functional 4K check, but no CPU/DRM
+  performance/load measurements at 4K were taken. `38a2d44`: two consecutive
+  successful logins with autostart; tray registration; no Python cache;
+  successful autostart disable and a control third login. `e43ba6f`: update of
+  an installed version; approved brand icon; first and repeated launches from
+  the Omarchy application menu; no duplicate process or icon. Remaining limits:
+  Sway and Niri have no physical hardware verification for 0.1.0; physical 175%
+  hardware verification was not performed for 0.1.0; 4K was verified
+  functionally only, and CPU/DRM performance measurements at 4K are not
+  available for Core 0.1.6. Historical beta.3/beta.2/beta.1 checks below remain
+  evidence for their own artifacts, not 0.1.0 qualification.
 
 Release artifacts are built in a separate ignored directory:
 
@@ -741,7 +751,7 @@ Separate W6.5 stands are built with `python3 tools/build-w6.5-kits.py`:
 - `dist/coinpaper-wayland-w6.5-niri-kit.zip`;
 - `dist/coinpaper-wayland-w6.5-kits.sha256`.
 
-They use the current Core `v0.1.6` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.6`. The published beta.2 hardware verification (Core `v0.1.5`) covered Omarchy/Hyprland on eDP-1 at 125% and 187.5%; no Sway, Niri or 4K beta.2 hardware runs were performed. The beta.3 hardware check (Core `v0.1.6`, historical beta.3 evidence, not a 0.1.0 qualification) covered a 125% eDP-1 night Landscape, tray, pause/resume, exit, wallpaper restoration and uninstall preserving settings/cache; final 0.1.0 hardware verification with two monitors, reconnect, sleep and real login autostart is still pending. W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2/beta.3/0.1.0 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
+They use the current Core `v0.1.6` from `core.lock`, the deterministic offline fixture and the W6.4.1 fixes; each archive contains `core.lock`, `core/core-manifest.json`, `kit.json` (version `w6.5-live-1`) and `manifest.json` with SHA-256 for every file. At startup `live_check` verifies the kit version/target, manifest, SHA-256, `core.lock` and the `core-manifest.json` pin `v0.1.6`. The published beta.2 hardware verification (Core `v0.1.5`) covered Omarchy/Hyprland on eDP-1 at 125% and 187.5%; no Sway, Niri or 4K beta.2 hardware runs were performed. The beta.3 hardware check (Core `v0.1.6`, historical beta.3 evidence, not a 0.1.0 qualification) covered a 125% eDP-1 night Landscape, tray, pause/resume, exit, wallpaper restoration and uninstall preserving settings/cache; 0.1.0 hardware checks on builds `5303e17`, `38a2d44` and `e43ba6f` are recorded in the 0.1.0 release section above (functional 4K verified on `5303e17`; physical 175%, Sway, Niri and 4K CPU/DRM load measurements remain outside the verified scope). W6.5.1 hardware records and archives built earlier remain historical Core `v0.1.3` artifacts, not beta.2/beta.3/0.1.0 qualification. `python3 tools/check-w6.5-kits.py --check-w3-history` verifies the archives, SHA-256, Core Git-object correspondence and unchanged historical W3 files. Historical W3 archives and `tools/build-w3-kits.py` on Core `v0.1.0` are not overwritten or changed. W6.5 kits are fixed-data stands with their own surfaces (not the installed candidate); run with `./run-live-check.sh --duration 90`; instructions are in `kits/w6.5/hyprland/` and `kits/w6.5/niri/`.
 
 ### Historical W3 kits (Core v0.1.0)
 

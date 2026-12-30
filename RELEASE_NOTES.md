@@ -1,6 +1,6 @@
 # Coinpaper Wayland 0.1.0
 
-**Stable release `0.1.0` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`), unchanged from public beta.3 (`084f8b3`). Target support matrix: Hyprland — stable support, Sway — preliminary support, Niri — experimental support. Final 0.1.0 hardware verification has not been performed yet; historical beta.3, beta.2 and beta.1 verification is preserved below.**
+**Stable release `0.1.0` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`), unchanged from public beta.3 (`084f8b3`). Target support matrix: Hyprland — stable support, Sway — preliminary support, Niri — experimental support. 0.1.0 hardware checks were performed on builds `5303e17`, `38a2d44` and `e43ba6f`; historical beta.3, beta.2 and beta.1 verification is preserved below.**
 
 Coinpaper Wayland is a standalone live wallpaper edition for Wayland
 compositors. The `0.1.0` stable release builds on public beta.3 (`084f8b3`)
@@ -60,30 +60,35 @@ alpha/beta archives remain unchanged.
   files, annotated tag/full commit verification, unchanged W3 `v0.1.0`
   compatibility and lazy `check_core` isolation passed (Core unchanged from
   beta.3).
-- The W7.1 full isolated test-suite run passed with the software/offscreen
-  backend (170 tests), including all five scene switches, pause/resume, pause
-  color snap and the crisp-fill Aurora regression. After the W7.2 tray/autostart
-  fixes and W7.3 desktop-menu integration, targeted isolated regression tests
-  passed for late tray/no-tray/no duplicates, legacy autostart blocks, repeated
-  bytecode-free autostart launches and quit, desktop-entry/icon
-  install-update-uninstall and relaunch, the approved brand SVG icon in
-  kit/manifest/install/update/removal, real `gio launch` paths in both modern
-  Exec formats, `setsid` availability transitions, rollback and
-  `desktop-file-validate`; the full suite was not rerun.
+- The full isolated test-suite run of the final build `e43ba6f` passed with the
+  software/offscreen backend (188 tests, all successful), including all five
+  scene switches, pause/resume, pause color snap, the crisp-fill Aurora
+  regression, late tray/autostart, desktop entry and approved brand icon, real
+  `gio launch` paths in both modern Exec formats, `setsid` availability
+  transitions, legacy migration and install/update/uninstall/rollback checks.
 - The 0.1.0 installation kit is deterministic and passes
   `check-release-kit.py` (archive composition, manifest, SHA-256 and Core
   provenance). Clean install, update from published beta.3 with settings
   preserved (settings, quote cache and compositor configurations) and the
   subsequent uninstall were verified in isolated temporary directories.
-- **Final 0.1.0 hardware verification has not been performed yet.** The planned
-  final scenario covers update beta.3 -> 0.1.0, two physical monitors with
-  different settings, disconnect/reconnect, sleep/wake, real login autostart
-  enable/disable, all five scenes, settings, tray and pause control, exit,
-  uninstall and restoration of the previous wallpaper; results will be recorded
-  after that check. The historical beta.3 hardware check below is beta.3/Core
-  `v0.1.6` evidence and does not qualify 0.1.0. No 4K CPU/DRM measurements for
-  Core 0.1.6 are available; Sway, Niri, 175% and 4K are not hardware-validated
-  for 0.1.0.
+- **0.1.0 hardware verification (grouped by tested build; not attributed to
+  one archive):**
+  - `5303e17`: update from beta.3; two physical monitors 1920×1080 at 125% and
+    3840×2160 at 200% with different settings; disconnect/reconnect;
+    sleep/wake; all five scenes; pause; settings; tray; exit; uninstall and
+    restoration of the previous wallpaper. This includes a functional 4K
+    check, but no CPU/DRM performance/load measurements at 4K were taken.
+  - `38a2d44`: two consecutive successful logins with autostart; tray
+    registration; no Python cache; successful autostart disable and control
+    third login.
+  - `e43ba6f`: update of an installed version; approved brand icon; first and
+    repeated launches from the Omarchy application menu; no duplicate process
+    or icon.
+  - Remaining limits: Sway and Niri have no physical hardware verification for
+    0.1.0; physical 175% hardware verification was not performed for 0.1.0;
+    4K was verified functionally only, and CPU/DRM performance measurements at
+    4K are not available for Core 0.1.6. Historical beta.3/beta.2/beta.1
+    hardware checks below remain evidence for their own artifacts only.
 
 ## Historical beta.3 changes (Core v0.1.6)
 
@@ -237,27 +242,29 @@ files. Settings, cache and foreign files survive update and uninstall.
 
 See [COMPATIBILITY.md](COMPATIBILITY.md) and
 [COMPATIBILITY.ru.md](COMPATIBILITY.ru.md) for the full matrix. The 0.1.0
-stable release adds no new application features over beta.3 and keeps the same
-binary kit requirements. **Final 0.1.0 physical hardware verification has not
-been performed yet:** update beta.3 -> 0.1.0, two physical monitors with
-different settings, disconnect/reconnect, sleep/wake, real login autostart
-enable/disable, all five scenes, settings, tray, pause, exit, uninstall and
-wallpaper restoration remain to be checked and documented. The historical
-beta.3 check (Core `v0.1.6`, `aa9ba4f`) on Omarchy/Hyprland eDP-1 at 125%
-(nighttime Landscape, tray, pause/resume, exit, wallpaper return and uninstall
-preserving settings/cache) is beta.3 evidence only. Public beta.2 hardware
-verification (Core `v0.1.5`, eDP-1 125% and 187.5%, all five scenes, settings,
-tray, pause/resume, clean quit, isolated beta.1->beta.2 update, supplementary
-nested 175% first frame) and beta.1/W6.5 results are historical evidence and do
-not qualify 0.1.0. Sway, Niri, 4K and physical 175% were not hardware-verified
-for beta.2, beta.3 or 0.1.0. No 4K CPU/DRM measurement is available for Core
-0.1.6.
+stable release adds the XDG application-menu entry and approved brand icon and
+fixes late tray availability and autostart bytecode leaks, keeping the same
+binary kit requirements and no new wallpaper scenes or Core runtime features.
+Its physical checks were performed on separate builds: `5303e17` (update from
+beta.3; two physical monitors 1920×1080 at 125% and 3840×2160 at 200% with
+different settings; disconnect/reconnect; sleep/wake; all five scenes; pause;
+settings; tray; exit; uninstall; wallpaper restoration; functional 4K check
+only), `38a2d44` (two consecutive successful autostart logins; tray
+registration; no Python cache; successful autostart disable and control third
+login) and `e43ba6f` (installed-version update; approved brand icon; first and
+repeated Omarchy menu launches; no duplicate process or icon). Remaining limits:
+Sway and Niri have no physical hardware verification for 0.1.0; physical 175%
+was not hardware-verified for 0.1.0; the functional 4K check is not a CPU/DRM
+load measurement and no 4K CPU/DRM performance measurements for Core 0.1.6 are
+available. The historical beta.3 check (Core `v0.1.6`, `aa9ba4f`) on
+Omarchy/Hyprland eDP-1 at 125% is beta.3 evidence only. Public beta.2 and
+beta.1/W6.5 results are historical evidence and do not qualify 0.1.0.
 
 ### Support matrix for 0.1.0
 
 | Compositor / environment | Status |
 |---|---|
-| Hyprland on Omarchy/Arch Linux `x86_64` | Stable support (primary; final 0.1.0 physical check pending) |
+| Hyprland on Omarchy/Arch Linux `x86_64` | Stable support (primary; 0.1.0 physical checks across builds `5303e17`, `38a2d44`, `e43ba6f` recorded above) |
 | Sway | Preliminary support (nested runtime evidence only; no physical qualification) |
 | Niri | Experimental support (fixed-fixture stand only; installed app/automatic visibility unverified) |
 | Fedora 45, openSUSE Tumbleweed | Deferred to separate checks |
@@ -322,8 +329,9 @@ W6.5 hardware/runtime results above (installed candidate `a38d462` and stands
 verification above (physical Omarchy/Hyprland eDP-1 at 125% and 187.5%, plus a
 supplementary nested Hyprland 175% first-frame check); physical 175%, Sway,
 Niri and 4K were not hardware-verified for beta.2. The historical beta.3
-hardware check (Core `v0.1.6`) is recorded above; final 0.1.0 hardware
-verification remains pending.
+hardware check (Core `v0.1.6`) is recorded above; 0.1.0 hardware checks are
+recorded in the 0.1.0 section and attributed to builds `5303e17`, `38a2d44`
+and `e43ba6f`.
 
 ## Settings and visibility fixes inherited since 0.1.0-alpha.2
 
@@ -345,17 +353,22 @@ verification remains pending.
 
 ## Known limitations
 
-- **Final 0.1.0 hardware verification has not been performed yet.** Before
-  publication the final physical scenario must cover update beta.3 -> 0.1.0,
-  two physical monitors with different settings, disconnect/reconnect,
-  sleep/wake, real login autostart enable/disable, all five scenes, settings,
-  tray, pause control, exit, uninstall and restoration of the previous
-  wallpaper. The historical beta.3 hardware check (Core `v0.1.6`, `aa9ba4f`)
-  covered only Omarchy/Hyprland eDP-1 at 1920×1080 and 125%: nighttime
-  Landscape, tray, pause/resume, exit, wallpaper return and uninstall
-  preserving settings/cache. It did not cover all five scenes/settings on
-  beta.3, Sway, Niri, 175% scaling, 4K, two monitors, reconnect, sleep or real
-  login autostart. No 4K CPU/DRM measurements for Core 0.1.6 were taken.
+- **0.1.0 hardware verification and remaining limits:** the checks were
+  performed on separate builds and must not be attributed to one archive.
+  `5303e17`: update from beta.3, two physical monitors 1920×1080 at 125% and
+  3840×2160 at 200% with different settings, disconnect/reconnect, sleep/wake,
+  all five scenes, pause, settings, tray, exit, uninstall and restoration of
+  the previous wallpaper (functional 4K check only). `38a2d44`: two consecutive
+  successful autostart logins, tray registration, no Python cache, successful
+  autostart disable and control third login. `e43ba6f`: installed-version
+  update, approved brand icon, first and repeated Omarchy menu launches, no
+  duplicate process or icon. Remaining limits: Sway and Niri have no physical
+  hardware verification for 0.1.0; physical 175% was not hardware-verified for
+  0.1.0; the functional 4K check is not a CPU/DRM load measurement and no 4K
+  CPU/DRM performance measurements for Core 0.1.6 are available. The
+  historical beta.3 hardware check (Core `v0.1.6`, `aa9ba4f`) covered only
+  Omarchy/Hyprland eDP-1 at 1920×1080 and 125% and remains beta.3 evidence
+  only.
 - Public beta.2 `0.1.0-beta.2` hardware verification (Core `v0.1.5`) covers Omarchy/Hyprland on laptop
   eDP-1 1920×1080 at 125% and 187.5% with all five scenes, a real quote, tray,
   settings, pause/resume, clean quit and wallpaper return, plus an
@@ -376,9 +389,10 @@ verification remains pending.
   prior W3.1/W5.x results belong to earlier artifacts. The beta.2 physical
   check used eDP-1 at 125% and 187.5% (not physical 175%) and did not verify
   real login/reboot autostart, dual-monitor reconnect/sleep or long-duration
-  soak. The beta.3 check was limited to a single eDP-1 at 125%; the final 0.1.0
-  hardware verification of dual monitors, reconnect, sleep and real login
-  autostart remains pending.
+  soak. The beta.3 check was limited to a single eDP-1 at 125%; the 0.1.0
+  checks on builds `5303e17`, `38a2d44` and `e43ba6f` are recorded above and
+  covered dual monitors, reconnect, sleep/wake, real login autostart and
+  menu/icon launch. Physical 175% and Sway/Niri remain unverified for 0.1.0.
 - Sway is preliminary for historical beta.1 evidence: nested runtime only;
   physical DRM/KMS, hotplug, sleep, tray, real login autostart and automatic
   layer visibility remain unverified. No physical Sway hardware verification exists for beta.2, beta.3 or 0.1.0.
@@ -403,8 +417,8 @@ verification remains pending.
   4K CPU/DRM measurement for Core 0.1.5 or 0.1.6 is available; removing the
   EdgeFade Canvas was expected to reduce the 0.1.4 Aurora overhead, but this is
   not hardware-confirmed. Public beta.1 artifacts and historical R2/R3/W6.5
-  evidence remain on Core `v0.1.3`; final 0.1.0 hardware verification remains
-  pending.
+  evidence remain on Core `v0.1.3`. The functional 4K check on `5303e17` is
+  separate from load measurements; physical 175% remains unverified for 0.1.0.
 
 ## Clock hint and licensing
 

@@ -61,16 +61,22 @@ and earlier beta/alpha archives remain unchanged.
 - Core provenance/export for all 27 runtime files, four license/attribution
   files, annotated tag/full commit verification, unchanged W3 `v0.1.0`
   compatibility and lazy `check_core` isolation passed.
-- The W7.1 full isolated test-suite run passed (170 tests, software/offscreen
-  backend), including all five scene switches, pause/resume, pause color snap
-  and the crisp-fill Aurora regression. After the W7.2 tray/autostart fixes and
-  W7.3 menu integration, targeted isolated regression tests passed for late
-  tray/no-tray/duplicate prevention, legacy autostart blocks, two bytecode-free
-  autostart launches followed by quit, desktop-entry/icon
-  install-update-uninstall and relaunch, the approved brand SVG icon in
-  kit/manifest/install/update/removal, real `gio launch` paths in both modern
-  Exec formats, `setsid` availability transitions, rollback and
-  `desktop-file-validate`; the full suite was not rerun.
+- The full isolated test-suite run of the final build `e43ba6f` passed (188
+  tests, all successful, software/offscreen backend), including all five scene
+  switches, pause/resume, pause color snap, the crisp-fill Aurora regression,
+  late tray/autostart, desktop entry and approved brand icon, real `gio launch`
+  paths in both modern Exec formats, `setsid` availability transitions,
+  legacy migration and install/update/uninstall/rollback checks.
+- **Hardware verification (0.1.0, grouped by tested build):** the checks must
+  not be attributed to one archive. `5303e17`: update from beta.3; two
+  physical monitors 1920×1080 at 125% and 3840×2160 at 200% with different
+  settings; disconnect/reconnect; sleep/wake; all five scenes; pause; settings;
+  tray; exit; uninstall and restoration of the previous wallpaper (functional
+  4K check only; no CPU/DRM load measurements at 4K). `38a2d44`: two
+  consecutive successful logins with autostart; tray registration; no Python
+  cache; successful autostart disable and control third login. `e43ba6f`:
+  update of an installed version; approved brand icon; first and repeated
+  Omarchy menu launches; no duplicate process or icon.
 - The 0.1.0 installation ZIP is deterministic and verified by
   `check-release-kit.py`; repeated builds are byte-identical. Clean install,
   update from the published beta.3 archive with settings preserved (settings,
@@ -80,19 +86,20 @@ and earlier beta/alpha archives remain unchanged.
 
 ### Limitations
 
-- **Final 0.1.0 hardware verification has not been performed yet.** Before
-  publication it must cover update beta.3 -> 0.1.0, two physical monitors with
-  different settings, disconnect/reconnect, sleep/wake, real login autostart
-  enable/disable, all five scenes, settings, tray, pause control, exit,
-  uninstall and restoration of the previous wallpaper, with safe cleanup and
-  restoration of the separate test profile.
+- **0.1.0 hardware scope and remaining limits:** Sway and Niri have no physical
+  hardware verification for 0.1.0; physical 175% hardware verification was not
+  performed for 0.1.0; the functional 4K check on `5303e17` is not a CPU/DRM
+  load measurement and no 4K CPU/DRM performance measurements for Core 0.1.6
+  are available. The checks are attributed to builds `5303e17`, `38a2d44` and
+  `e43ba6f` above and must not be attributed to one archive.
 - The historical beta.3 hardware check (`aa9ba4f`, Core `v0.1.6`) covered only
   Omarchy/Hyprland eDP-1 1920×1080 at 125%: nighttime Landscape, tray,
   pause/resume, exit, wallpaper return and uninstall preserving settings/cache.
   It did not cover all five scenes/settings on beta.3, Sway, Niri, 175%, 4K,
   two monitors, reconnect, sleep or real login autostart. Public beta.2 and
   beta.1/W6.5 results remain historical evidence and do not qualify 0.1.0. No
-  4K CPU/DRM measurements for Core 0.1.6 are available.
+  4K CPU/DRM performance measurements for Core 0.1.6 are available; the
+  functional 4K check on `5303e17` is separate.
 
 ## 0.1.0-beta.3 - 2026-12-29
 
