@@ -2,6 +2,12 @@
 
 [По-русски](README.ru.md) · Design and milestones (PLAN.md, in repository) · [Quick start](QUICKSTART.md) · [Compatibility](COMPATIBILITY.md) · [Changelog](CHANGELOG.md) · [Release notes](RELEASE_NOTES.md)
 
+**Development builds.** The published 0.1.0 ZIP is x86_64 only. The experimental
+universal ZIP selects its x86_64 or aarch64 helper automatically. It still needs
+compatible system libraries. See [test coverage and prerequisites](COMPATIBILITY.md#universal-kit).
+CI artifacts may carry the release filename. Use the published release and its
+matching checksum for normal installation.
+
 **Release `0.1.0` is built on stable Core `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`). Target support matrix: Hyprland — stable support, Sway — preliminary support, Niri — experimental support. The public beta.3 tag `v0.1.0-beta.3` (`084f8b3`) and earlier beta releases remain unchanged; their hardware verification is preserved as historical evidence below.**
 
 Live wallpapers for Hyprland, Sway and Niri. The `0.1.0` stable release

@@ -1,3 +1,30 @@
+<a id="universal-kit"></a>
+## Universal kit in development
+
+The support matrix below applies to the published x86_64 release. ARM64 remains
+experimental. The same test ZIP contains two native helpers and one shared Core.
+The installer verifies both helpers before writing anything and installs only the
+host variant. The selected Python must match the host architecture.
+
+Use a consistent distribution stack with Python 3, PySide6 and Qt 6.12.x
+(including Qt Quick, QML and Qt Wayland), the Qt_6.12 ABI, Layer Shell Qt
+(libLayerShellQtInterface.so.6 and its Wayland shell plugin), Wayland client,
+OpenGL/EGL and a compositor supporting wlr-layer-shell. On Arch Linux the main
+packages are `python pyside6 qt6-base qt6-declarative qt6-wayland layer-shell-qt`.
+Use the graphics drivers appropriate for the device. Installation does not
+download these dependencies. Mixing pip Qt with distribution libraries or
+overriding LD_LIBRARY_PATH is outside the supported installation procedure.
+
+The Ubuntu 24.04 CI jobs on x86_64 and aarch64 use prepared dependencies
+(PySide6 Essentials 6.12.1, LayerShellQt 6.8.3 and Wayland client 1.24).
+They test installation, repeat update and removal. These jobs do not establish
+stock Ubuntu compatibility. The separate Arch x86_64 check uses distribution
+libraries, a headless Sway output, offline fixture data and software rendering.
+It checks application startup and the Layer Shell protocol handshake.
+Physical output, GPU rendering, tray and login on ARM remain unverified.
+Before release, test the target ARM distribution with its own libraries and
+compositor. Record versions and check all five scenes, input, pause and login.
+
 Coinpaper Wayland release `0.1.0` is built on stable Coinpaper Core
 `v0.1.6` (`155ed0278b6289bfc83183378c2a1c4f5e9f75db`), unchanged from public
 beta.3 (`084f8b3`). Target support matrix: Hyprland — stable support, Sway —

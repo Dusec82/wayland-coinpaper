@@ -48,6 +48,11 @@ kit). It dynamically links against the system Layer Shell Qt and Qt 6 shared
 libraries listed below; no Qt or Layer Shell Qt binaries are bundled by this
 project.
 
+The experimental universal kit ships two builds of the same MIT-licensed
+helper under the x86_64 and aarch64 subdirectories. Only the matching build is
+installed. The separate libraries used to prepare CI runners are excluded from
+the application ZIP. The same runtime dependencies and licenses apply.
+
 ## External runtime dependencies (not included in the kit)
 
 The installer runs with the selected Python interpreter. The application

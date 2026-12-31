@@ -1,14 +1,22 @@
-name: ARM.5.9 universal Wayland kit
+name: Universal Wayland kit
 
 "on":
   push:
-    branches: [ci/arm64-universal]
+    branches: [ci/arm64-universal, develop]
+  pull_request:
+    branches: [develop]
+  workflow_dispatch:
+
+concurrency:
+  group: universal-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   native:
+    name: Build helper on ${{ matrix.arch }}
     strategy: &native_matrix
       fail-fast: false
       matrix:
@@ -63,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "$HELPER_SOURCE_SHA256  coinpaper_wayland/native/layershell_helper.cpp" | sha256sum -c -
-          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           # Do NOT install Ubuntu qt6-* or liblayershellqtinterface-dev (Qt 6.4.2/Qt5).
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -79,7 +87,10 @@ jobs:
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r tools/ci-pyside.txt
-          "$RUNNER_TEMP/venv/bin/python" -m pip install "aqtinstall==3.3.0"
+          wheel=aqtinstall-3.3.0-py3-none-any.whl
+          curl --retry 3 -fsSL "https://files.pythonhosted.org/packages/7f/70/849fa1005fa197fc28a744fd69598ab9da883b737a1ab9461d88721ddd0b/$wheel" -o "$RUNNER_TEMP/$wheel"
+          echo "e88dbd87226f276fdd5d05347a44578d390d93a7f176e9476fbda0a7c9635f69  $RUNNER_TEMP/$wheel" | sha256sum -c -
+          "$RUNNER_TEMP/venv/bin/python" -m pip install "$RUNNER_TEMP/$wheel"
           curl --retry 3 -fsSL "$QT_REPO/Updates.xml" -o "$RUNNER_TEMP/Updates.xml"
           echo "$QT_UPDATES_SHA256  $RUNNER_TEMP/Updates.xml" | sha256sum -c -
           grep -F "<Version>$QT_PACKAGE_VERSION</Version>" "$RUNNER_TEMP/Updates.xml"
@@ -92,6 +103,13 @@ jobs:
           test -f "$QT_ROOT/lib/pkgconfig/Qt6Gui.pc"
           LD_LIBRARY_PATH="$QT_ROOT/lib" "$QT_ROOT/bin/qmake6" -query QT_VERSION | grep -Fx "$QT_VERSION"
           echo "QT_ROOT=$QT_ROOT" >> "$GITHUB_ENV"
+
+      - name: Test installation architecture, legacy updates and rollback
+        if: matrix.arch == 'x86_64'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -B -m unittest discover -s tests -p test_install_arch.py -v
 
       - name: Build Wayland 1.24 for Qt Wayland private headers
         run: |
@@ -221,7 +239,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Dusec82/coinpaper-core
-          ref: v0.1.6
+          ref: 155ed0278b6289bfc83183378c2a1c4f5e9f75db # v0.1.6
           path: core
           fetch-depth: 0
           persist-credentials: false
@@ -234,6 +252,9 @@ jobs:
         working-directory: source
         run: |
           set -euo pipefail
+          # Both native builds matched these hashes in two independent runs.
+          # Investigate compiler, SDK and source changes before repinning.
+          (cd "$GITHUB_WORKSPACE/inputs" && sha256sum -c ../source/tools/ci-helpers.sha256)
           args=(--core-repo "$GITHUB_WORKSPACE/core" --universal
                 --helper-x86_64 "$GITHUB_WORKSPACE/inputs/x86_64.so"
                 --helper-aarch64 "$GITHUB_WORKSPACE/inputs/aarch64.so")
@@ -251,6 +272,7 @@ jobs:
           if-no-files-found: error
 
   exercise:
+    name: Prepared runtime on ${{ matrix.arch }}
     needs: package
     strategy: *native_matrix
     runs-on: ${{ matrix.runner }}
@@ -293,5 +315,53 @@ jobs:
           export HOME="$RUNNER_TEMP/profile" QT_QPA_PLATFORM=offscreen
           export XDG_DATA_HOME="$HOME/data" XDG_CONFIG_HOME="$HOME/config" XDG_RUNTIME_DIR="$HOME/run"
           mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
+          export CI_KIT_SANDBOX="$RUNNER_TEMP"
           cd coinpaper-wayland-0.1.0
           python3 -IB "$GITHUB_WORKSPACE/tools/ci-universal.py"
+
+  system-sway:
+    name: System Qt and headless Sway on Arch Linux x86_64
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install distribution runtime and compositor
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed git python pyside6 qt6-base qt6-declarative \
+            qt6-wayland layer-shell-qt sway mesa ttf-dejavu unzip util-linux
+          pacman -Q python pyside6 qt6-base qt6-wayland layer-shell-qt sway mesa
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            fixtures
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: universal-test-only
+          path: kit
+      - name: Exercise installed launcher on a private Wayland display
+        env:
+          DIGEST: ${{ needs.package.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          zip=kit/coinpaper-wayland-install-0.1.0.zip
+          echo "$DIGEST  $zip" | sha256sum -c -
+          work=$(mktemp -d)
+          mkdir -m 700 "$work/profile" "$work/profile/run"
+          mkdir "$work/tools" "$work/fixtures"
+          cp tools/ci-sway.sh tools/ci-universal.py "$work/tools/"
+          cp fixtures/btc_24h.json "$work/fixtures/"
+          cp "$zip" "$work/test.zip"
+          chown nobody "$work" "$work/profile" "$work/profile/run"
+          cd "$work"
+          runuser -u nobody -- env -i PATH=/usr/bin LANG=C.UTF-8 ARCH=x86_64 \
+            HOME="$work/profile" XDG_RUNTIME_DIR="$work/profile/run" CI_KIT_SANDBOX="$work" \
+            XDG_DATA_HOME="$work/profile/data" XDG_CONFIG_HOME="$work/profile/config" \
+            bash -euc 'unzip -q test.zip; cd coinpaper-wayland-0.1.0; bash ../tools/ci-sway.sh'
