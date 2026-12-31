@@ -899,7 +899,8 @@ class InstallKitTests(unittest.TestCase):
             kit_python, env_python, "--python", str(fake)
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("PySide6", result.stderr)
+        self.assertIn("selected Python", result.stderr)
+        self.assertIn("ELF", result.stderr)
         self.assertFalse(
             (
                 Path(env_python["XDG_DATA_HOME"]) / "coinpaper-wayland"

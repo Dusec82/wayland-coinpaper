@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from . import helper_arch
 from .delivery import (
     CORE_DIR_NAME,
     CORE_LOCK_NAME,
@@ -27,7 +29,10 @@ from .delivery import (
     KIT_NAME,
     KIT_VERSION,
     LAUNCHER_NAME,
+    LEGACY_MANIFEST_ARCH,
     MANIFEST_NAME,
+    MANIFEST_SCHEMA,
+    MANIFEST_SCHEMA_V2,
     DeliveryError,
     read_regular_file,
     sha256_bytes,
@@ -166,6 +171,21 @@ def _check_existing_components(path: Path, label: str) -> None:
             raise InstallError(f"{label} path is not a directory: {current}")
 
 
+def _check_existing_installation_paths(target_dir: Path) -> None:
+    """Reject symlinks/non-directories before reading installation files."""
+    _check_existing_components(
+        target_dir, "existing installation directory"
+    )
+    _check_existing_components(
+        target_dir / PurePosixPath(_KIT_HELPER_SOURCE).parent,
+        "existing installation helper source directory",
+    )
+    _check_existing_components(
+        target_dir / _KIT_HELPER_DIRECTORY,
+        "existing installation helper library directory",
+    )
+
+
 def _path_exists(path: Path) -> bool:
     try:
         os.lstat(path)
@@ -286,6 +306,244 @@ def _kit_helper_path(
             f"found {', '.join(sorted(matches))}"
         )
     return root / matches[0]
+
+
+def _manifest_arch(
+    manifest: Mapping[str, Any],
+    *,
+    source: str = "kit manifest",
+) -> str:
+    schema = manifest.get("schema")
+    if schema == MANIFEST_SCHEMA:
+        return LEGACY_MANIFEST_ARCH
+    if schema == MANIFEST_SCHEMA_V2:
+        value = manifest.get("arch")
+        if (
+            not isinstance(value, str)
+            or value not in helper_arch.SUPPORTED_ARCHITECTURES
+        ):
+            raise InstallError(
+                f"{source} arch must be canonical x86_64 or aarch64, "
+                f"got {value!r}"
+            )
+        return value
+    raise InstallError(
+        f"{source} has unsupported schema: {schema!r}"
+    )
+
+
+def _host_arch() -> str:
+    try:
+        return helper_arch.host_arch()
+    except helper_arch.HelperArchError as error:
+        raise InstallError(
+            f"cannot determine host architecture: {error}"
+        ) from error
+
+
+def _read_helper_elf_arch(path: Path, label: str) -> str:
+    try:
+        data = read_regular_file(path, label)
+    except DeliveryError as error:
+        raise InstallError(str(error)) from error
+    try:
+        return helper_arch.elf_arch(data)
+    except helper_arch.HelperArchError as error:
+        raise InstallError(
+            f"invalid {label} ELF header {path}: {error}"
+        ) from error
+
+
+def _python_elf_arch(python_path: Path) -> str:
+    try:
+        resolved = Path(python_path).resolve(strict=True)
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect selected Python {python_path}: {error}"
+        ) from error
+    try:
+        info = os.lstat(resolved)
+    except OSError as error:
+        raise InstallError(
+            f"cannot inspect selected Python {python_path}: {error}"
+        ) from error
+    if not stat.S_ISREG(info.st_mode):
+        raise InstallError(
+            f"selected Python is not a regular file: {python_path} "
+            f"({resolved})"
+        )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(resolved, flags)
+    except OSError as error:
+        raise InstallError(
+            f"cannot read selected Python {python_path}: {error}"
+        ) from error
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            raise InstallError(
+                f"selected Python is not a regular file: {python_path} "
+                f"({resolved})"
+            )
+        data = bytearray()
+        while len(data) < 64:
+            chunk = os.read(descriptor, 64 - len(data))
+            if not chunk:
+                break
+            data.extend(chunk)
+    except OSError as error:
+        raise InstallError(
+            f"cannot read selected Python {python_path}: {error}"
+        ) from error
+    finally:
+        os.close(descriptor)
+    raw = bytes(data)
+    if len(raw) < 64:
+        raise InstallError(
+            f"invalid selected Python ELF header {python_path}: "
+            f"truncated ELF header: got {len(raw)} bytes, need 64"
+        )
+    if raw[:4] != b"\x7fELF":
+        raise InstallError(
+            f"selected Python {python_path} is not an ELF executable"
+        )
+    if raw[4] != 2:
+        raise InstallError(
+            f"selected Python {python_path} is not an ELF64 executable: "
+            f"EI_CLASS={raw[4]}"
+        )
+    if raw[5] != 1:
+        raise InstallError(
+            f"selected Python {python_path} is not little-endian ELF: "
+            f"EI_DATA={raw[5]}"
+        )
+    if raw[6] != 1:
+        raise InstallError(
+            f"selected Python {python_path} has invalid ELF "
+            f"identification version: {raw[6]}"
+        )
+    e_type, e_machine = struct.unpack_from("<HH", raw, 16)
+    e_version = struct.unpack_from("<I", raw, 20)[0]
+    e_ehsize = struct.unpack_from("<H", raw, 52)[0]
+    if e_type not in (2, 3):
+        raise InstallError(
+            f"selected Python {python_path} is not an executable ELF: "
+            f"e_type={e_type}"
+        )
+    if e_version != 1 or e_ehsize != 64:
+        raise InstallError(
+            f"invalid selected Python ELF header {python_path}: "
+            f"e_version={e_version}, e_ehsize={e_ehsize}"
+        )
+    architectures = {
+        62: helper_arch.ARCH_X86_64,
+        183: helper_arch.ARCH_AARCH64,
+    }
+    try:
+        return architectures[e_machine]
+    except KeyError:
+        raise InstallError(
+            f"unsupported selected Python ELF machine {e_machine}: "
+            f"{python_path}; expected x86_64 or aarch64"
+        ) from None
+
+
+def _verify_python_arch(python_path: Path, expected_arch: str) -> str:
+    actual = _python_elf_arch(python_path)
+    if actual != expected_arch:
+        raise InstallError(
+            "selected Python architecture mismatch: "
+            f"{python_path} is {actual}, expected {expected_arch} "
+            "from kit manifest"
+        )
+    return actual
+
+
+def _select_update_python(
+    python: str | None,
+    installed_python: str,
+) -> Path:
+    if python is not None:
+        selected_python = _absolute_path(python, "Python path")
+    else:
+        try:
+            candidate = _absolute_path(
+                installed_python, "installed Python path"
+            )
+        except InstallError:
+            candidate = None
+        selected_python = (
+            candidate
+            if candidate is not None and candidate.is_file()
+            else _absolute_path(sys.executable, "Python path")
+        )
+    if not selected_python.is_file():
+        raise InstallError(
+            f"selected Python interpreter not found: {selected_python}"
+        )
+    return selected_python
+
+
+def _verify_kit_architecture(
+    root: Path,
+    manifest: Mapping[str, Any],
+) -> dict[str, Any]:
+    manifest_arch = _manifest_arch(manifest, source="kit manifest")
+    helper_path = _kit_helper_path(root, manifest)
+    helper_actual = _read_helper_elf_arch(
+        helper_path, "kit Layer Shell helper"
+    )
+    try:
+        helper_arch.verify_arch(helper_actual, manifest_arch)
+    except helper_arch.HelperArchError as error:
+        raise InstallError(
+            "kit Layer Shell helper architecture mismatch: "
+            f"manifest requires {manifest_arch}, helper ELF is "
+            f"{helper_actual} ({helper_path})"
+        ) from error
+    host = _host_arch()
+    if host != manifest_arch:
+        raise InstallError(
+            "host architecture mismatch: "
+            f"host is {host}, kit manifest requires {manifest_arch}"
+        )
+    return {
+        "manifest": manifest_arch,
+        "helper": helper_actual,
+        "host": host,
+        "helper_path": helper_path,
+    }
+
+
+def _verify_existing_helper_arch(
+    target_dir: Path,
+    manifest: Mapping[str, Any],
+    manifest_arch: str,
+) -> str:
+    helper_path = _kit_helper_path(target_dir, manifest)
+    helper_actual = _read_helper_elf_arch(
+        helper_path, "existing installation Layer Shell helper"
+    )
+    if helper_actual != manifest_arch:
+        raise InstallError(
+            "existing installation helper architecture mismatch: "
+            f"manifest requires {manifest_arch}, helper ELF is "
+            f"{helper_actual} ({helper_path})"
+        )
+    return helper_actual
+
+
+def _verify_existing_arch_matches_new(
+    existing_arch: str,
+    new_arch: str,
+) -> None:
+    if existing_arch != new_arch:
+        raise InstallError(
+            "existing installation architecture mismatch: "
+            f"existing installation is {existing_arch}, "
+            f"new kit requires {new_arch}"
+        )
 
 
 def _probe_python(
@@ -542,10 +800,12 @@ def _metadata_bytes(
     versions: Mapping[str, str],
     manifest_bytes: bytes,
 ) -> bytes:
+    arch = _manifest_arch(manifest, source="kit manifest")
     metadata = {
-        "schema": 1,
+        "schema": MANIFEST_SCHEMA_V2,
         "kit": KIT_NAME,
         "kit_version": manifest["kit_version"],
+        "arch": arch,
         "python": str(selected_python),
         "pyside6": versions["pyside6"],
         "qt": versions["qt"],
@@ -928,6 +1188,7 @@ def _load_existing_installation(
         verify_exported_runtime,
     )
 
+    _check_existing_installation_paths(target_dir)
     manifest_path = target_dir / MANIFEST_NAME
     manifest_raw = _read_regular_or_install_error(
         manifest_path, "existing installation manifest"
@@ -948,55 +1209,9 @@ def _load_existing_installation(
     metadata = _load_json_object(
         metadata_raw, "existing install.json"
     )
-    if set(metadata) != {
-        "schema",
-        "kit",
-        "kit_version",
-        "python",
-        "pyside6",
-        "qt",
-        "core",
-        "manifest_sha256",
-    }:
-        raise InstallError("existing installation metadata is invalid")
-    if (
-        type(metadata["schema"]) is not int
-        or metadata["schema"] != 1
-        or metadata["kit"] != KIT_NAME
-        or metadata["kit_version"] != manifest["kit_version"]
-    ):
-        raise InstallError(
-            "existing installation does not belong to Coinpaper Wayland"
-        )
-    python_value = metadata["python"]
-    if (
-        not isinstance(python_value, str)
-        or not python_value
-        or ".." in Path(python_value).parts
-        or not Path(python_value).is_absolute()
-    ):
-        raise InstallError(
-            "existing installation metadata has invalid Python path"
-        )
-    if not all(
-        isinstance(metadata[key], str) and metadata[key]
-        for key in ("pyside6", "qt")
-    ):
-        raise InstallError(
-            "existing installation metadata has invalid versions"
-        )
-    metadata_core = metadata["core"]
-    if (
-        not isinstance(metadata_core, dict)
-        or set(metadata_core) != {"tag", "commit"}
-        or metadata_core["tag"] != manifest["core"]["tag"]
-        or metadata_core["commit"] != manifest["core"]["commit"]
-        or not isinstance(metadata["manifest_sha256"], str)
-        or metadata["manifest_sha256"] != sha256_bytes(manifest_raw)
-    ):
-        raise InstallError(
-            "existing installation metadata does not match its manifest"
-        )
+    python_value = _validate_install_metadata(
+        metadata, manifest, manifest_raw
+    )
     lock_path = target_dir / CORE_LOCK_NAME
     try:
         lock = load_core_lock(lock_path)
@@ -1052,6 +1267,10 @@ def _load_existing_installation(
                 f"content differs for {relative}"
             )
         old_files[relative] = (data, expected_mode)
+    manifest_arch = _manifest_arch(
+        manifest, source="existing installation manifest"
+    )
+    _verify_existing_helper_arch(target_dir, manifest, manifest_arch)
     missing_dirs = sorted(expected_manifest_dirs - directories)
     if missing_dirs:
         raise InstallError(
@@ -2008,26 +2227,14 @@ def _update_kit_locked(
     existing = _load_existing_installation(
         target_dir, launcher, expected_launcher_target
     )
+    existing_arch = _manifest_arch(
+        existing["manifest"], source="existing installation manifest"
+    )
+    new_arch = _manifest_arch(manifest, source="kit manifest")
+    _verify_existing_arch_matches_new(existing_arch, new_arch)
     helper_path = _kit_helper_path(root, manifest)
-    if python is not None:
-        selected_python = _absolute_path(python, "Python path")
-    else:
-        installed_python = existing["python"]
-        try:
-            candidate = _absolute_path(
-                installed_python, "installed Python path"
-            )
-        except InstallError:
-            candidate = None
-        selected_python = (
-            candidate
-            if candidate is not None and candidate.is_file()
-            else _absolute_path(sys.executable, "Python path")
-        )
-    if not selected_python.is_file():
-        raise InstallError(
-            f"selected Python interpreter not found: {selected_python}"
-        )
+    selected_python = _select_update_python(python, existing["python"])
+    _verify_python_arch(selected_python, new_arch)
     versions = _probe_python(
         selected_python, values, helper_path
     )
@@ -2250,6 +2457,46 @@ def _update_kit_locked(
     return target_dir
 
 
+def _precheck_update_architecture(
+    target_dir: Path,
+    manifest: Mapping[str, Any],
+    python: str | None,
+) -> None:
+    """Check existing installation and selected Python arch before locking."""
+    _check_existing_installation_paths(target_dir)
+    new_arch = _manifest_arch(manifest, source="kit manifest")
+    manifest_path = target_dir / MANIFEST_NAME
+    manifest_raw = _read_regular_or_install_error(
+        manifest_path, "existing installation manifest"
+    )
+    try:
+        existing_manifest = validate_manifest(
+            _load_json_object(manifest_raw, "existing manifest")
+        )
+    except DeliveryError as error:
+        raise InstallError(
+            "existing installation is not a valid Coinpaper installation: "
+            f"{error}"
+        ) from error
+    metadata_path = target_dir / INSTALL_METADATA_NAME
+    metadata_raw = _read_regular_or_install_error(
+        metadata_path, "existing installation metadata"
+    )
+    metadata = _load_json_object(metadata_raw, "existing install.json")
+    python_value = _validate_install_metadata(
+        metadata, existing_manifest, manifest_raw
+    )
+    existing_arch = _manifest_arch(
+        existing_manifest, source="existing installation manifest"
+    )
+    _verify_existing_arch_matches_new(existing_arch, new_arch)
+    _verify_existing_helper_arch(
+        target_dir, existing_manifest, existing_arch
+    )
+    selected_python = _select_update_python(python, python_value)
+    _verify_python_arch(selected_python, new_arch)
+
+
 def update_kit(
     kit_root: Path,
     *,
@@ -2260,6 +2507,7 @@ def update_kit(
     values = dict(os.environ if env is None else env)
     root = Path(kit_root)
     manifest = verify_kit(root)
+    _verify_kit_architecture(root, manifest)
     target_dir = install_dir(values)
     launcher_dir = bin_dir(values)
     launcher = launcher_path(values)
@@ -2267,6 +2515,7 @@ def update_kit(
     if not _path_exists(target_dir):
         raise InstallError(f"no existing installation at {target_dir}")
     _check_existing_components(launcher_dir, "launcher directory")
+    _precheck_update_architecture(target_dir, manifest, python)
     lock_descriptor = _acquire_update_lock(values)
     try:
         return _update_kit_locked(
@@ -2497,7 +2746,21 @@ def _validate_install_metadata(
     manifest: dict[str, Any],
     manifest_raw: bytes,
 ) -> str:
-    if set(metadata) != {
+    if not isinstance(metadata, dict):
+        raise InstallError("existing installation metadata is invalid")
+    manifest_arch = _manifest_arch(
+        manifest, source="existing installation manifest"
+    )
+    schema = metadata.get("schema")
+    if type(schema) is not int or schema not in (
+        MANIFEST_SCHEMA,
+        MANIFEST_SCHEMA_V2,
+    ):
+        raise InstallError(
+            "existing installation metadata has unsupported schema: "
+            f"{schema!r}"
+        )
+    keys = {
         "schema",
         "kit",
         "kit_version",
@@ -2506,16 +2769,38 @@ def _validate_install_metadata(
         "qt",
         "core",
         "manifest_sha256",
-    }:
+    }
+    metadata_arch = LEGACY_MANIFEST_ARCH
+    if schema == MANIFEST_SCHEMA_V2:
+        if "arch" not in metadata:
+            raise InstallError(
+                "existing installation metadata schema 2 requires arch"
+            )
+        arch_value = metadata["arch"]
+        if (
+            not isinstance(arch_value, str)
+            or arch_value not in helper_arch.SUPPORTED_ARCHITECTURES
+        ):
+            raise InstallError(
+                "existing installation metadata arch must be canonical "
+                f"x86_64 or aarch64, got {arch_value!r}"
+            )
+        metadata_arch = arch_value
+        keys.add("arch")
+    if set(metadata) != keys:
         raise InstallError("existing installation metadata is invalid")
     if (
-        type(metadata["schema"]) is not int
-        or metadata["schema"] != 1
-        or metadata["kit"] != KIT_NAME
+        metadata["kit"] != KIT_NAME
         or metadata["kit_version"] != manifest["kit_version"]
     ):
         raise InstallError(
             "existing installation does not belong to Coinpaper Wayland"
+        )
+    if metadata_arch != manifest_arch:
+        raise InstallError(
+            "existing installation metadata architecture mismatch: "
+            f"install.json is {metadata_arch}, manifest requires "
+            f"{manifest_arch}"
         )
     python_value = metadata["python"]
     if (
@@ -3284,12 +3569,14 @@ def install_kit(
     values = dict(os.environ if env is None else env)
     root = Path(kit_root)
     manifest = verify_kit(root)
+    architecture = _verify_kit_architecture(root, manifest)
+    expected_arch = architecture["manifest"]
     target_dir, launcher_dir, launcher = _check_targets(values)
     external_files = _managed_external_files(
         root, manifest, launcher, values
     )
     _check_new_external_targets(external_files)
-    helper_path = _kit_helper_path(root, manifest)
+    helper_path = architecture["helper_path"]
     selected_python = _absolute_path(
         python or sys.executable, "Python path"
     )
@@ -3297,6 +3584,7 @@ def install_kit(
         raise InstallError(
             f"selected Python interpreter not found: {selected_python}"
         )
+    _verify_python_arch(selected_python, expected_arch)
     versions = _probe_python(
         selected_python, values, helper_path
     )

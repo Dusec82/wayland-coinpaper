@@ -8,6 +8,7 @@ import json
 import os
 import re
 import stat
+import struct
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -18,6 +19,13 @@ if str(ROOT) not in sys.path:
 
 _KIT_NAME = "coinpaper-wayland"
 _MANIFEST_NAME = "manifest.json"
+_MANIFEST_SCHEMA = 1
+_MANIFEST_SCHEMA_V2 = 2
+_LEGACY_ARCH = "x86_64"
+_SUPPORTED_ARCHITECTURES = ("x86_64", "aarch64")
+_HELPER_DIRECTORY = ".local/coinpaper-wayland"
+_HELPER_PREFIX = "liblayershell_helper_"
+_HELPER_SOURCE = "coinpaper_wayland/native/layershell_helper.cpp"
 _REGULAR_MODES = frozenset({"100644", "100755"})
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _REQUIRED_FILES = frozenset(
@@ -143,6 +151,61 @@ def _scan_tree(root: Path) -> tuple[dict[str, Path], set[str]]:
     return files, directories
 
 
+def _helper_elf_arch(data: bytes, relative: str) -> str:
+    if len(data) < 64:
+        raise _PrecheckError(
+            f"invalid Layer Shell helper ELF header {relative}: "
+            f"truncated ELF header: got {len(data)} bytes, need 64"
+        )
+    if data[:4] != b"\x7fELF":
+        raise _PrecheckError(
+            f"invalid Layer Shell helper ELF header {relative}: "
+            "not an ELF file: bad magic"
+        )
+    if data[4] != 2:
+        raise _PrecheckError(
+            f"invalid Layer Shell helper ELF header {relative}: "
+            f"not an ELF64 file: EI_CLASS={data[4]}"
+        )
+    if data[5] != 1:
+        raise _PrecheckError(
+            f"invalid Layer Shell helper ELF header {relative}: "
+            f"not a little-endian ELF file: EI_DATA={data[5]}"
+        )
+    if data[6] != 1:
+        raise _PrecheckError(
+            f"invalid Layer Shell helper ELF header {relative}: "
+            f"invalid ELF identification version: {data[6]}"
+        )
+    e_type, e_machine = struct.unpack_from("<HH", data, 16)
+    e_version = struct.unpack_from("<I", data, 20)[0]
+    e_ehsize = struct.unpack_from("<H", data, 52)[0]
+    if e_type != 3:
+        raise _PrecheckError(
+            f"invalid Layer Shell helper ELF header {relative}: "
+            f"helper ELF is not ET_DYN: e_type={e_type}"
+        )
+    if e_version != 1:
+        raise _PrecheckError(
+            f"invalid Layer Shell helper ELF header {relative}: "
+            f"invalid ELF version: e_version={e_version}"
+        )
+    if e_ehsize != 64:
+        raise _PrecheckError(
+            f"invalid Layer Shell helper ELF header {relative}: "
+            f"invalid ELF header size: e_ehsize={e_ehsize}, expected 64"
+        )
+    architectures = {62: "x86_64", 183: "aarch64"}
+    try:
+        return architectures[e_machine]
+    except KeyError:
+        raise _PrecheckError(
+            f"invalid Layer Shell helper ELF header {relative}: "
+            f"unsupported ELF machine {e_machine}; expected 62 "
+            "(x86_64) or 183 (aarch64)"
+        ) from None
+
+
 def _precheck_kit(root: Path) -> None:
     if ".." in root.parts:
         raise _PrecheckError(
@@ -155,16 +218,38 @@ def _precheck_kit(root: Path) -> None:
         raise _PrecheckError(
             f"invalid kit manifest: {error}"
         ) from error
-    if not isinstance(document, dict) or set(document) != {
+    if not isinstance(document, dict):
+        raise _PrecheckError("kit manifest has invalid structure")
+    schema = document.get("schema")
+    if type(schema) is not int or schema not in (
+        _MANIFEST_SCHEMA,
+        _MANIFEST_SCHEMA_V2,
+    ):
+        raise _PrecheckError("unsupported kit manifest schema")
+    expected_keys = {
         "schema",
         "kit",
         "kit_version",
         "core",
         "files",
-    }:
+    }
+    manifest_arch: str | None = None
+    if schema == _MANIFEST_SCHEMA_V2:
+        if "arch" not in document:
+            raise _PrecheckError("kit manifest schema 2 requires arch")
+        arch_value = document["arch"]
+        if (
+            not isinstance(arch_value, str)
+            or arch_value not in _SUPPORTED_ARCHITECTURES
+        ):
+            raise _PrecheckError(
+                "kit manifest arch must be canonical x86_64 or aarch64, "
+                f"got {arch_value!r}"
+            )
+        manifest_arch = arch_value
+        expected_keys.add("arch")
+    if set(document) != expected_keys:
         raise _PrecheckError("kit manifest has invalid structure")
-    if type(document["schema"]) is not int or document["schema"] != 1:
-        raise _PrecheckError("unsupported kit manifest schema")
     if document["kit"] != _KIT_NAME:
         raise _PrecheckError("unexpected kit name")
     version = document["kit_version"]
@@ -279,6 +364,67 @@ def _precheck_kit(root: Path) -> None:
         raise _PrecheckError(
             "kit is missing required files: "
             + ", ".join(missing_required)
+        )
+    expected_arch = (
+        manifest_arch if schema == _MANIFEST_SCHEMA_V2 else _LEGACY_ARCH
+    )
+    if _HELPER_SOURCE not in expected:
+        raise _PrecheckError(
+            "kit is missing Layer Shell helper source: "
+            f"{_HELPER_SOURCE}"
+        )
+    source_data = _read_regular(
+        actual[_HELPER_SOURCE], "Layer Shell helper source"
+    )
+    helper_digest = hashlib.sha256(source_data).hexdigest()[:16]
+    expected_helper = (
+        f"{_HELPER_DIRECTORY}/{_HELPER_PREFIX}{helper_digest}.so"
+    )
+    helper_candidates = sorted(
+        name
+        for name in expected
+        if name.startswith(f"{_HELPER_DIRECTORY}/")
+        and (
+            PurePosixPath(name).name.startswith(_HELPER_PREFIX)
+            or ".so" in PurePosixPath(name).name
+        )
+    )
+    if not helper_candidates:
+        raise _PrecheckError(
+            "kit is missing the Layer Shell helper library: "
+            f"expected {expected_helper}"
+        )
+    if expected_helper not in helper_candidates:
+        raise _PrecheckError(
+            "kit Layer Shell helper does not match its source digest: "
+            f"expected {expected_helper} "
+            f"(found {', '.join(helper_candidates)})"
+        )
+    unexpected_helpers = [
+        name
+        for name in helper_candidates
+        if name != expected_helper
+    ]
+    if unexpected_helpers:
+        raise _PrecheckError(
+            "kit must contain exactly one Layer Shell helper library in "
+            f"{_HELPER_DIRECTORY}: expected {expected_helper}, "
+            f"unexpected {', '.join(unexpected_helpers)}"
+        )
+    helper_data = _read_regular(
+        actual[expected_helper], "Layer Shell helper"
+    )
+    actual_arch = _helper_elf_arch(helper_data, expected_helper)
+    if actual_arch != expected_arch:
+        origin = (
+            f"manifest arch {expected_arch}"
+            if schema == _MANIFEST_SCHEMA_V2
+            else "legacy schema 1 (x86_64)"
+        )
+        raise _PrecheckError(
+            "Layer Shell helper architecture mismatch: "
+            f"{expected_helper} is {actual_arch}, "
+            f"expected {expected_arch} ({origin})"
         )
 
 
