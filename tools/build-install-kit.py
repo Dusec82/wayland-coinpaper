@@ -31,8 +31,10 @@ from coinpaper_wayland.delivery import (
     KIT_NAME,
     KIT_VERSION,
     MANIFEST_NAME,
+    MANIFEST_SCHEMA_V3,
     build_manifest,
     sha256_file,
+    universal_helper_path,
     verify_kit,
     write_manifest,
 )
@@ -45,12 +47,16 @@ from kit_common import (
     host_arch,
     kit_root_name,
     normalize_arch,
+    public_archive_name,
+    public_checksum_name,
+    public_kit_root_name,
     read_helper_file,
 )
 
 ZIP_TIMESTAMP = (2026, 12, 21, 0, 0, 0)
 DEFAULT_CORE_REPO = PROJECT_ROOT.parent / "coinpaper-core"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "dist"
+DEFAULT_UNIVERSAL_OUTPUT_DIR = PROJECT_ROOT / "dist" / "universal"
 KIT_ROOT_NAME = kit_root_name("x86_64")
 ARCHIVE_NAME = archive_name("x86_64")
 TOP_LEVEL_FILES = (
@@ -127,17 +133,21 @@ def _resolve_helper(arch: str, helper: Path | None) -> bytes:
     )
 
 
-def _copy_helper(
-    staging: Path,
-    helper_bytes: bytes,
-) -> None:
+def _helper_source_bytes() -> bytes:
     source = PROJECT_ROOT / HELPER_SOURCE_PATH
     info = os.lstat(source)
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
         raise RuntimeError(
             f"Layer Shell helper source is not a regular file: {source}"
         )
-    relative = helper_relative_path(source.read_bytes())
+    return source.read_bytes()
+
+
+def _copy_helper(
+    staging: Path,
+    helper_bytes: bytes,
+    relative: str,
+) -> None:
     target = staging / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(helper_bytes)
@@ -328,18 +338,63 @@ def _write_output_pair(
     return archive_path, checksum_path
 
 
+def _default_output_dir(universal: bool) -> Path:
+    return (
+        DEFAULT_UNIVERSAL_OUTPUT_DIR
+        if universal
+        else DEFAULT_OUTPUT_DIR
+    )
+
+
 def build_kit(
     core_repo: Path,
-    output_dir: Path,
+    output_dir: Path | None = None,
     *,
     arch: str | None = None,
     helper: Path | None = None,
+    universal: bool = False,
+    helper_x86_64: Path | None = None,
+    helper_aarch64: Path | None = None,
 ) -> tuple[Path, Path]:
-    expected_arch = normalize_arch(arch)
-    helper_bytes = _resolve_helper(expected_arch, helper)
-    root_name = kit_root_name(expected_arch)
-    archive_filename = archive_name(expected_arch)
-    checksum_filename = checksum_name(expected_arch)
+    helper_bytes: bytes | None = None
+    helper_x86_bytes: bytes | None = None
+    helper_aarch64_bytes: bytes | None = None
+    expected_arch: str | None = None
+    if universal:
+        if arch is not None or helper is not None:
+            raise RuntimeError(
+                "--universal cannot be combined with --arch/--helper"
+            )
+        if helper_x86_64 is None or helper_aarch64 is None:
+            raise RuntimeError(
+                "--universal requires both --helper-x86_64 and "
+                "--helper-aarch64"
+            )
+        helper_x86_bytes = read_helper_file(
+            Path(helper_x86_64),
+            expected_arch="x86_64",
+            label="provided x86_64 Layer Shell helper",
+        )
+        helper_aarch64_bytes = read_helper_file(
+            Path(helper_aarch64),
+            expected_arch="aarch64",
+            label="provided aarch64 Layer Shell helper",
+        )
+        root_name = public_kit_root_name()
+        archive_filename = public_archive_name()
+        checksum_filename = public_checksum_name()
+    else:
+        if helper_x86_64 is not None or helper_aarch64 is not None:
+            raise RuntimeError(
+                "--helper-x86_64 and --helper-aarch64 require --universal"
+            )
+        expected_arch = normalize_arch(arch)
+        helper_bytes = _resolve_helper(expected_arch, helper)
+        root_name = kit_root_name(expected_arch)
+        archive_filename = archive_name(expected_arch)
+        checksum_filename = checksum_name(expected_arch)
+    if output_dir is None:
+        output_dir = _default_output_dir(universal)
     lock = load_core_lock(PROJECT_ROOT / "core.lock")
     if (lock.tag, lock.commit) != (CORE_TAG, CORE_COMMIT):
         raise RuntimeError(
@@ -364,14 +419,42 @@ def build_kit(
                 PROJECT_ROOT / name,
                 staging / name,
                 mode,
-            )
-        _copy_desktop_integration(staging)
-        _copy_helper(staging, helper_bytes)
-        manifest = build_manifest(
-            staging,
-            schema=2,
-            arch=expected_arch,
         )
+        _copy_desktop_integration(staging)
+        source_bytes = _helper_source_bytes()
+        if universal:
+            assert helper_x86_bytes is not None
+            assert helper_aarch64_bytes is not None
+            _copy_helper(
+                staging,
+                helper_x86_bytes,
+                universal_helper_path("x86_64", source_bytes),
+            )
+            _copy_helper(
+                staging,
+                helper_aarch64_bytes,
+                universal_helper_path("aarch64", source_bytes),
+            )
+        else:
+            assert expected_arch is not None
+            assert helper_bytes is not None
+            _copy_helper(
+                staging,
+                helper_bytes,
+                helper_relative_path(source_bytes),
+            )
+        if universal:
+            manifest = build_manifest(
+                staging,
+                schema=MANIFEST_SCHEMA_V3,
+            )
+        else:
+            assert expected_arch is not None
+            manifest = build_manifest(
+                staging,
+                schema=2,
+                arch=expected_arch,
+            )
         write_manifest(staging, manifest)
         verify_kit(staging)
         entries = sorted(
@@ -422,8 +505,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=DEFAULT_OUTPUT_DIR,
-        help="directory for the archive and checksum",
+        default=None,
+        help=(
+            "directory for the archive and checksum (default: dist/ "
+            "for single builds, dist/universal/ for --universal)"
+        ),
     )
     parser.add_argument(
         "--arch",
@@ -437,6 +523,23 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="prebuilt Layer Shell helper ELF for --arch",
     )
+    parser.add_argument(
+        "--universal",
+        action="store_true",
+        help="build one universal x86_64+aarch64 kit",
+    )
+    parser.add_argument(
+        "--helper-x86_64",
+        type=Path,
+        default=None,
+        help="prebuilt x86_64 helper ELF for --universal",
+    )
+    parser.add_argument(
+        "--helper-aarch64",
+        type=Path,
+        default=None,
+        help="prebuilt aarch64 helper ELF for --universal",
+    )
     args = parser.parse_args(argv)
     try:
         archive, checksum = build_kit(
@@ -444,6 +547,9 @@ def main(argv: list[str] | None = None) -> int:
             args.output_dir,
             arch=args.arch,
             helper=args.helper,
+            universal=args.universal,
+            helper_x86_64=args.helper_x86_64,
+            helper_aarch64=args.helper_aarch64,
         )
     except (
         OSError,

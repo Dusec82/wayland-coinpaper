@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -32,7 +33,7 @@ for _path in (PROJECT_ROOT, TOOLS_DIR):
         sys.path.insert(0, str(_path))
 
 from coinpaper_wayland import helper_arch
-from coinpaper_wayland.delivery import verify_kit
+from coinpaper_wayland.delivery import universal_helper_path, verify_kit
 import kit_common
 from kit_common import (
     EXPORTED_HELPER_SYMBOL,
@@ -45,6 +46,9 @@ from kit_common import (
     helper_relative_path,
     host_arch,
     kit_root_name,
+    public_archive_name,
+    public_checksum_name,
+    public_kit_root_name,
     read_helper_file,
     validate_helper_bytes,
 )
@@ -1242,6 +1246,820 @@ class ReleaseKitToolsTests(unittest.TestCase):
 
             self.assertEqual(good_archive.read_bytes(), original_archive)
             self.assertEqual(good_checksum.read_bytes(), original_checksum)
+
+    def _build_universal(
+        self,
+        output: Path,
+        helper_x86: Path,
+        helper_arm: Path,
+    ) -> subprocess.CompletedProcess:
+        return _run_tool(
+            BUILD_SCRIPT,
+            [
+                "--core-repo",
+                str(CORE_REPO),
+                "--output-dir",
+                str(output),
+                "--universal",
+                "--helper-x86_64",
+                str(helper_x86),
+                "--helper-aarch64",
+                str(helper_arm),
+            ],
+        )
+
+    def _check_universal(
+        self,
+        archive: Path,
+        helper_x86: Path,
+        helper_arm: Path,
+        extra_args: list[str] | None = None,
+    ) -> subprocess.CompletedProcess:
+        args = [
+            "--archive",
+            str(archive),
+            "--core-repo",
+            str(CORE_REPO),
+            "--universal",
+            "--helper-x86_64",
+            str(helper_x86),
+            "--helper-aarch64",
+            str(helper_arm),
+        ]
+        if extra_args:
+            args = extra_args + args
+        return _run_tool(CHECK_SCRIPT, args)
+
+    def _load_tool_module(self, name: str, path: Path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        self.assertIsNotNone(spec)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def _run_main(
+        self,
+        module,
+        args: list[str],
+    ) -> tuple[int, str, str]:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(
+            stderr
+        ):
+            code = module.main(args)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_universal_build_is_reproducible_and_checkable(self) -> None:
+        with _temp_dir("arm582-universal-positive-") as temporary:
+            helper_x86 = _write_synthetic_helper(
+                temporary / "x86-helper.so", "x86_64"
+            )
+            helper_arm = _write_synthetic_helper(
+                temporary / "arm-helper.so", "aarch64"
+            )
+            out1 = temporary / "out1"
+            out2 = temporary / "out2"
+            first = self._build_universal(
+                out1, helper_x86, helper_arm
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            second = self._build_universal(
+                out2, helper_x86, helper_arm
+            )
+            self.assertEqual(second.returncode, 0, second.stderr)
+            archive = out1 / public_archive_name()
+            checksum = out1 / public_checksum_name()
+            self.assertEqual(
+                archive.name, "coinpaper-wayland-install-0.1.0.zip"
+            )
+            self.assertEqual(checksum.name, archive.name + ".sha256")
+            self.assertEqual(
+                archive.read_bytes(),
+                (out2 / archive.name).read_bytes(),
+            )
+            self.assertEqual(
+                checksum.read_bytes(),
+                (out2 / checksum.name).read_bytes(),
+            )
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            self.assertEqual(
+                checksum.read_text(encoding="utf-8"),
+                f"{digest}  {archive.name}\n",
+            )
+            root = public_kit_root_name()
+            prefix = root + "/"
+            source = PROJECT_ROOT / HELPER_SOURCE_PATH
+            expected_x86 = universal_helper_path(
+                "x86_64", source.read_bytes()
+            )
+            expected_arm = universal_helper_path(
+                "aarch64", source.read_bytes()
+            )
+            with zipfile.ZipFile(archive) as bundle:
+                names = bundle.namelist()
+                self.assertEqual(names, sorted(names))
+                self.assertEqual(len(names), len(set(names)))
+                self.assertTrue(
+                    all(name.startswith(prefix) for name in names)
+                )
+                manifest = json.loads(
+                    bundle.read(prefix + "manifest.json")
+                )
+                self.assertEqual(manifest["schema"], 3)
+                self.assertNotIn("arch", manifest)
+                self.assertEqual(
+                    manifest["architectures"],
+                    {
+                        "x86_64": {"helper": expected_x86},
+                        "aarch64": {"helper": expected_arm},
+                    },
+                )
+                self.assertEqual(
+                    bundle.read(prefix + expected_x86),
+                    helper_x86.read_bytes(),
+                )
+                self.assertEqual(
+                    bundle.read(prefix + expected_arm),
+                    helper_arm.read_bytes(),
+                )
+                libraries = sorted(
+                    name
+                    for name in names
+                    if ".so" in Path(name).name
+                )
+                self.assertEqual(
+                    libraries,
+                    sorted(
+                        [
+                            prefix + expected_x86,
+                            prefix + expected_arm,
+                        ]
+                    ),
+                )
+                self.assertEqual(
+                    names.count(prefix + "core.lock"), 1
+                )
+                core_entries = [
+                    name
+                    for name in names
+                    if name.startswith(prefix + "core/")
+                ]
+                self.assertEqual(
+                    len(core_entries), len(set(core_entries))
+                )
+            checked = self._check_universal(
+                archive, helper_x86, helper_arm
+            )
+            self.assertEqual(
+                checked.returncode, 0, checked.stderr + checked.stdout
+            )
+            self.assertIn("Release kit verified", checked.stdout)
+            self.assertIn("universal x86_64+aarch64", checked.stdout)
+
+            # Single-architecture mode must not accept a universal archive.
+            single = _run_tool(
+                CHECK_SCRIPT,
+                [
+                    "--archive",
+                    str(archive),
+                    "--core-repo",
+                    str(CORE_REPO),
+                    "--arch",
+                    "x86_64",
+                    "--helper",
+                    str(helper_x86),
+                ],
+            )
+            self.assertNotEqual(single.returncode, 0)
+            self.assertIn("schema 2", single.stderr)
+
+    def test_universal_cli_mode_incompatibilities(self) -> None:
+        with _temp_dir("arm582-universal-cli-modes-") as temporary:
+            helper_x86 = _write_synthetic_helper(
+                temporary / "x86-helper.so", "x86_64"
+            )
+            helper_arm = _write_synthetic_helper(
+                temporary / "arm-helper.so", "aarch64"
+            )
+            output = temporary / "output"
+            output.mkdir()
+            sentinels = {
+                output / public_archive_name(): b"keep universal zip\n",
+                output / public_checksum_name(): b"keep universal sum\n",
+            }
+            for path, data in sentinels.items():
+                path.write_bytes(data)
+            base_build = [
+                "--core-repo",
+                str(CORE_REPO),
+                "--output-dir",
+                str(output),
+            ]
+            build_cases = (
+                (
+                    "universal-with-arch",
+                    [
+                        "--universal",
+                        "--arch",
+                        "x86_64",
+                        "--helper-x86_64",
+                        str(helper_x86),
+                        "--helper-aarch64",
+                        str(helper_arm),
+                    ],
+                    "cannot be combined",
+                ),
+                (
+                    "universal-with-helper",
+                    [
+                        "--universal",
+                        "--helper",
+                        str(helper_x86),
+                        "--helper-x86_64",
+                        str(helper_x86),
+                        "--helper-aarch64",
+                        str(helper_arm),
+                    ],
+                    "cannot be combined",
+                ),
+                (
+                    "universal-missing-arm",
+                    [
+                        "--universal",
+                        "--helper-x86_64",
+                        str(helper_x86),
+                    ],
+                    "requires both",
+                ),
+                (
+                    "universal-missing-x86",
+                    [
+                        "--universal",
+                        "--helper-aarch64",
+                        str(helper_arm),
+                    ],
+                    "requires both",
+                ),
+                (
+                    "universal-no-helpers",
+                    ["--universal"],
+                    "requires both",
+                ),
+                (
+                    "helpers-without-universal",
+                    [
+                        "--helper-x86_64",
+                        str(helper_x86),
+                        "--helper-aarch64",
+                        str(helper_arm),
+                    ],
+                    "require --universal",
+                ),
+            )
+            for label, args, fragment in build_cases:
+                with self.subTest(case=label):
+                    result = _run_tool(
+                        BUILD_SCRIPT, base_build + args
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(fragment, result.stderr)
+                    for path, data in sentinels.items():
+                        self.assertEqual(path.read_bytes(), data, path)
+                    self.assertEqual(
+                        sorted(path.name for path in output.iterdir()),
+                        sorted(path.name for path in sentinels),
+                    )
+
+            # Build a good universal archive, then check CLI incompatibilities.
+            good_out = temporary / "good-out"
+            built = self._build_universal(
+                good_out, helper_x86, helper_arm
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            archive = good_out / public_archive_name()
+            checksum = good_out / public_checksum_name()
+            original_archive = archive.read_bytes()
+            original_checksum = checksum.read_bytes()
+            check_base = [
+                "--archive",
+                str(archive),
+                "--core-repo",
+                str(CORE_REPO),
+            ]
+            check_cases = (
+                (
+                    "check-universal-with-arch",
+                    [
+                        "--universal",
+                        "--arch",
+                        "x86_64",
+                        "--helper-x86_64",
+                        str(helper_x86),
+                        "--helper-aarch64",
+                        str(helper_arm),
+                    ],
+                    "cannot be combined",
+                ),
+                (
+                    "check-universal-with-helper",
+                    [
+                        "--universal",
+                        "--helper",
+                        str(helper_x86),
+                        "--helper-x86_64",
+                        str(helper_x86),
+                        "--helper-aarch64",
+                        str(helper_arm),
+                    ],
+                    "cannot be combined",
+                ),
+                (
+                    "check-universal-missing-helper",
+                    [
+                        "--universal",
+                        "--helper-x86_64",
+                        str(helper_x86),
+                    ],
+                    "requires both",
+                ),
+                (
+                    "check-helpers-without-universal",
+                    [
+                        "--helper-x86_64",
+                        str(helper_x86),
+                        "--helper-aarch64",
+                        str(helper_arm),
+                    ],
+                    "require --universal",
+                ),
+            )
+            for label, args, fragment in check_cases:
+                with self.subTest(case=label):
+                    result = _run_tool(
+                        CHECK_SCRIPT, check_base + args
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(fragment, result.stderr)
+                    self.assertEqual(
+                        archive.read_bytes(), original_archive
+                    )
+                    self.assertEqual(
+                        checksum.read_bytes(), original_checksum
+                    )
+
+    def test_universal_helper_errors_preserve_existing_outputs(self) -> None:
+        with _temp_dir("arm582-universal-errors-") as temporary:
+            helper_x86 = _write_synthetic_helper(
+                temporary / "x86-helper.so", "x86_64"
+            )
+            helper_arm = _write_synthetic_helper(
+                temporary / "arm-helper.so", "aarch64"
+            )
+            corrupted = temporary / "corrupted.so"
+            corrupted.write_bytes(b"\x7fELF")
+            symlink_arm = temporary / "arm-link.so"
+            symlink_arm.symlink_to(helper_arm)
+            bad_needed_arm = _write_synthetic_helper(
+                temporary / "bad-needed-arm.so",
+                "aarch64",
+                needed=("libQt6Core.so.6",),
+            )
+            bad_rpath_x86 = _write_synthetic_helper(
+                temporary / "bad-rpath-x86.so",
+                "x86_64",
+                rpath="/tmp/qt-sdk/lib",
+            )
+            output = temporary / "output"
+            output.mkdir()
+            sentinels = {
+                output / public_archive_name(): b"keep universal zip\n",
+                output / public_checksum_name(): b"keep universal sum\n",
+            }
+            for path, data in sentinels.items():
+                path.write_bytes(data)
+            cases = (
+                (
+                    "corrupted-x86",
+                    corrupted,
+                    helper_arm,
+                    "invalid",
+                ),
+                (
+                    "corrupted-arm",
+                    helper_x86,
+                    corrupted,
+                    "invalid",
+                ),
+                (
+                    "swapped-helpers",
+                    helper_arm,
+                    helper_x86,
+                    "architecture mismatch",
+                ),
+                (
+                    "symlink-arm",
+                    helper_x86,
+                    symlink_arm,
+                    "symbolic link",
+                ),
+                (
+                    "bad-needed-arm",
+                    helper_x86,
+                    bad_needed_arm,
+                    "missing required NEEDED",
+                ),
+                (
+                    "bad-rpath-x86",
+                    bad_rpath_x86,
+                    helper_arm,
+                    "RPATH/RUNPATH",
+                ),
+                (
+                    "missing-arm-arg",
+                    helper_x86,
+                    None,
+                    "requires both",
+                ),
+                (
+                    "missing-arm-file",
+                    helper_x86,
+                    temporary / "does-not-exist.so",
+                    "cannot read",
+                ),
+            )
+            for label, x86, arm, fragment in cases:
+                with self.subTest(case=label):
+                    args = [
+                        "--core-repo",
+                        str(CORE_REPO),
+                        "--output-dir",
+                        str(output),
+                        "--universal",
+                        "--helper-x86_64",
+                        str(x86),
+                    ]
+                    if arm is not None:
+                        args.extend(
+                            ["--helper-aarch64", str(arm)]
+                        )
+                    result = _run_tool(BUILD_SCRIPT, args)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(fragment, result.stderr)
+                    for path, data in sentinels.items():
+                        self.assertEqual(path.read_bytes(), data, path)
+                    self.assertEqual(
+                        sorted(path.name for path in output.iterdir()),
+                        sorted(path.name for path in sentinels),
+                    )
+
+    def test_universal_check_detects_missing_corrupted_and_swapped_helpers(
+        self,
+    ) -> None:
+        with _temp_dir("arm582-universal-tamper-") as temporary:
+            helper_x86 = _write_synthetic_helper(
+                temporary / "x86-helper.so", "x86_64"
+            )
+            helper_arm = _write_synthetic_helper(
+                temporary / "arm-helper.so", "aarch64"
+            )
+            good_out = temporary / "good-out"
+            built = self._build_universal(
+                good_out, helper_x86, helper_arm
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            good_archive = good_out / public_archive_name()
+            original_archive = good_archive.read_bytes()
+            source = PROJECT_ROOT / HELPER_SOURCE_PATH
+            x86_rel = universal_helper_path(
+                "x86_64", source.read_bytes()
+            )
+            arm_rel = universal_helper_path(
+                "aarch64", source.read_bytes()
+            )
+
+            def update_manifest_entries(
+                files: dict[str, bytes],
+                updates: dict[str, bytes],
+            ) -> dict[str, bytes]:
+                manifest = json.loads(
+                    files["manifest.json"].decode("utf-8")
+                )
+                for relative, data in updates.items():
+                    files[relative] = data
+                    for entry in manifest["files"]:
+                        if entry["path"] == relative:
+                            entry["size"] = len(data)
+                            entry["sha256"] = hashlib.sha256(
+                                data
+                            ).hexdigest()
+                            break
+                files["manifest.json"] = (
+                    json.dumps(
+                        manifest,
+                        ensure_ascii=False,
+                        indent=2,
+                        sort_keys=True,
+                    )
+                    + "\n"
+                ).encode("utf-8")
+                return files
+
+            cases = (
+                (
+                    "missing-arm-helper",
+                    lambda files: {
+                        key: value
+                        for key, value in files.items()
+                        if key != arm_rel
+                    },
+                    "missing files",
+                ),
+                (
+                    "corrupted-arm-helper",
+                    lambda files: update_manifest_entries(
+                        files, {arm_rel: b"\x7fELF"}
+                    ),
+                    "invalid aarch64 Layer Shell helper",
+                ),
+                (
+                    "swapped-helpers",
+                    lambda files: update_manifest_entries(
+                        files,
+                        {
+                            x86_rel: helper_arm.read_bytes(),
+                            arm_rel: helper_x86.read_bytes(),
+                        },
+                    ),
+                    "architecture mismatch",
+                ),
+            )
+            for index, (label, mutate, fragment) in enumerate(cases):
+                with self.subTest(case=label):
+                    bad_dir = temporary / f"bad-{index}"
+                    bad_dir.mkdir()
+                    bad_archive = bad_dir / public_archive_name()
+                    _rewrite_zip(
+                        good_archive, bad_archive, mutate=mutate
+                    )
+                    _write_checksum(bad_archive)
+                    result = self._check_universal(
+                        bad_archive, helper_x86, helper_arm
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(fragment, result.stderr)
+            self.assertEqual(good_archive.read_bytes(), original_archive)
+
+    def test_default_output_paths_keep_both_build_orders(self) -> None:
+        build_module = self._load_tool_module(
+            "arm582_build_defaults", BUILD_SCRIPT
+        )
+        check_module = self._load_tool_module(
+            "arm582_check_defaults", CHECK_SCRIPT
+        )
+        for order in (
+            ("universal", "x86_64"),
+            ("x86_64", "universal"),
+        ):
+            with self.subTest(order="->".join(order)), _temp_dir(
+                "arm582-default-paths-"
+            ) as temporary:
+                helper_x86 = _write_synthetic_helper(
+                    temporary / "x86-helper.so", "x86_64"
+                )
+                helper_arm = _write_synthetic_helper(
+                    temporary / "arm-helper.so", "aarch64"
+                )
+                dist_dir = temporary / "dist"
+                universal_dir = dist_dir / "universal"
+                with patch.object(
+                    build_module, "DEFAULT_OUTPUT_DIR", dist_dir
+                ), patch.object(
+                    build_module,
+                    "DEFAULT_UNIVERSAL_OUTPUT_DIR",
+                    universal_dir,
+                ), patch.object(
+                    check_module,
+                    "DEFAULT_ARCHIVE",
+                    dist_dir / public_archive_name(),
+                ), patch.object(
+                    check_module,
+                    "DEFAULT_UNIVERSAL_ARCHIVE",
+                    universal_dir / public_archive_name(),
+                ):
+                    for mode in order:
+                        if mode == "universal":
+                            args = [
+                                "--core-repo",
+                                str(CORE_REPO),
+                                "--universal",
+                                "--helper-x86_64",
+                                str(helper_x86),
+                                "--helper-aarch64",
+                                str(helper_arm),
+                            ]
+                        else:
+                            args = [
+                                "--core-repo",
+                                str(CORE_REPO),
+                                "--arch",
+                                "x86_64",
+                                "--helper",
+                                str(helper_x86),
+                            ]
+                        code, _out, err = self._run_main(
+                            build_module, args
+                        )
+                        self.assertEqual(code, 0, err)
+                    single_archive = (
+                        dist_dir / public_archive_name()
+                    )
+                    universal_archive = (
+                        universal_dir / public_archive_name()
+                    )
+                    single_checksum = Path(f"{single_archive}.sha256")
+                    universal_checksum = Path(
+                        f"{universal_archive}.sha256"
+                    )
+                    for archive, checksum in (
+                        (single_archive, single_checksum),
+                        (universal_archive, universal_checksum),
+                    ):
+                        self.assertTrue(archive.is_file(), archive)
+                        self.assertTrue(checksum.is_file(), checksum)
+                        digest = hashlib.sha256(
+                            archive.read_bytes()
+                        ).hexdigest()
+                        self.assertEqual(
+                            checksum.read_text(encoding="utf-8"),
+                            f"{digest}  {archive.name}\n",
+                        )
+                    self.assertNotEqual(
+                        single_archive.read_bytes(),
+                        universal_archive.read_bytes(),
+                    )
+                    with zipfile.ZipFile(single_archive) as bundle:
+                        single_manifest = json.loads(
+                            bundle.read(
+                                public_kit_root_name()
+                                + "/manifest.json"
+                            )
+                        )
+                    with zipfile.ZipFile(universal_archive) as bundle:
+                        universal_manifest = json.loads(
+                            bundle.read(
+                                public_kit_root_name()
+                                + "/manifest.json"
+                            )
+                        )
+                    self.assertEqual(single_manifest["schema"], 2)
+                    self.assertEqual(universal_manifest["schema"], 3)
+                    snapshots = {
+                        path: path.read_bytes()
+                        for path in (
+                            single_archive,
+                            single_checksum,
+                            universal_archive,
+                            universal_checksum,
+                        )
+                    }
+                    code, out, err = self._run_main(
+                        check_module,
+                        [
+                            "--core-repo",
+                            str(CORE_REPO),
+                            "--arch",
+                            "x86_64",
+                            "--helper",
+                            str(helper_x86),
+                        ],
+                    )
+                    self.assertEqual(code, 0, err)
+                    self.assertIn("Release kit verified", out)
+                    code, out, err = self._run_main(
+                        check_module,
+                        [
+                            "--core-repo",
+                            str(CORE_REPO),
+                            "--universal",
+                            "--helper-x86_64",
+                            str(helper_x86),
+                            "--helper-aarch64",
+                            str(helper_arm),
+                        ],
+                    )
+                    self.assertEqual(code, 0, err)
+                    self.assertIn("universal x86_64+aarch64", out)
+                    for path, data in snapshots.items():
+                        self.assertEqual(
+                            path.read_bytes(), data, path
+                        )
+
+    def test_explicit_output_and_archive_override_defaults(self) -> None:
+        build_module = self._load_tool_module(
+            "arm582_build_explicit", BUILD_SCRIPT
+        )
+        check_module = self._load_tool_module(
+            "arm582_check_explicit", CHECK_SCRIPT
+        )
+        with _temp_dir("arm582-explicit-priority-") as temporary:
+            helper_x86 = _write_synthetic_helper(
+                temporary / "x86-helper.so", "x86_64"
+            )
+            helper_arm = _write_synthetic_helper(
+                temporary / "arm-helper.so", "aarch64"
+            )
+            default_dist = temporary / "default-dist"
+            default_universal = default_dist / "universal"
+            single_out = temporary / "custom-single"
+            universal_out = temporary / "custom-universal"
+            with patch.object(
+                build_module, "DEFAULT_OUTPUT_DIR", default_dist
+            ), patch.object(
+                build_module,
+                "DEFAULT_UNIVERSAL_OUTPUT_DIR",
+                default_universal,
+            ):
+                code, _out, err = self._run_main(
+                    build_module,
+                    [
+                        "--core-repo",
+                        str(CORE_REPO),
+                        "--output-dir",
+                        str(single_out),
+                        "--arch",
+                        "x86_64",
+                        "--helper",
+                        str(helper_x86),
+                    ],
+                )
+                self.assertEqual(code, 0, err)
+                code, _out, err = self._run_main(
+                    build_module,
+                    [
+                        "--core-repo",
+                        str(CORE_REPO),
+                        "--output-dir",
+                        str(universal_out),
+                        "--universal",
+                        "--helper-x86_64",
+                        str(helper_x86),
+                        "--helper-aarch64",
+                        str(helper_arm),
+                    ],
+                )
+                self.assertEqual(code, 0, err)
+            self.assertFalse(default_dist.exists())
+            single_archive = single_out / public_archive_name()
+            universal_archive = universal_out / public_archive_name()
+            self.assertTrue(single_archive.is_file())
+            self.assertTrue(universal_archive.is_file())
+            missing_default_single = (
+                temporary / "missing-default-dist"
+            )
+            missing_default_universal = (
+                temporary / "missing-default-universal"
+            )
+            with patch.object(
+                check_module,
+                "DEFAULT_ARCHIVE",
+                missing_default_single / public_archive_name(),
+            ), patch.object(
+                check_module,
+                "DEFAULT_UNIVERSAL_ARCHIVE",
+                missing_default_universal / public_archive_name(),
+            ):
+                for args in (
+                    [
+                        "--core-repo",
+                        str(CORE_REPO),
+                        "--archive",
+                        str(single_archive),
+                        "--arch",
+                        "x86_64",
+                        "--helper",
+                        str(helper_x86),
+                    ],
+                    [
+                        "--core-repo",
+                        str(CORE_REPO),
+                        "--archive",
+                        str(universal_archive),
+                        "--universal",
+                        "--helper-x86_64",
+                        str(helper_x86),
+                        "--helper-aarch64",
+                        str(helper_arm),
+                    ],
+                ):
+                    code, out, err = self._run_main(
+                        check_module, args
+                    )
+                    self.assertEqual(code, 0, err)
+                    self.assertIn("Release kit verified", out)
+            self.assertFalse(missing_default_single.exists())
+            self.assertFalse(missing_default_universal.exists())
 
 
 def verify_kit_from_archive(archive: Path, expected_root: str) -> dict:

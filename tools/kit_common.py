@@ -107,6 +107,18 @@ def checksum_name(arch: str) -> str:
     return f"{archive_name(arch)}.sha256"
 
 
+def public_kit_root_name() -> str:
+    return f"{KIT_NAME}-{KIT_VERSION}"
+
+
+def public_archive_name() -> str:
+    return f"{KIT_NAME}-install-{KIT_VERSION}.zip"
+
+
+def public_checksum_name() -> str:
+    return f"{public_archive_name()}.sha256"
+
+
 def helper_relative_path(source_bytes: bytes) -> str:
     digest = sha256_bytes(source_bytes)[:16]
     return f"{HELPER_DIRECTORY}/{HELPER_PREFIX}{digest}.so"

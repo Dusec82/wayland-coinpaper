@@ -26,6 +26,8 @@ from coinpaper_wayland.delivery import (
     KIT_NAME,
     KIT_VERSION,
     MANIFEST_SCHEMA_V2,
+    MANIFEST_SCHEMA_V3,
+    universal_helper_path,
     verify_kit,
 )
 from kit_common import (
@@ -36,6 +38,9 @@ from kit_common import (
     host_arch,
     kit_root_name,
     normalize_arch,
+    public_archive_name,
+    public_checksum_name,
+    public_kit_root_name,
     read_helper_file,
 )
 
@@ -44,6 +49,12 @@ DEFAULT_ARCHIVE = (
     PROJECT_ROOT
     / "dist"
     / archive_name("x86_64")
+)
+DEFAULT_UNIVERSAL_ARCHIVE = (
+    PROJECT_ROOT
+    / "dist"
+    / "universal"
+    / public_archive_name()
 )
 REQUIRED_RELEASE_FILES = (
     "LICENSE",
@@ -69,6 +80,14 @@ REQUIRED_CORE_LICENSE_DOCUMENTS = (
     "data/NOTICE.md",
     "data/SunCalc-LICENSE.txt",
 )
+
+
+def _default_archive(universal: bool) -> Path:
+    return (
+        DEFAULT_UNIVERSAL_ARCHIVE
+        if universal
+        else DEFAULT_ARCHIVE
+    )
 
 
 def _sha256(path: Path) -> str:
@@ -158,22 +177,44 @@ def check_release_kit(
     *,
     arch: str | None = None,
     helper: Path | None = None,
+    universal: bool = False,
+    helper_x86_64: Path | None = None,
+    helper_aarch64: Path | None = None,
 ) -> str:
     archive = Path(archive).resolve()
     core_repo = Path(core_repo).resolve()
-    inferred_arch = _release_arch_from_name(archive.name)
-    if arch is not None:
-        expected_arch = normalize_arch(arch)
-        if expected_arch != inferred_arch:
+    if universal:
+        if arch is not None or helper is not None:
             raise RuntimeError(
-                f"archive name {archive.name!r} does not match --arch "
-                f"{expected_arch}: expected {archive_name(expected_arch)}"
+                "--universal cannot be combined with --arch/--helper"
             )
+        if helper_x86_64 is None or helper_aarch64 is None:
+            raise RuntimeError(
+                "--universal requires both --helper-x86_64 and "
+                "--helper-aarch64"
+            )
+        expected_arch: str | None = None
+        expected_archive_name = public_archive_name()
+        expected_root = public_kit_root_name()
+        expected_checksum_name = public_checksum_name()
     else:
-        expected_arch = inferred_arch
-    expected_archive_name = archive_name(expected_arch)
-    expected_root = kit_root_name(expected_arch)
-    expected_checksum_name = f"{expected_archive_name}.sha256"
+        if helper_x86_64 is not None or helper_aarch64 is not None:
+            raise RuntimeError(
+                "--helper-x86_64 and --helper-aarch64 require --universal"
+            )
+        inferred_arch = _release_arch_from_name(archive.name)
+        if arch is not None:
+            expected_arch = normalize_arch(arch)
+            if expected_arch != inferred_arch:
+                raise RuntimeError(
+                    f"archive name {archive.name!r} does not match --arch "
+                    f"{expected_arch}: expected {archive_name(expected_arch)}"
+                )
+        else:
+            expected_arch = inferred_arch
+        expected_archive_name = archive_name(expected_arch)
+        expected_root = kit_root_name(expected_arch)
+        expected_checksum_name = f"{expected_archive_name}.sha256"
     checksum = Path(f"{archive}.sha256")
     if archive.name != expected_archive_name:
         raise RuntimeError(
@@ -218,11 +259,29 @@ def check_release_kit(
         ):
             raise RuntimeError("archive contains development-only files")
 
-    helper_path: Path | None = None
-    if helper is not None:
-        helper_path = Path(helper)
+    single_helper_path: Path | None = None
+    universal_helpers: dict[str, Path] = {}
+    if universal:
+        assert helper_x86_64 is not None
+        assert helper_aarch64 is not None
+        for arch_name, helper_arg in (
+            ("x86_64", helper_x86_64),
+            ("aarch64", helper_aarch64),
+        ):
+            candidate = Path(helper_arg)
+            read_helper_file(
+                candidate,
+                expected_arch=arch_name,
+                label=(
+                    f"provided {arch_name} rebuild Layer Shell helper"
+                ),
+            )
+            universal_helpers[arch_name] = candidate
+    elif helper is not None:
+        assert expected_arch is not None
+        single_helper_path = Path(helper)
         read_helper_file(
-            helper_path,
+            single_helper_path,
             expected_arch=expected_arch,
             label="provided rebuild Layer Shell helper",
         )
@@ -240,16 +299,6 @@ def check_release_kit(
             archive, temporary / "kit", expected_root
         )
         manifest = verify_kit(kit_root)
-        if manifest["schema"] != MANIFEST_SCHEMA_V2:
-            raise RuntimeError(
-                "release kit manifest must use schema 2 with arch; "
-                f"got schema {manifest['schema']!r}"
-            )
-        if manifest.get("arch") != expected_arch:
-            raise RuntimeError(
-                "manifest arch mismatch: expected "
-                f"{expected_arch!r}, got {manifest.get('arch')!r}"
-            )
         if manifest["kit"] != KIT_NAME:
             raise RuntimeError("manifest kit name mismatch")
         if manifest["kit_version"] != KIT_VERSION:
@@ -262,22 +311,78 @@ def check_release_kit(
             raise RuntimeError(
                 f"release kit is missing {HELPER_SOURCE_PATH}"
             )
-        helper_rel = helper_relative_path(source.read_bytes())
-        helper_path = kit_root / helper_rel
-        if not helper_path.is_file():
-            raise RuntimeError(
-                f"release kit is missing helper {helper_rel}"
+        source_bytes = source.read_bytes()
+        if universal:
+            if manifest["schema"] != MANIFEST_SCHEMA_V3:
+                raise RuntimeError(
+                    "universal release kit manifest must use schema 3; "
+                    f"got schema {manifest['schema']!r}"
+                )
+            expected_helpers = {
+                arch_name: universal_helper_path(
+                    arch_name, source_bytes
+                )
+                for arch_name in ("x86_64", "aarch64")
+            }
+            expected_architectures = {
+                arch_name: {"helper": helper_rel}
+                for arch_name, helper_rel in expected_helpers.items()
+            }
+            if manifest.get("architectures") != expected_architectures:
+                raise RuntimeError(
+                    "universal manifest architectures mismatch: expected "
+                    f"{expected_architectures!r}, got "
+                    f"{manifest.get('architectures')!r}"
+                )
+            for arch_name, helper_rel in expected_helpers.items():
+                candidate = kit_root / helper_rel
+                if not candidate.is_file():
+                    raise RuntimeError(
+                        f"release kit is missing {arch_name} helper "
+                        f"{helper_rel}"
+                    )
+                read_helper_file(
+                    candidate,
+                    expected_arch=arch_name,
+                    label=(
+                        f"release kit {arch_name} Layer Shell helper"
+                    ),
+                )
+            allowed_zip_helpers = {
+                f"{expected_root}/{helper_rel}"
+                for helper_rel in expected_helpers.values()
+            }
+        else:
+            assert expected_arch is not None
+            if manifest["schema"] != MANIFEST_SCHEMA_V2:
+                raise RuntimeError(
+                    "release kit manifest must use schema 2 with arch; "
+                    f"got schema {manifest['schema']!r}"
+                )
+            if manifest.get("arch") != expected_arch:
+                raise RuntimeError(
+                    "manifest arch mismatch: expected "
+                    f"{expected_arch!r}, got {manifest.get('arch')!r}"
+                )
+            helper_rel = helper_relative_path(source_bytes)
+            helper_path = kit_root / helper_rel
+            if not helper_path.is_file():
+                raise RuntimeError(
+                    f"release kit is missing helper {helper_rel}"
+                )
+            read_helper_file(
+                helper_path,
+                expected_arch=expected_arch,
+                label="release kit Layer Shell helper",
             )
-        read_helper_file(
-            helper_path,
-            expected_arch=expected_arch,
-            label="release kit Layer Shell helper",
-        )
+            allowed_zip_helpers = {
+                f"{expected_root}/{helper_rel}"
+            }
         unexpected_libraries = sorted(
             name
             for name in names
             if ".so" in Path(name).name
-            and name != f"{expected_root}/{helper_rel}"
+            and name not in allowed_zip_helpers
         )
         if unexpected_libraries:
             raise RuntimeError(
@@ -344,18 +449,34 @@ def check_release_kit(
             str(core_repo),
             "--output-dir",
             str(second_output),
-            "--arch",
-            expected_arch,
         ]
-        if helper_path is not None:
-            rebuild_helper = (
-                helper_path
-                if helper_path.is_absolute()
-                else Path.cwd() / helper_path
-            )
-            rebuild_command.extend(
-                ["--helper", str(rebuild_helper)]
-            )
+        if universal:
+            rebuild_command.append("--universal")
+            for arch_name in ("x86_64", "aarch64"):
+                raw_helper = universal_helpers[arch_name]
+                rebuild_helper = (
+                    raw_helper
+                    if raw_helper.is_absolute()
+                    else Path.cwd() / raw_helper
+                )
+                rebuild_command.extend(
+                    [
+                        f"--helper-{arch_name}",
+                        str(rebuild_helper),
+                    ]
+                )
+        else:
+            assert expected_arch is not None
+            rebuild_command.extend(["--arch", expected_arch])
+            if single_helper_path is not None:
+                rebuild_helper = (
+                    single_helper_path
+                    if single_helper_path.is_absolute()
+                    else Path.cwd() / single_helper_path
+                )
+                rebuild_command.extend(
+                    ["--helper", str(rebuild_helper)]
+                )
         result = subprocess.run(
             rebuild_command,
             cwd=PROJECT_ROOT,
@@ -383,8 +504,11 @@ def check_release_kit(
                 "reproducibility failure: repeated checksum differs"
             )
 
+    mode_label = (
+        "universal x86_64+aarch64" if universal else expected_arch
+    )
     return (
-        f"Release kit verified: {archive.name} ({expected_arch}), "
+        f"Release kit verified: {archive.name} ({mode_label}), "
         f"SHA-256 {digest}, {len(names)} entries, "
         f"{len(manifest['files'])} manifest files"
     )
@@ -395,8 +519,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--archive",
         type=Path,
-        default=DEFAULT_ARCHIVE,
-        help=f"release ZIP (default: {DEFAULT_ARCHIVE})",
+        default=None,
+        help=(
+            "release ZIP (default: dist/ for single builds, "
+            "dist/universal/ for --universal)"
+        ),
     )
     parser.add_argument(
         "--core-repo",
@@ -416,14 +543,39 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="prebuilt Layer Shell helper ELF for reproducible ARM checks",
     )
+    parser.add_argument(
+        "--universal",
+        action="store_true",
+        help="verify the universal x86_64+aarch64 release kit",
+    )
+    parser.add_argument(
+        "--helper-x86_64",
+        type=Path,
+        default=None,
+        help="prebuilt x86_64 helper ELF for --universal",
+    )
+    parser.add_argument(
+        "--helper-aarch64",
+        type=Path,
+        default=None,
+        help="prebuilt aarch64 helper ELF for --universal",
+    )
     args = parser.parse_args(argv)
     try:
+        archive = (
+            args.archive
+            if args.archive is not None
+            else _default_archive(args.universal)
+        )
         print(
             check_release_kit(
-                args.archive,
+                archive,
                 args.core_repo,
                 arch=args.arch,
                 helper=args.helper,
+                universal=args.universal,
+                helper_x86_64=args.helper_x86_64,
+                helper_aarch64=args.helper_aarch64,
             )
         )
     except Exception as error:
