@@ -1,0 +1,297 @@
+name: ARM.5.9 universal Wayland kit
+
+"on":
+  push:
+    branches: [ci/arm64-universal]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy: &native_matrix
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            host: linux
+            sdk: gcc_64
+            updates: "817054bad344b7d1cef09ec705f9de25b68bb1581e8d6c9dc2c1c49e200303d6"
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            host: linux_arm64
+            sdk: gcc_arm64
+            updates: "d24359912dd737ed26f39494d3b2eff0b3c2e79150b592d88fd33193861b5c88"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      ARCH: ${{ matrix.arch }}
+      HOST: ${{ matrix.host }}
+      SDK: ${{ matrix.sdk }}
+      QT_UPDATES_SHA256: ${{ matrix.updates }}
+      QT_VERSION: "6.12.1"
+      QT_PACKAGE_VERSION: "6.12.1-0-202611180427"
+      QT_REPO: "https://download.qt.io/online/qtsdkrepository/${{ matrix.host == 'linux' && 'linux_x64' || matrix.host }}/desktop/qt6_6121/qt6_6121"
+      ECM_VERSION: "6.30.0"
+      ECM_SHA256: "22c9f7ff930dae7329faebf2942d2424f4a298c43bb3f11e217be6b12f227f6e"
+      LAYER_SHELL_QT_VERSION: "6.8.3"
+      LAYER_SHELL_QT_SHA256: "af3e56be10eb95a5993600449d6c811a08d491f7905c40a1203040b5baf98f9e"
+      HELPER_SOURCE_SHA256: "50fd305d0dc32da82a8275eef5a5b40bf54d2290054f7922932b99e854cc1855"
+      LC_ALL: "C"
+    steps:
+      - name: Checkout (contents read only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check host and Python architecture
+        run: |
+          set -euo pipefail
+          uname -a
+          test "$(uname -m)" = "$ARCH"
+          python3 - <<'PY'
+          import os, platform, struct, sys
+          assert platform.machine() == os.environ["ARCH"], platform.machine()
+          assert sys.maxsize > 2**32 and struct.calcsize("P") == 8
+          print("python", sys.version.split()[0], platform.machine())
+          PY
+          ldd --version | head -n 1
+          cat /etc/os-release
+
+      - name: Verify source digest and install build dependencies
+        run: |
+          set -euo pipefail
+          echo "$HELPER_SOURCE_SHA256  coinpaper_wayland/native/layershell_helper.cpp" | sha256sum -c -
+          git rev-parse HEAD
+          # Do NOT install Ubuntu qt6-* or liblayershellqtinterface-dev (Qt 6.4.2/Qt5).
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake meson libffi-dev libexpat1-dev ninja-build pkg-config ca-certificates curl \
+            libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libfontconfig1 libdbus-1-3 \
+            python3-venv python3-pip
+          command -v wayland-scanner
+          wayland-scanner --version
+
+      - name: Install pinned Qt 6.12.1 SDK
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r tools/ci-pyside.txt
+          "$RUNNER_TEMP/venv/bin/python" -m pip install "aqtinstall==3.3.0"
+          curl --retry 3 -fsSL "$QT_REPO/Updates.xml" -o "$RUNNER_TEMP/Updates.xml"
+          echo "$QT_UPDATES_SHA256  $RUNNER_TEMP/Updates.xml" | sha256sum -c -
+          grep -F "<Version>$QT_PACKAGE_VERSION</Version>" "$RUNNER_TEMP/Updates.xml"
+          "$RUNNER_TEMP/venv/bin/aqt" install-qt "$HOST" desktop \
+            "$QT_VERSION" "linux_$SDK" --outputdir "$RUNNER_TEMP/Qt"
+          QT_ROOT="$RUNNER_TEMP/Qt/$QT_VERSION/$SDK"
+          test -f "$QT_ROOT/lib/cmake/Qt6WaylandClientPrivate/Qt6WaylandClientPrivateConfig.cmake"
+          test -f "$QT_ROOT/lib/cmake/Qt6Qml/Qt6QmlConfig.cmake"
+          test -f "$QT_ROOT/lib/pkgconfig/Qt6Core.pc"
+          test -f "$QT_ROOT/lib/pkgconfig/Qt6Gui.pc"
+          LD_LIBRARY_PATH="$QT_ROOT/lib" "$QT_ROOT/bin/qmake6" -query QT_VERSION | grep -Fx "$QT_VERSION"
+          echo "QT_ROOT=$QT_ROOT" >> "$GITHUB_ENV"
+
+      - name: Build Wayland 1.24 for Qt Wayland private headers
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --retry 3 -fsSL "https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.24.0/downloads/wayland-1.24.0.tar.xz" -o wayland.tar.xz
+          echo "82892487a01ad67b334eca83b54317a7c86a03a89cfadacfef5211f11a5d0536  wayland.tar.xz" | sha256sum -c -
+          tar -xf wayland.tar.xz
+          WL_PREFIX="$RUNNER_TEMP/wayland-prefix"
+          meson setup wayland-build wayland-1.24.0 --prefix="$WL_PREFIX" --libdir=lib \
+            -Dtests=false -Ddocumentation=false -Ddtd_validation=false
+          meson install -C wayland-build
+          grep -F 'struct wl_fixes' "$WL_PREFIX/include/wayland-client-protocol.h"
+          echo "WL_PREFIX=$WL_PREFIX" >> "$GITHUB_ENV"
+          echo "$WL_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "PKG_CONFIG_PATH=$WL_PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$WL_PREFIX/lib" >> "$GITHUB_ENV"
+
+      - name: Build pinned ECM 6.30.0
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fsSL "https://download.kde.org/stable/frameworks/6.30/extra-cmake-modules-$ECM_VERSION.tar.xz" \
+            -o "$RUNNER_TEMP/ecm.tar.xz"
+          echo "$ECM_SHA256  $RUNNER_TEMP/ecm.tar.xz" | sha256sum -c -
+          tar -xf "$RUNNER_TEMP/ecm.tar.xz" -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/extra-cmake-modules-$ECM_VERSION" \
+            -B "$RUNNER_TEMP/ecm-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/ecm-prefix" \
+            -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/ecm-build"
+          cmake --install "$RUNNER_TEMP/ecm-build"
+          echo "ECM_PREFIX=$RUNNER_TEMP/ecm-prefix" >> "$GITHUB_ENV"
+
+      - name: Build pinned LayerShellQt 6.8.3
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fsSL "https://download.kde.org/stable/plasma/6.8.3/layer-shell-qt-$LAYER_SHELL_QT_VERSION.tar.xz" \
+            -o "$RUNNER_TEMP/layer-shell-qt.tar.xz"
+          echo "$LAYER_SHELL_QT_SHA256  $RUNNER_TEMP/layer-shell-qt.tar.xz" | sha256sum -c -
+          tar -xf "$RUNNER_TEMP/layer-shell-qt.tar.xz" -C "$RUNNER_TEMP"
+          pkg-config --exact-version=1.24.0 wayland-client wayland-server
+          cmake -S "$RUNNER_TEMP/layer-shell-qt-$LAYER_SHELL_QT_VERSION" \
+            -B "$RUNNER_TEMP/layer-shell-qt-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/layer-shell-qt-prefix" \
+            -DKDE_INSTALL_LIBDIR=lib \
+            -DKDE_INSTALL_INCLUDEDIR=include \
+            -DCMAKE_PREFIX_PATH="$WL_PREFIX;$QT_ROOT;$ECM_PREFIX" \
+            -DCMAKE_SKIP_RPATH=ON \
+            -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/layer-shell-qt-build"
+          cmake --install "$RUNNER_TEMP/layer-shell-qt-build"
+          LS_PREFIX="$RUNNER_TEMP/layer-shell-qt-prefix"
+          grep -Eq '^KDE_INSTALL_LIBDIR:[^=]+=lib$' "$RUNNER_TEMP/layer-shell-qt-build/CMakeCache.txt"
+          grep -Eq '^KDE_INSTALL_INCLUDEDIR:[^=]+=include$' "$RUNNER_TEMP/layer-shell-qt-build/CMakeCache.txt"
+          test -f "$LS_PREFIX/include/LayerShellQt/Window"
+          test -f "$LS_PREFIX/lib/libLayerShellQtInterface.so.6"
+          echo "LS_PREFIX=$LS_PREFIX" >> "$GITHUB_ENV"
+
+      - name: Clean-build current layershell_helper.cpp (no cache)
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/python" -B - <<'PY'
+          import os, pathlib
+          for candidate in (pathlib.Path(".local"), pathlib.Path(".local/coinpaper-wayland")):
+              if os.path.lexists(candidate):
+                  raise SystemExit(
+                      f"ERROR: unexpected existing build path (refusing to remove or reuse): {candidate}"
+                  )
+          print("CLEAN_BUILD_DIR_ABSENT: .local/coinpaper-wayland (including broken symlink)")
+          PY
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/pkg-config" <<'SH'
+          #!/bin/sh
+          exec /usr/bin/pkg-config --define-variable=prefix="$QT_ROOT" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/bin/pkg-config"
+          export PATH="$RUNNER_TEMP/bin:$QT_ROOT/bin:$PATH"
+          export PKG_CONFIG_PATH="$QT_ROOT/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          export CXX="g++ -I$LS_PREFIX/include -L$LS_PREFIX/lib"
+          export QT_QPA_PLATFORM=offscreen
+          export PYTHONDONTWRITEBYTECODE=1
+          "$RUNNER_TEMP/venv/bin/python" -B -m coinpaper_wayland.prepare_helper
+          HELPER=".local/coinpaper-wayland/liblayershell_helper_50fd305d0dc32da8.so"
+          "$RUNNER_TEMP/venv/bin/python" -B - <<'PY'
+          import pathlib
+          build_dir = pathlib.Path(".local/coinpaper-wayland")
+          entries = sorted(build_dir.iterdir(), key=lambda path: path.name)
+          assert [path.name for path in entries] == ["liblayershell_helper_50fd305d0dc32da8.so"], entries
+          assert entries[0].is_file() and not entries[0].is_symlink(), entries
+          print("CLEAN_BUILD_OUTPUT_OK:", entries[0])
+          PY
+          echo "HELPER=$HELPER" >> "$GITHUB_ENV"
+      - name: Separate native helper from test dependencies
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/input" "$RUNNER_TEMP/runtime"
+          cp "$HELPER" "$RUNNER_TEMP/input/$ARCH.so"
+          cp -L "$LS_PREFIX/lib/libLayerShellQtInterface.so.6" "$WL_PREFIX/lib/libwayland-client.so.0" "$RUNNER_TEMP/runtime/"
+          file "$RUNNER_TEMP/input/$ARCH.so"
+          sha256sum "$RUNNER_TEMP/input/$ARCH.so"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: helper-${{ matrix.arch }}
+          path: ${{ runner.temp }}/input/*.so
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runtime-${{ matrix.arch }}
+          path: ${{ runner.temp }}/runtime/*.so.*
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Dusec82/coinpaper-core
+          ref: v0.1.6
+          path: core
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: helper-*
+          merge-multiple: true
+          path: inputs
+      - id: build
+        working-directory: source
+        run: |
+          set -euo pipefail
+          args=(--core-repo "$GITHUB_WORKSPACE/core" --universal
+                --helper-x86_64 "$GITHUB_WORKSPACE/inputs/x86_64.so"
+                --helper-aarch64 "$GITHUB_WORKSPACE/inputs/aarch64.so")
+          out="$RUNNER_TEMP/output"
+          python3 -B tools/build-install-kit.py "${args[@]}" --output-dir "$out"
+          zip="$out/coinpaper-wayland-install-0.1.0.zip"
+          python3 -B tools/check-release-kit.py "${args[@]}" --archive "$zip"
+          sha256sum "$zip"
+          echo "digest=$(sha256sum "$zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: universal-test-only
+          path: ${{ runner.temp }}/output/*.zip*
+          retention-days: 1
+          if-no-files-found: error
+
+  exercise:
+    needs: package
+    strategy: *native_matrix
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: universal-test-only
+          path: ${{ runner.temp }}/kit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: runtime-${{ matrix.arch }}
+          path: ${{ runner.temp }}/runtime
+      - name: Verify identical ZIP and exercise native installation
+        env:
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ needs.package.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$ARCH"
+          cd "$RUNNER_TEMP/kit"
+          zip=coinpaper-wayland-install-0.1.0.zip
+          sha256sum -c "$zip.sha256"
+          echo "$DIGEST  $zip" | sha256sum -c -
+          sha256sum "$zip"
+          unzip -q "$zip"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+          python3 -m venv "$RUNNER_TEMP/venv"
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          python3 -m pip install --only-binary=:all: --require-hashes -r "$GITHUB_WORKSPACE/tools/ci-pyside.txt"
+          qtlib=$(python3 -c 'import pathlib, PySide6; print(pathlib.Path(PySide6.__file__).parent / "Qt/lib")')
+          export LD_LIBRARY_PATH="$qtlib:$RUNNER_TEMP/runtime"
+          unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+          export HOME="$RUNNER_TEMP/profile" QT_QPA_PLATFORM=offscreen
+          export XDG_DATA_HOME="$HOME/data" XDG_CONFIG_HOME="$HOME/config" XDG_RUNTIME_DIR="$HOME/run"
+          mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
+          cd coinpaper-wayland-0.1.0
+          python3 -IB "$GITHUB_WORKSPACE/tools/ci-universal.py"
