@@ -13,8 +13,12 @@ export XDG_CACHE_HOME="$HOME/cache"
 mkdir -p "$XDG_CACHE_HOME/coinpaper-wayland"
 cp "$(dirname "$0")/../fixtures/btc_24h.json" "$XDG_CACHE_HOME/coinpaper-wayland/btc.json"
 printf 'swaybg_command -\noutput * mode 1280x720\n' > "$XDG_RUNTIME_DIR/sway.conf"
+# Arch Sway may carry cap_sys_nice=ep, outside the container bounding set.
+# A headless compositor needs no file capabilities. Copy bytes only.
+install -m 700 /usr/bin/sway "$XDG_RUNTIME_DIR/sway"
+test "$(sha256sum < /usr/bin/sway)" = "$(sha256sum < "$XDG_RUNTIME_DIR/sway")"
 # Keep compositor fontconfig writes outside the profile checked for mutations.
-XDG_CACHE_HOME="$CI_KIT_SANDBOX/sway-cache" sway -c "$XDG_RUNTIME_DIR/sway.conf" &
+XDG_CACHE_HOME="$CI_KIT_SANDBOX/sway-cache" "$XDG_RUNTIME_DIR/sway" -c "$XDG_RUNTIME_DIR/sway.conf" &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 for ((i=0; i<100; i++)); do
