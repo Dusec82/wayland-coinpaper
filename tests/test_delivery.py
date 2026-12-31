@@ -1,9 +1,11 @@
-"""Delivery manifest schema 1/2 and helper-architecture tests.
+"""Delivery manifest schema 1/2/3 and helper-architecture tests.
 
 All schema/arch/helper/composition checks in ``AutonomousDeliveryTests`` use
 only TemporaryDirectory fixtures assembled from tracked repository files.
 EXPLICITLY SYNTHETIC ELF64 headers (x86_64 and aarch64) are used for the
 helper; they are only byte strings and are never loaded or executed.
+Schema 3 tests model a universal kit with both architecture helpers and
+derive/verify the installed schema 2 manifest for one selected architecture.
 
 ``ReleasedArchiveIntegrationTests`` is a separate integration check for the
 released 0.1.0 ZIP. It verifies the published SHA-256 before extraction,
@@ -96,9 +98,13 @@ def _expected_helper_rel(kit: Path) -> str:
     return f"{HELPER_DIR_REL}/{HELPER_PREFIX}{digest}.so"
 
 
-def _make_autonomous_kit(directory: Path, helper_bytes: bytes) -> Path:
-    kit = directory / "kit"
-    kit.mkdir()
+def _expected_universal_helper_rel(kit: Path, arch: str) -> str:
+    source = (kit / HELPER_SOURCE_REL).read_bytes()
+    digest = hashlib.sha256(source).hexdigest()[:16]
+    return f"{HELPER_DIR_REL}/{arch}/{HELPER_PREFIX}{digest}.so"
+
+
+def _copy_tracked_files(kit: Path) -> None:
     for relative, source_relative in TRACKED_KIT_FILES.items():
         source = PROJECT_ROOT / source_relative
         if not source.is_file():
@@ -108,10 +114,58 @@ def _make_autonomous_kit(directory: Path, helper_bytes: bytes) -> Path:
         target = kit / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+    kit.mkdir(exist_ok=True)
+
+
+def _make_autonomous_kit(directory: Path, helper_bytes: bytes) -> Path:
+    kit = directory / "kit"
+    kit.mkdir()
+    _copy_tracked_files(kit)
     helper = kit / _expected_helper_rel(kit)
     helper.parent.mkdir(parents=True, exist_ok=True)
     helper.write_bytes(helper_bytes)
     return kit
+
+
+def _make_universal_kit(
+    directory: Path,
+    *,
+    x86_helper: bytes = SYNTHETIC_X86_64_ELF,
+    aarch64_helper: bytes = SYNTHETIC_AARCH64_ELF,
+) -> Path:
+    kit = directory / "kit"
+    kit.mkdir()
+    _copy_tracked_files(kit)
+    for arch, data in (
+        ("x86_64", x86_helper),
+        ("aarch64", aarch64_helper),
+    ):
+        helper = kit / _expected_universal_helper_rel(kit, arch)
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        helper.write_bytes(data)
+    return kit
+
+
+def _add_manifest_file(
+    kit: Path,
+    manifest: dict,
+    relative: str,
+    data: bytes,
+) -> dict:
+    target = kit / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    os.chmod(target, 0o644)
+    updated = json.loads(json.dumps(manifest))
+    updated["files"].append(
+        {
+            "path": relative,
+            "mode": "100644",
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    )
+    return updated
 
 
 def _write_manifest(kit: Path, *, schema: int = 1, arch: str | None = None) -> dict:
@@ -231,6 +285,533 @@ class AutonomousDeliveryTests(unittest.TestCase):
         )
         self.addCleanup(temporary.cleanup)
         return _make_autonomous_kit(Path(temporary.name), helper_bytes)
+
+    def _universal_kit(
+        self,
+        *,
+        x86_helper: bytes = SYNTHETIC_X86_64_ELF,
+        aarch64_helper: bytes = SYNTHETIC_AARCH64_ELF,
+    ) -> Path:
+        temporary = tempfile.TemporaryDirectory(
+            prefix="arm58-universal-delivery-"
+        )
+        self.addCleanup(temporary.cleanup)
+        return _make_universal_kit(
+            Path(temporary.name),
+            x86_helper=x86_helper,
+            aarch64_helper=aarch64_helper,
+        )
+
+    def test_schema3_build_verify_and_installed_manifest(self) -> None:
+        kit = self._universal_kit()
+        manifest = delivery.build_manifest(kit, schema=3)
+        self.assertEqual(manifest["schema"], 3)
+        self.assertNotIn("arch", manifest)
+        x86_rel = _expected_universal_helper_rel(kit, "x86_64")
+        arm_rel = _expected_universal_helper_rel(kit, "aarch64")
+        self.assertEqual(
+            manifest["architectures"],
+            {
+                "x86_64": {"helper": x86_rel},
+                "aarch64": {"helper": arm_rel},
+            },
+        )
+        manifest_paths = {e["path"] for e in manifest["files"]}
+        self.assertIn(x86_rel, manifest_paths)
+        self.assertIn(arm_rel, manifest_paths)
+        delivery.write_manifest(kit, schema=3)
+        written = json.loads(
+            (kit / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(written["schema"], 3)
+        self.assertEqual(
+            delivery.validate_manifest(written)["architectures"],
+            manifest["architectures"],
+        )
+        with patch.object(
+            helper_arch,
+            "host_arch",
+            side_effect=AssertionError("must not compare host architecture"),
+        ), patch.object(
+            helper_arch,
+            "read_helper_arch",
+            side_effect=AssertionError("must use safe read_regular_file"),
+        ):
+            verified = _verify_kit_autonomous(kit)
+        self.assertEqual(verified["schema"], 3)
+        self.assertEqual(
+            helper_arch.elf_arch((kit / x86_rel).read_bytes()),
+            "x86_64",
+        )
+        self.assertEqual(
+            helper_arch.elf_arch((kit / arm_rel).read_bytes()),
+            "aarch64",
+        )
+
+        source = (kit / HELPER_SOURCE_REL).read_bytes()
+        digest = hashlib.sha256(source).hexdigest()[:16]
+        installed_helper = f"{HELPER_DIR_REL}/{HELPER_PREFIX}{digest}.so"
+        for selected_arch, selected_rel, other_rel in (
+            ("x86_64", x86_rel, arm_rel),
+            ("aarch64", arm_rel, x86_rel),
+        ):
+            with self.subTest(installed_arch=selected_arch):
+                installed = delivery.build_installed_manifest(
+                    verified, selected_arch
+                )
+                self.assertEqual(installed["schema"], 2)
+                self.assertEqual(installed["arch"], selected_arch)
+                self.assertNotIn("architectures", installed)
+                installed_paths = {
+                    e["path"] for e in installed["files"]
+                }
+                self.assertIn(installed_helper, installed_paths)
+                self.assertNotIn(selected_rel, installed_paths)
+                self.assertNotIn(other_rel, installed_paths)
+                self.assertEqual(
+                    len(installed["files"]),
+                    len(verified["files"]) - 1,
+                )
+                self.assertEqual(
+                    delivery.validate_manifest(installed),
+                    installed,
+                )
+                # Staging only the selected helper under the canonical
+                # installed path must verify as a schema 2 installed kit.
+                with tempfile.TemporaryDirectory(
+                    prefix="arm58-installed-tree-"
+                ) as installed_tmp:
+                    tree = Path(installed_tmp) / "installed"
+                    tree.mkdir()
+                    for entry in installed["files"]:
+                        source_rel = (
+                            selected_rel
+                            if entry["path"] == installed_helper
+                            else entry["path"]
+                        )
+                        target = tree / entry["path"]
+                        target.parent.mkdir(
+                            parents=True, exist_ok=True
+                        )
+                        target.write_bytes(
+                            (kit / source_rel).read_bytes()
+                        )
+                        os.chmod(
+                            target,
+                            0o755
+                            if entry["mode"] == "100755"
+                            else 0o644,
+                        )
+                    delivery.write_manifest(tree, installed)
+                    with patch.object(
+                        helper_arch,
+                        "host_arch",
+                        side_effect=AssertionError(
+                            "must not compare host architecture"
+                        ),
+                    ), patch.object(
+                        helper_arch,
+                        "read_helper_arch",
+                        side_effect=AssertionError(
+                            "must use safe read_regular_file"
+                        ),
+                    ):
+                        installed_verified = (
+                            _verify_kit_autonomous(tree)
+                        )
+                    self.assertEqual(
+                        installed_verified["schema"], 2
+                    )
+                    self.assertEqual(
+                        installed_verified["arch"], selected_arch
+                    )
+                    self.assertEqual(
+                        helper_arch.elf_arch(
+                            (tree / installed_helper).read_bytes()
+                        ),
+                        selected_arch,
+                    )
+
+    def test_schema3_corruption_of_either_library_is_rejected(self) -> None:
+        for target_arch in ("x86_64", "aarch64"):
+            # Checksum/size mismatch is rejected even without updating manifest.
+            kit = self._universal_kit()
+            helper_rel = _expected_universal_helper_rel(kit, target_arch)
+            _write_manifest(kit, schema=3)
+            (kit / helper_rel).write_bytes(b"\x7fELF")
+            with self.subTest(case="checksum", target=target_arch):
+                with self.assertRaisesRegex(
+                    delivery.DeliveryError, "integrity mismatch"
+                ) as raised:
+                    _verify_kit_autonomous(kit)
+                self.assertIn(target_arch, str(raised.exception))
+
+            # Corrupted ELF header with an updated manifest.
+            kit = self._universal_kit()
+            helper_rel = _expected_universal_helper_rel(kit, target_arch)
+            (kit / helper_rel).write_bytes(b"\x7fELF")
+            _write_manifest(kit, schema=3)
+            with self.subTest(case="header", target=target_arch):
+                with self.assertRaisesRegex(
+                    delivery.DeliveryError,
+                    f"invalid {target_arch} Layer Shell helper ELF header",
+                ):
+                    _verify_kit_autonomous(kit)
+
+            # Swapped architecture bytes with updated manifest.
+            kit = self._universal_kit()
+            helper_rel = _expected_universal_helper_rel(kit, target_arch)
+            wrong_header = (
+                SYNTHETIC_AARCH64_ELF
+                if target_arch == "x86_64"
+                else SYNTHETIC_X86_64_ELF
+            )
+            (kit / helper_rel).write_bytes(wrong_header)
+            _write_manifest(kit, schema=3)
+            with self.subTest(case="mismatch", target=target_arch):
+                with self.assertRaisesRegex(
+                    delivery.DeliveryError, "architecture mismatch"
+                ) as raised:
+                    _verify_kit_autonomous(kit)
+                message = str(raised.exception)
+                self.assertIn(helper_rel, message)
+                self.assertIn(target_arch, message)
+
+    def test_schema3_missing_extra_symlink_and_composition_checks(self) -> None:
+        # Missing helper library on disk.
+        kit = self._universal_kit()
+        arm_rel = _expected_universal_helper_rel(kit, "aarch64")
+        _write_manifest(kit, schema=3)
+        (kit / arm_rel).unlink()
+        with self.subTest(case="missing-helper-file"):
+            with self.assertRaisesRegex(
+                delivery.DeliveryError, "missing files"
+            ) as raised:
+                _verify_kit_autonomous(kit)
+            self.assertIn(arm_rel, str(raised.exception))
+
+        # Missing common file and extra unlisted file.
+        kit = self._universal_kit()
+        _write_manifest(kit, schema=3)
+        (kit / "LICENSE").unlink()
+        with self.subTest(case="missing-common"):
+            with self.assertRaisesRegex(
+                delivery.DeliveryError, "missing files"
+            ):
+                _verify_kit_autonomous(kit)
+        kit = self._universal_kit()
+        _write_manifest(kit, schema=3)
+        (kit / "unexpected.txt").write_bytes(b"extra\n")
+        with self.subTest(case="extra-common"):
+            with self.assertRaisesRegex(
+                delivery.DeliveryError, "unexpected files"
+            ):
+                _verify_kit_autonomous(kit)
+
+        # Missing one helper entry, extra helper library, symlink helper.
+        kit = self._universal_kit()
+        manifest = _write_manifest(kit, schema=3)
+        missing_entry = json.loads(json.dumps(manifest))
+        missing_entry["files"] = [
+            entry
+            for entry in missing_entry["files"]
+            if entry["path"] != arm_rel
+        ]
+        with self.subTest(case="missing-helper-entry"):
+            with self.assertRaisesRegex(
+                delivery.DeliveryError, "missing helper entries"
+            ):
+                delivery.validate_manifest(missing_entry)
+
+        kit = self._universal_kit()
+        extra_helper = (
+            kit
+            / HELPER_DIR_REL
+            / "x86_64"
+            / "liblayershell_helper_1111111111111111.so"
+        )
+        extra_helper.write_bytes(SYNTHETIC_X86_64_ELF)
+        with self.subTest(case="extra-helper-manifest"):
+            with self.assertRaises(delivery.DeliveryError):
+                delivery.build_manifest(kit, schema=3)
+
+        kit = self._universal_kit()
+        _write_manifest(kit, schema=3)
+        arm_rel = _expected_universal_helper_rel(kit, "aarch64")
+        x86_rel = _expected_universal_helper_rel(kit, "x86_64")
+        (kit / arm_rel).unlink()
+        (kit / arm_rel).symlink_to(kit / x86_rel)
+        with self.subTest(case="symlink-helper"):
+            with self.assertRaisesRegex(
+                delivery.DeliveryError, "symbolic link not allowed"
+            ) as raised:
+                _verify_kit_autonomous(kit)
+            self.assertIn(arm_rel, str(raised.exception))
+
+        # Tampered checksum on common file.
+        kit = self._universal_kit()
+        _write_manifest(kit, schema=3)
+        license_path = kit / "LICENSE"
+        license_path.write_bytes(
+            license_path.read_bytes() + b"tampered\n"
+        )
+        with self.subTest(case="common-checksum"):
+            with self.assertRaisesRegex(
+                delivery.DeliveryError, "integrity mismatch"
+            ):
+                _verify_kit_autonomous(kit)
+
+    def test_schema3_manifest_structure_and_canonical_paths(self) -> None:
+        kit = self._universal_kit()
+        manifest = delivery.build_manifest(kit, schema=3)
+        arm_rel = _expected_universal_helper_rel(kit, "aarch64")
+        x86_rel = _expected_universal_helper_rel(kit, "x86_64")
+
+        missing_architectures = json.loads(json.dumps(manifest))
+        missing_architectures.pop("architectures")
+        top_level_arch = json.loads(json.dumps(manifest))
+        top_level_arch["arch"] = "x86_64"
+        missing_arm = json.loads(json.dumps(manifest))
+        missing_arm["architectures"].pop("aarch64")
+        extra_arch = json.loads(json.dumps(manifest))
+        extra_arch["architectures"]["riscv64"] = {"helper": arm_rel}
+        for label, bad in (
+            ("missing-architectures", missing_architectures),
+            ("top-level-arch", top_level_arch),
+            ("missing-arch-key", missing_arm),
+            ("extra-arch-key", extra_arch),
+        ):
+            with self.subTest(case=label):
+                with self.assertRaises(delivery.DeliveryError):
+                    delivery.validate_manifest(bad)
+
+        for label, bad_path in (
+            (
+                "legacy-canonical-path",
+                f"{HELPER_DIR_REL}/{HELPER_PREFIX}{'a' * 16}.so",
+            ),
+            ("wrong-arch-dir", arm_rel.replace("/aarch64/", "/x86_64/")),
+            (
+                "nested-path",
+                f"{HELPER_DIR_REL}/aarch64/nested/{PurePosixPath(arm_rel).name}",
+            ),
+            (
+                "bad-basename",
+                f"{HELPER_DIR_REL}/aarch64/liblayershell_helper_nothex.so",
+            ),
+        ):
+            bad = json.loads(json.dumps(manifest))
+            bad["architectures"]["aarch64"]["helper"] = bad_path
+            for entry in bad["files"]:
+                if entry["path"] == arm_rel:
+                    entry["path"] = bad_path
+            with self.subTest(case=label):
+                with self.assertRaises(delivery.DeliveryError):
+                    delivery.validate_manifest(bad)
+
+        # Canonical path shape is valid, but filename digest is not the
+        # source digest: verify_kit must reject it.
+        wrong_digest_name = (
+            f"{HELPER_DIR_REL}/aarch64/"
+            f"{HELPER_PREFIX}0000000000000000.so"
+        )
+        kit = self._universal_kit()
+        manifest = delivery.build_manifest(kit, schema=3)
+        arm_rel = _expected_universal_helper_rel(kit, "aarch64")
+        renamed = kit / wrong_digest_name
+        (kit / arm_rel).rename(renamed)
+        manifest["architectures"]["aarch64"]["helper"] = (
+            wrong_digest_name
+        )
+        for entry in manifest["files"]:
+            if entry["path"] == arm_rel:
+                entry["path"] = wrong_digest_name
+                break
+        delivery.write_manifest(kit, manifest)
+        with self.subTest(case="wrong-digest-name"):
+            with self.assertRaisesRegex(
+                delivery.DeliveryError, "does not match its source digest"
+            ):
+                _verify_kit_autonomous(kit)
+
+        # Stray legacy helper in the universal manifest is rejected.
+        legacy = json.loads(json.dumps(manifest))
+        legacy["files"].append(
+            {
+                "path": f"{HELPER_DIR_REL}/{HELPER_PREFIX}{'b' * 16}.so",
+                "mode": "100644",
+                "size": 64,
+                "sha256": hashlib.sha256(
+                    SYNTHETIC_X86_64_ELF
+                ).hexdigest(),
+            }
+        )
+        with self.subTest(case="legacy-extra-helper"):
+            with self.assertRaises(delivery.DeliveryError):
+                delivery.validate_manifest(legacy)
+
+        self.assertEqual(x86_rel, manifest["architectures"]["x86_64"]["helper"])
+
+    def test_build_installed_manifest_schema1_schema2_and_selection(self) -> None:
+        # Schema 2 installed manifest is preserved for matching arch.
+        kit2 = self._kit(SYNTHETIC_X86_64_ELF)
+        manifest2 = delivery.build_manifest(
+            kit2, schema=2, arch="x86_64"
+        )
+        installed2 = delivery.build_installed_manifest(
+            manifest2, "x86_64"
+        )
+        self.assertEqual(installed2["schema"], 2)
+        self.assertEqual(installed2["arch"], "x86_64")
+        self.assertEqual(installed2["files"], manifest2["files"])
+        self.assertEqual(
+            delivery.build_installed_manifest(manifest2)["arch"],
+            "x86_64",
+        )
+        with self.assertRaisesRegex(
+            delivery.DeliveryError, "architecture mismatch"
+        ):
+            delivery.build_installed_manifest(manifest2, "aarch64")
+
+        # Schema 1 is converted to installed schema 2 legacy x86_64.
+        kit1 = self._kit(SYNTHETIC_X86_64_ELF)
+        manifest1 = delivery.build_manifest(kit1)
+        installed1 = delivery.build_installed_manifest(
+            manifest1, "x86_64"
+        )
+        self.assertEqual(installed1["schema"], 2)
+        self.assertEqual(installed1["arch"], "x86_64")
+        self.assertEqual(installed1["files"], manifest1["files"])
+        self.assertEqual(
+            delivery.build_installed_manifest(manifest1)["arch"],
+            "x86_64",
+        )
+        with self.assertRaises(delivery.DeliveryError):
+            delivery.build_installed_manifest(manifest1, "aarch64")
+
+        # Schema 3 requires explicit arch and rejects noncanonical/unknown arch.
+        kit3 = self._universal_kit()
+        manifest3 = delivery.build_manifest(kit3, schema=3)
+        with self.assertRaisesRegex(
+            delivery.DeliveryError, "explicit installation arch"
+        ):
+            delivery.build_installed_manifest(manifest3)
+        for bad_arch in ("amd64", "arm64", "riscv64", ""):
+            with self.subTest(bad_arch=bad_arch):
+                with self.assertRaises(delivery.DeliveryError):
+                    delivery.build_installed_manifest(
+                        manifest3, bad_arch
+                    )
+
+    def test_schema3_rejects_extra_libraries_with_recomputed_manifests(
+        self,
+    ) -> None:
+        base_kit = self._universal_kit()
+        helper_basename = PurePosixPath(
+            _expected_universal_helper_rel(base_kit, "x86_64")
+        ).name
+        cases = (
+            (
+                "package-x86-helper-copy",
+                f"coinpaper_wayland/{helper_basename}",
+                SYNTHETIC_X86_64_ELF,
+                True,
+            ),
+            (
+                "root-extra-so",
+                "extra.so",
+                SYNTHETIC_AARCH64_ELF,
+                True,
+            ),
+            (
+                "aarch64-extra-bin-elf",
+                f"{HELPER_DIR_REL}/aarch64/extra.bin",
+                SYNTHETIC_X86_64_ELF,
+                True,
+            ),
+            (
+                "x86-extra-bin-nonelf",
+                f"{HELPER_DIR_REL}/x86_64/extra.bin",
+                b"not-elf-extra\n",
+                True,
+            ),
+            (
+                "renamed-common-x86-elf",
+                "coinpaper_wayland/renamed_x86.bin",
+                SYNTHETIC_X86_64_ELF,
+                False,
+            ),
+            (
+                "renamed-common-arm-elf",
+                "coinpaper_wayland/renamed_arm.bin",
+                SYNTHETIC_AARCH64_ELF,
+                False,
+            ),
+        )
+        for label, relative, data, path_structure_reject in cases:
+            with self.subTest(case=label):
+                kit = self._universal_kit()
+                manifest = delivery.build_manifest(kit, schema=3)
+                delivery.write_manifest(kit, manifest)
+                updated = _add_manifest_file(
+                    kit, manifest, relative, data
+                )
+                delivery.write_manifest(kit, updated)
+                if path_structure_reject:
+                    with self.assertRaises(delivery.DeliveryError):
+                        delivery.validate_manifest(updated)
+                    for selected_arch in ("x86_64", "aarch64"):
+                        with self.subTest(
+                            validate_install_arch=selected_arch
+                        ):
+                            with self.assertRaises(
+                                delivery.DeliveryError
+                            ):
+                                delivery.build_installed_manifest(
+                                    updated, selected_arch
+                                )
+                else:
+                    # Content-based ELF detection happens during kit
+                    # verification/build, not from manifest metadata alone.
+                    delivery.validate_manifest(updated)
+                with self.assertRaisesRegex(
+                    delivery.DeliveryError,
+                    "allows only|unexpected ELF",
+                ) as raised:
+                    _verify_kit_autonomous(kit)
+                self.assertIn(relative, str(raised.exception))
+                with self.assertRaises(delivery.DeliveryError):
+                    delivery.build_manifest(kit, schema=3)
+
+        # The original unmodified universal kit remains valid.
+        original = self._universal_kit()
+        _write_manifest(original, schema=3)
+        self.assertEqual(
+            _verify_kit_autonomous(original)["schema"], 3
+        )
+
+    def test_schema3_strict_rules_preserve_schema1_and_schema2(self) -> None:
+        for schema, arch in ((2, "x86_64"), (1, None)):
+            with self.subTest(schema=schema):
+                kit = self._kit(SYNTHETIC_X86_64_ELF)
+                extra = kit / "coinpaper_wayland" / "notes.bin"
+                extra.parent.mkdir(parents=True, exist_ok=True)
+                extra.write_bytes(b"ordinary common fixture\n")
+                os.chmod(extra, 0o644)
+                manifest = _write_manifest(
+                    kit, schema=schema, arch=arch
+                )
+                self.assertEqual(
+                    _verify_kit_autonomous(kit)["schema"], schema
+                )
+                installed = delivery.build_installed_manifest(
+                    manifest, "x86_64"
+                )
+                self.assertEqual(installed["schema"], 2)
+                self.assertIn(
+                    "coinpaper_wayland/notes.bin",
+                    {entry["path"] for entry in installed["files"]},
+                )
 
     def test_schema1_autonomous_build_read_and_verify(self) -> None:
         kit = self._kit(SYNTHETIC_X86_64_ELF)

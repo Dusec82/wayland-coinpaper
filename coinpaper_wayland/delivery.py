@@ -17,6 +17,7 @@ KIT_VERSION = "0.1.0"
 MANIFEST_NAME = "manifest.json"
 MANIFEST_SCHEMA = 1
 MANIFEST_SCHEMA_V2 = 2
+MANIFEST_SCHEMA_V3 = 3
 LEGACY_MANIFEST_ARCH = helper_arch.ARCH_X86_64
 INSTALL_METADATA_NAME = "install.json"
 CORE_LOCK_NAME = "core.lock"
@@ -31,6 +32,9 @@ HELPER_LIBRARY_PREFIX = "liblayershell_helper_"
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_HELPER_BASENAME_RE = re.compile(
+    re.escape(HELPER_LIBRARY_PREFIX) + r"[0-9a-f]{16}\.so\Z"
+)
 _REGULAR_MODES = frozenset({"100644", "100755"})
 _REQUIRED_KIT_FILES = frozenset(
     {
@@ -172,22 +176,35 @@ def build_manifest(
                 "manifest schema 1 does not support the arch field"
             )
         manifest_arch: str | None = None
-    else:
+        manifest_architectures: dict[str, dict[str, str]] | None = None
+    elif schema == MANIFEST_SCHEMA_V2:
         if arch is None:
             raise DeliveryError(
                 "manifest schema 2 requires canonical arch (x86_64 or aarch64)"
             )
         manifest_arch = _validate_manifest_arch(arch)
+        manifest_architectures = None
+    else:
+        if arch is not None:
+            raise DeliveryError(
+                "manifest schema 3 does not support top-level arch; "
+                "use architectures"
+            )
+        manifest_arch = None
+        manifest_architectures = None
     root = Path(kit_root)
     lock = load_core_lock(root / CORE_LOCK_NAME)
     files, _directories = _scan_tree(root)
     entries: list[dict[str, Any]] = []
+    elf_paths: list[str] = []
     for relative in sorted(files):
         if relative == MANIFEST_NAME:
             continue
         path = files[relative]
         info = os.lstat(path)
         data = read_regular_file(path, f"kit file {relative}")
+        if schema == MANIFEST_SCHEMA_V3 and data[:4] == b"\x7fELF":
+            elf_paths.append(relative)
         entries.append(
             {
                 "path": relative,
@@ -198,6 +215,41 @@ def build_manifest(
                 "sha256": sha256_bytes(data),
             }
         )
+    if schema == MANIFEST_SCHEMA_V3:
+        if HELPER_SOURCE_PATH not in files:
+            raise DeliveryError(
+                "kit is missing Layer Shell helper source: "
+                f"{HELPER_SOURCE_PATH}"
+            )
+        source = read_regular_file(
+            files[HELPER_SOURCE_PATH],
+            "Layer Shell helper source",
+        )
+        expected_helpers = {
+            arch_name: universal_helper_path(arch_name, source)
+            for arch_name in helper_arch.SUPPORTED_ARCHITECTURES
+        }
+        helper_candidates = _helper_candidates(set(files))
+        expected_set = set(expected_helpers.values())
+        missing_helpers = sorted(expected_set - set(helper_candidates))
+        extra_helpers = sorted(set(helper_candidates) - expected_set)
+        if missing_helpers or extra_helpers:
+            raise DeliveryError(
+                "universal kit Layer Shell helpers mismatch: "
+                f"missing={missing_helpers}, unexpected={extra_helpers}"
+            )
+        unexpected_elf = sorted(
+            set(elf_paths) - expected_set
+        )
+        if unexpected_elf:
+            raise DeliveryError(
+                "universal kit contains unexpected ELF binary/library "
+                "files: " + ", ".join(unexpected_elf)
+            )
+        manifest_architectures = {
+            arch_name: {"helper": expected_helpers[arch_name]}
+            for arch_name in helper_arch.SUPPORTED_ARCHITECTURES
+        }
     document: dict[str, Any] = {
         "schema": schema,
         "kit": KIT_NAME,
@@ -212,6 +264,10 @@ def build_manifest(
     }
     if manifest_arch is not None:
         document["arch"] = manifest_arch
+    if manifest_architectures is not None:
+        document["architectures"] = manifest_architectures
+    if schema == MANIFEST_SCHEMA_V3:
+        return validate_manifest(document)
     return document
 
 
@@ -265,6 +321,7 @@ def _validate_manifest_schema(schema: object) -> int:
     if type(schema) is not int or schema not in (
         MANIFEST_SCHEMA,
         MANIFEST_SCHEMA_V2,
+        MANIFEST_SCHEMA_V3,
     ):
         raise DeliveryError(f"unsupported manifest schema: {schema!r}")
     return schema
@@ -282,6 +339,27 @@ def _validate_manifest_arch(arch: object) -> str:
     return arch
 
 
+def universal_helper_path(arch: str, source_bytes: bytes) -> str:
+    canonical_arch = _validate_manifest_arch(arch)
+    digest = sha256_bytes(source_bytes)[:16]
+    return (
+        f"{HELPER_DIRECTORY}/{canonical_arch}/"
+        f"{HELPER_LIBRARY_PREFIX}{digest}.so"
+    )
+
+
+def _helper_candidates(files: set[str]) -> list[str]:
+    return sorted(
+        path
+        for path in files
+        if path.startswith(f"{HELPER_DIRECTORY}/")
+        and (
+            PurePosixPath(path).name.startswith(HELPER_LIBRARY_PREFIX)
+            or ".so" in PurePosixPath(path).name
+        )
+    )
+
+
 def validate_manifest(document: object) -> dict[str, Any]:
     if not isinstance(document, dict):
         raise DeliveryError(f"{MANIFEST_NAME} must be a JSON object")
@@ -293,6 +371,8 @@ def validate_manifest(document: object) -> dict[str, Any]:
             raise DeliveryError("manifest schema 2 requires arch")
         arch = _validate_manifest_arch(document["arch"])
         keys.add("arch")
+    elif schema == MANIFEST_SCHEMA_V3:
+        keys.add("architectures")
     data = _require_exact_mapping(
         document,
         keys,
@@ -369,6 +449,60 @@ def validate_manifest(document: object) -> dict[str, Any]:
                 "sha256": digest,
             }
         )
+    architectures: dict[str, dict[str, str]] | None = None
+    if schema == MANIFEST_SCHEMA_V3:
+        arch_map = _require_exact_mapping(
+            data["architectures"],
+            set(helper_arch.SUPPORTED_ARCHITECTURES),
+            "manifest architectures",
+        )
+        declared_helpers: dict[str, dict[str, str]] = {}
+        for arch_name in helper_arch.SUPPORTED_ARCHITECTURES:
+            item = _require_exact_mapping(
+                arch_map[arch_name],
+                {"helper"},
+                f"manifest architectures.{arch_name}",
+            )
+            helper_path = _validate_rel_path(item["helper"])
+            parent = PurePosixPath(helper_path).parent.as_posix()
+            basename = PurePosixPath(helper_path).name
+            expected_parent = f"{HELPER_DIRECTORY}/{arch_name}"
+            if (
+                parent != expected_parent
+                or not _HELPER_BASENAME_RE.fullmatch(basename)
+            ):
+                raise DeliveryError(
+                    f"manifest architectures.{arch_name}.helper must be "
+                    f"a canonical helper path under {expected_parent}/: "
+                    f"{helper_path!r}"
+                )
+            declared_helpers[arch_name] = {"helper": helper_path}
+        expected_helper_paths = {
+            declared_helpers[arch_name]["helper"]
+            for arch_name in helper_arch.SUPPORTED_ARCHITECTURES
+        }
+        missing_helpers = sorted(expected_helper_paths - seen)
+        if missing_helpers:
+            raise DeliveryError(
+                "manifest schema 3 is missing helper entries: "
+                + ", ".join(missing_helpers)
+            )
+        for path in sorted(seen):
+            if path in expected_helper_paths:
+                continue
+            if path.startswith(f"{HELPER_DIRECTORY}/"):
+                raise DeliveryError(
+                    "manifest schema 3 allows only the two canonical "
+                    f"architecture helpers under {HELPER_DIRECTORY}/: "
+                    f"unexpected path {path}"
+                )
+            if ".so" in PurePosixPath(path).name:
+                raise DeliveryError(
+                    "manifest schema 3 allows only the two canonical "
+                    "Layer Shell helper libraries; unexpected library "
+                    f"path: {path}"
+                )
+        architectures = declared_helpers
     result: dict[str, Any] = {
         "schema": schema,
         "kit": KIT_NAME,
@@ -383,6 +517,8 @@ def validate_manifest(document: object) -> dict[str, Any]:
     }
     if arch is not None:
         result["arch"] = arch
+    if architectures is not None:
+        result["architectures"] = architectures
     return result
 
 
@@ -398,8 +534,101 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
     return validate_manifest(document)
 
 
+def build_installed_manifest(
+    manifest: dict[str, Any],
+    arch: str | None = None,
+) -> dict[str, Any]:
+    """Return the schema 2 installed manifest for one selected architecture."""
+    validated = validate_manifest(manifest)
+    schema = validated["schema"]
+    if arch is None:
+        if schema == MANIFEST_SCHEMA_V3:
+            raise DeliveryError(
+                "manifest schema 3 requires an explicit installation arch"
+            )
+        selected_arch = validated.get("arch", LEGACY_MANIFEST_ARCH)
+    else:
+        selected_arch = _validate_manifest_arch(arch)
+    if schema == MANIFEST_SCHEMA_V3:
+        helper_paths = {
+            arch_name: entry["helper"]
+            for arch_name, entry in validated["architectures"].items()
+        }
+        selected_helper = helper_paths[selected_arch]
+        installed_helper = (
+            f"{HELPER_DIRECTORY}/{PurePosixPath(selected_helper).name}"
+        )
+        installed_files: list[dict[str, Any]] = []
+        for entry in validated["files"]:
+            if entry["path"] in set(helper_paths.values()):
+                if entry["path"] == selected_helper:
+                    installed_files.append(
+                        {
+                            "path": installed_helper,
+                            "mode": entry["mode"],
+                            "size": entry["size"],
+                            "sha256": entry["sha256"],
+                        }
+                    )
+                continue
+            installed_files.append(dict(entry))
+        result = {
+            "schema": MANIFEST_SCHEMA_V2,
+            "kit": validated["kit"],
+            "kit_version": validated["kit_version"],
+            "arch": selected_arch,
+            "core": {
+                "tag": validated["core"]["tag"],
+                "commit": validated["core"]["commit"],
+                "files": validated["core"]["files"],
+                "licenses": list(validated["core"]["licenses"]),
+            },
+            "files": installed_files,
+        }
+        return validate_manifest(result)
+    if schema == MANIFEST_SCHEMA_V2:
+        if selected_arch != validated["arch"]:
+            raise DeliveryError(
+                "manifest schema 2 architecture mismatch: "
+                f"selected {selected_arch}, manifest requires "
+                f"{validated['arch']}"
+            )
+        return {
+            "schema": MANIFEST_SCHEMA_V2,
+            "kit": validated["kit"],
+            "kit_version": validated["kit_version"],
+            "arch": validated["arch"],
+            "core": {
+                "tag": validated["core"]["tag"],
+                "commit": validated["core"]["commit"],
+                "files": validated["core"]["files"],
+                "licenses": list(validated["core"]["licenses"]),
+            },
+            "files": [dict(entry) for entry in validated["files"]],
+        }
+    if selected_arch != LEGACY_MANIFEST_ARCH:
+        raise DeliveryError(
+            "manifest schema 1 is legacy x86_64 and cannot be installed "
+            f"for {selected_arch}"
+        )
+    result = {
+        "schema": MANIFEST_SCHEMA_V2,
+        "kit": validated["kit"],
+        "kit_version": validated["kit_version"],
+        "arch": LEGACY_MANIFEST_ARCH,
+        "core": {
+            "tag": validated["core"]["tag"],
+            "commit": validated["core"]["commit"],
+            "files": validated["core"]["files"],
+            "licenses": list(validated["core"]["licenses"]),
+        },
+        "files": [dict(entry) for entry in validated["files"]],
+    }
+    return validate_manifest(result)
+
+
 def _verify_kit_helper(root: Path, manifest: dict[str, Any]) -> None:
-    """Verify the single source-hash-named helper ELF against manifest arch."""
+    """Verify source-hash helper paths and helper ELF architecture(s)."""
     files = {entry["path"] for entry in manifest["files"]}
     if HELPER_SOURCE_PATH not in files:
         raise DeliveryError(
@@ -411,18 +640,65 @@ def _verify_kit_helper(root: Path, manifest: dict[str, Any]) -> None:
         "Layer Shell helper source",
     )
     digest = sha256_bytes(source)[:16]
+    if manifest["schema"] == MANIFEST_SCHEMA_V3:
+        expected_helpers = {
+            arch_name: (
+                f"{HELPER_DIRECTORY}/{arch_name}/"
+                f"{HELPER_LIBRARY_PREFIX}{digest}.so"
+            )
+            for arch_name in helper_arch.SUPPORTED_ARCHITECTURES
+        }
+        declared_helpers = {
+            arch_name: manifest["architectures"][arch_name]["helper"]
+            for arch_name in helper_arch.SUPPORTED_ARCHITECTURES
+        }
+        for arch_name in helper_arch.SUPPORTED_ARCHITECTURES:
+            if declared_helpers[arch_name] != expected_helpers[arch_name]:
+                raise DeliveryError(
+                    f"kit Layer Shell helper for {arch_name} does not "
+                    "match its source digest: expected "
+                    f"{expected_helpers[arch_name]} "
+                    f"(found {declared_helpers[arch_name]})"
+                )
+        helper_candidates = _helper_candidates(files)
+        expected_set = set(expected_helpers.values())
+        if set(helper_candidates) != expected_set:
+            missing_helpers = sorted(
+                expected_set - set(helper_candidates)
+            )
+            extra_helpers = sorted(
+                set(helper_candidates) - expected_set
+            )
+            raise DeliveryError(
+                "kit must contain exactly the two universal Layer Shell "
+                f"helper libraries in {HELPER_DIRECTORY}: "
+                f"missing={missing_helpers}, "
+                f"unexpected={extra_helpers}"
+            )
+        for arch_name in helper_arch.SUPPORTED_ARCHITECTURES:
+            relative = expected_helpers[arch_name]
+            helper_data = read_regular_file(
+                root / relative,
+                f"{arch_name} Layer Shell helper",
+            )
+            try:
+                actual_arch = helper_arch.elf_arch(helper_data)
+            except helper_arch.HelperArchError as error:
+                raise DeliveryError(
+                    f"invalid {arch_name} Layer Shell helper ELF header "
+                    f"{relative}: {error}"
+                ) from error
+            if actual_arch != arch_name:
+                raise DeliveryError(
+                    "Layer Shell helper architecture mismatch: "
+                    f"{relative} is {actual_arch}, expected {arch_name} "
+                    f"(manifest architectures.{arch_name})"
+                )
+        return
     expected_helper = (
         f"{HELPER_DIRECTORY}/{HELPER_LIBRARY_PREFIX}{digest}.so"
     )
-    helper_candidates = sorted(
-        path
-        for path in files
-        if path.startswith(f"{HELPER_DIRECTORY}/")
-        and (
-            PurePosixPath(path).name.startswith(HELPER_LIBRARY_PREFIX)
-            or ".so" in PurePosixPath(path).name
-        )
-    )
+    helper_candidates = _helper_candidates(files)
     if not helper_candidates:
         raise DeliveryError(
             "kit is missing the Layer Shell helper library: "
@@ -523,6 +799,14 @@ def verify_kit(
         raise DeliveryError(
             "kit is missing directories: " + ", ".join(missing_dirs)
         )
+    allowed_helpers = (
+        {
+            entry["helper"]
+            for entry in manifest["architectures"].values()
+        }
+        if manifest["schema"] == MANIFEST_SCHEMA_V3
+        else set()
+    )
     for relative in sorted(expected):
         entry = expected[relative]
         path = actual[relative]
@@ -547,6 +831,15 @@ def verify_kit(
         ):
             raise DeliveryError(
                 f"kit integrity mismatch: content differs for {relative}"
+            )
+        if (
+            manifest["schema"] == MANIFEST_SCHEMA_V3
+            and relative not in allowed_helpers
+            and data[:4] == b"\x7fELF"
+        ):
+            raise DeliveryError(
+                "schema 3 kit contains unexpected ELF binary/library "
+                f"file: {relative}"
             )
     missing_required = sorted(_REQUIRED_KIT_FILES - set(expected))
     if missing_required:
