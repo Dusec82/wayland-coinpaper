@@ -21,6 +21,7 @@ _KIT_NAME = "coinpaper-wayland"
 _MANIFEST_NAME = "manifest.json"
 _MANIFEST_SCHEMA = 1
 _MANIFEST_SCHEMA_V2 = 2
+_MANIFEST_SCHEMA_V3 = 3
 _LEGACY_ARCH = "x86_64"
 _SUPPORTED_ARCHITECTURES = ("x86_64", "aarch64")
 _HELPER_DIRECTORY = ".local/coinpaper-wayland"
@@ -28,6 +29,9 @@ _HELPER_PREFIX = "liblayershell_helper_"
 _HELPER_SOURCE = "coinpaper_wayland/native/layershell_helper.cpp"
 _REGULAR_MODES = frozenset({"100644", "100755"})
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_HELPER_BASENAME_RE = re.compile(
+    re.escape(_HELPER_PREFIX) + r"[0-9a-f]{16}\.so\Z"
+)
 _REQUIRED_FILES = frozenset(
     {
         "install.py",
@@ -224,6 +228,7 @@ def _precheck_kit(root: Path) -> None:
     if type(schema) is not int or schema not in (
         _MANIFEST_SCHEMA,
         _MANIFEST_SCHEMA_V2,
+        _MANIFEST_SCHEMA_V3,
     ):
         raise _PrecheckError("unsupported kit manifest schema")
     expected_keys = {
@@ -234,6 +239,7 @@ def _precheck_kit(root: Path) -> None:
         "files",
     }
     manifest_arch: str | None = None
+    manifest_architectures: dict[str, str] | None = None
     if schema == _MANIFEST_SCHEMA_V2:
         if "arch" not in document:
             raise _PrecheckError("kit manifest schema 2 requires arch")
@@ -248,6 +254,38 @@ def _precheck_kit(root: Path) -> None:
             )
         manifest_arch = arch_value
         expected_keys.add("arch")
+    elif schema == _MANIFEST_SCHEMA_V3:
+        architectures = document.get("architectures")
+        if (
+            not isinstance(architectures, dict)
+            or set(architectures) != set(_SUPPORTED_ARCHITECTURES)
+        ):
+            raise _PrecheckError(
+                "kit manifest schema 3 requires canonical architectures "
+                "x86_64 and aarch64"
+            )
+        declared: dict[str, str] = {}
+        for arch_name in _SUPPORTED_ARCHITECTURES:
+            item = architectures[arch_name]
+            if not isinstance(item, dict) or set(item) != {"helper"}:
+                raise _PrecheckError(
+                    f"kit manifest architectures.{arch_name} has "
+                    "invalid structure"
+                )
+            helper_path = _validate_rel_path(item["helper"])
+            parent = PurePosixPath(helper_path).parent.as_posix()
+            basename = PurePosixPath(helper_path).name
+            if (
+                parent != f"{_HELPER_DIRECTORY}/{arch_name}"
+                or not _HELPER_BASENAME_RE.fullmatch(basename)
+            ):
+                raise _PrecheckError(
+                    f"kit manifest architectures.{arch_name} has "
+                    f"noncanonical helper path: {helper_path}"
+                )
+            declared[arch_name] = helper_path
+        manifest_architectures = declared
+        expected_keys.add("architectures")
     if set(document) != expected_keys:
         raise _PrecheckError("kit manifest has invalid structure")
     if document["kit"] != _KIT_NAME:
@@ -334,6 +372,7 @@ def _precheck_kit(root: Path) -> None:
         raise _PrecheckError(
             "kit is missing directories: " + ", ".join(missing_dirs)
         )
+    elf_files: list[str] = []
     for relative in sorted(expected):
         entry = expected[relative]
         path = actual[relative]
@@ -359,15 +398,17 @@ def _precheck_kit(root: Path) -> None:
             raise _PrecheckError(
                 f"kit integrity mismatch: content differs for {relative}"
             )
+        if (
+            schema == _MANIFEST_SCHEMA_V3
+            and data[:4] == b"\x7fELF"
+        ):
+            elf_files.append(relative)
     missing_required = sorted(_REQUIRED_FILES - set(expected))
     if missing_required:
         raise _PrecheckError(
             "kit is missing required files: "
             + ", ".join(missing_required)
         )
-    expected_arch = (
-        manifest_arch if schema == _MANIFEST_SCHEMA_V2 else _LEGACY_ARCH
-    )
     if _HELPER_SOURCE not in expected:
         raise _PrecheckError(
             "kit is missing Layer Shell helper source: "
@@ -377,6 +418,74 @@ def _precheck_kit(root: Path) -> None:
         actual[_HELPER_SOURCE], "Layer Shell helper source"
     )
     helper_digest = hashlib.sha256(source_data).hexdigest()[:16]
+    if schema == _MANIFEST_SCHEMA_V3:
+        assert manifest_architectures is not None
+        expected_helpers = {
+            arch_name: (
+                f"{_HELPER_DIRECTORY}/{arch_name}/"
+                f"{_HELPER_PREFIX}{helper_digest}.so"
+            )
+            for arch_name in _SUPPORTED_ARCHITECTURES
+        }
+        for arch_name in _SUPPORTED_ARCHITECTURES:
+            if (
+                manifest_architectures[arch_name]
+                != expected_helpers[arch_name]
+            ):
+                raise _PrecheckError(
+                    f"kit manifest architectures.{arch_name} helper does "
+                    "not match source digest: expected "
+                    f"{expected_helpers[arch_name]}, got "
+                    f"{manifest_architectures[arch_name]}"
+                )
+        missing_helpers = sorted(
+            set(expected_helpers.values()) - set(expected)
+        )
+        if missing_helpers:
+            raise _PrecheckError(
+                "kit is missing the Layer Shell helper library: "
+                + ", ".join(missing_helpers)
+            )
+        expected_helper_set = set(expected_helpers.values())
+        for name in sorted(expected):
+            if name in expected_helper_set:
+                continue
+            if name.startswith(f"{_HELPER_DIRECTORY}/"):
+                raise _PrecheckError(
+                    "kit manifest schema 3 allows only the two canonical "
+                    f"architecture helpers under {_HELPER_DIRECTORY}/: "
+                    f"unexpected path {name}"
+                )
+            if ".so" in PurePosixPath(name).name:
+                raise _PrecheckError(
+                    "kit manifest schema 3 allows only the two canonical "
+                    "Layer Shell helper libraries; unexpected library "
+                    f"path: {name}"
+                )
+        unexpected_elf = sorted(
+            set(elf_files) - expected_helper_set
+        )
+        if unexpected_elf:
+            raise _PrecheckError(
+                "kit contains unexpected ELF binary/library files: "
+                + ", ".join(unexpected_elf)
+            )
+        for arch_name in _SUPPORTED_ARCHITECTURES:
+            relative = expected_helpers[arch_name]
+            helper_data = _read_regular(
+                actual[relative], f"{arch_name} Layer Shell helper"
+            )
+            actual_arch = _helper_elf_arch(helper_data, relative)
+            if actual_arch != arch_name:
+                raise _PrecheckError(
+                    "Layer Shell helper architecture mismatch: "
+                    f"{relative} is {actual_arch}, expected {arch_name} "
+                    f"(manifest architectures.{arch_name})"
+                )
+        return
+    expected_arch = (
+        manifest_arch if schema == _MANIFEST_SCHEMA_V2 else _LEGACY_ARCH
+    )
     expected_helper = (
         f"{_HELPER_DIRECTORY}/{_HELPER_PREFIX}{helper_digest}.so"
     )

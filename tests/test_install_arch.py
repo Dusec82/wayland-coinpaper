@@ -144,6 +144,110 @@ def _make_kit(
     return kit
 
 
+def _universal_helper_rel(kit: Path, arch: str) -> str:
+    source = (kit / HELPER_SOURCE_REL).read_bytes()
+    return delivery.universal_helper_path(arch, source)
+
+
+def _installed_helper_rel() -> str:
+    source = (PROJECT_ROOT / HELPER_SOURCE_REL).read_bytes()
+    digest = hashlib.sha256(source).hexdigest()[:16]
+    return f"{HELPER_DIR_REL}/{HELPER_PREFIX}{digest}.so"
+
+
+def _make_universal_kit(
+    directory: Path,
+    *,
+    x86_helper: bytes | None = None,
+    aarch64_helper: bytes | None = None,
+    overrides: dict[str, bytes] | None = None,
+) -> Path:
+    kit = Path(directory) / "kit"
+    kit.mkdir(parents=True)
+    for relative, source_relative in TRACKED_KIT_FILES.items():
+        source_file = PROJECT_ROOT / source_relative
+        if not source_file.is_file():
+            raise AssertionError(
+                f"tracked fixture file missing: {source_relative}"
+            )
+        target = kit / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_file, target)
+    for relative, data in (overrides or {}).items():
+        target = kit / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        os.chmod(target, 0o644)
+    helpers = {
+        "x86_64": (
+            x86_helper
+            if x86_helper is not None
+            else SYNTHETIC_X86_64_ELF
+        ),
+        "aarch64": (
+            aarch64_helper
+            if aarch64_helper is not None
+            else SYNTHETIC_AARCH64_ELF
+        ),
+    }
+    for arch_name, data in helpers.items():
+        helper = kit / _universal_helper_rel(kit, arch_name)
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        helper.write_bytes(data)
+    manifest = delivery.build_manifest(kit, schema=3)
+    delivery.write_manifest(kit, manifest)
+    return kit
+
+
+def _assert_universal_installed(
+    case: unittest.TestCase,
+    target: Path,
+    arch: str,
+) -> tuple[dict, dict]:
+    manifest_raw = (target / "manifest.json").read_bytes()
+    manifest = delivery.load_manifest(target / "manifest.json")
+    case.assertEqual(manifest["schema"], 2)
+    case.assertEqual(manifest["arch"], arch)
+    case.assertNotIn("architectures", manifest)
+    helper_paths = [
+        entry["path"]
+        for entry in manifest["files"]
+        if ".so" in Path(entry["path"]).name
+    ]
+    installed_helper = _installed_helper_rel()
+    case.assertEqual(helper_paths, [installed_helper])
+    helper_dir = target / HELPER_DIR_REL
+    entries = sorted(helper_dir.iterdir())
+    case.assertEqual(
+        [entry.name for entry in entries],
+        [Path(installed_helper).name],
+    )
+    case.assertTrue(all(entry.is_file() for entry in entries))
+    case.assertEqual(
+        (helper_dir / Path(installed_helper).name).read_bytes(),
+        SYNTHETIC_ELF_BY_ARCH[arch],
+    )
+    case.assertFalse(
+        (helper_dir / OTHER_ARCH).exists() or (
+            helper_dir / "x86_64"
+        ).exists() or (helper_dir / "aarch64").exists()
+    )
+    metadata = _read_json(target / "install.json")
+    case.assertEqual(metadata["schema"], 2)
+    case.assertEqual(metadata["arch"], arch)
+    case.assertEqual(
+        metadata["manifest_sha256"],
+        hashlib.sha256(manifest_raw).hexdigest(),
+    )
+    case.assertEqual(
+        installer._validate_install_metadata(
+            metadata, manifest, manifest_raw
+        ),
+        metadata["python"],
+    )
+    return manifest, metadata
+
+
 def _synthetic_python(path: Path, arch: str) -> Path:
     """SYNTHETIC Python ELF fixture; tests patch probe, never execute it."""
     path.write_bytes(
@@ -1359,6 +1463,462 @@ class NativeInstallArchitectureTests(unittest.TestCase):
                     module._precheck_kit(kit)
             self.assertTrue(original_manifest["schema"] == 2)
 
+    def test_install_py_standalone_precheck_schema3(self) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "arm583_install_script",
+            PROJECT_ROOT / "install.py",
+        )
+        self.assertIsNotNone(spec)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory(
+            prefix="arm583-precheck3-"
+        ) as temporary:
+            root = Path(temporary)
+            valid = _make_universal_kit(root / "valid")
+
+            corrupt_checksum = _make_universal_kit(
+                root / "corrupt-checksum"
+            )
+            other_rel = _universal_helper_rel(
+                corrupt_checksum, OTHER_ARCH
+            )
+            (corrupt_checksum / other_rel).write_bytes(b"\x7fELF")
+
+            corrupt_header = _make_universal_kit(
+                root / "corrupt-header"
+            )
+            other_rel = _universal_helper_rel(
+                corrupt_header, OTHER_ARCH
+            )
+            (corrupt_header / other_rel).write_bytes(b"\x7fELF")
+            delivery.write_manifest(
+                corrupt_header,
+                delivery.build_manifest(corrupt_header, schema=3),
+            )
+
+            swapped = _make_universal_kit(root / "swapped")
+            x86_rel = _universal_helper_rel(swapped, "x86_64")
+            arm_rel = _universal_helper_rel(swapped, "aarch64")
+            x86_bytes = (swapped / x86_rel).read_bytes()
+            arm_bytes = (swapped / arm_rel).read_bytes()
+            (swapped / x86_rel).write_bytes(arm_bytes)
+            (swapped / arm_rel).write_bytes(x86_bytes)
+            delivery.write_manifest(
+                swapped,
+                delivery.build_manifest(swapped, schema=3),
+            )
+
+            missing = _make_universal_kit(root / "missing")
+            (missing / _universal_helper_rel(missing, OTHER_ARCH)).unlink()
+
+            def append_manifest_file(
+                kit: Path, relative: str, data: bytes
+            ) -> None:
+                target = kit / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+                os.chmod(target, 0o644)
+                manifest = delivery.load_manifest(kit / "manifest.json")
+                manifest["files"].append(
+                    {
+                        "path": relative,
+                        "mode": "100644",
+                        "size": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                    }
+                )
+                delivery.write_manifest(kit, manifest)
+
+            extra_so = _make_universal_kit(root / "extra-so")
+            append_manifest_file(
+                extra_so, "extra.so", SYNTHETIC_X86_64_ELF
+            )
+            renamed_elf = _make_universal_kit(root / "renamed-elf")
+            append_manifest_file(
+                renamed_elf,
+                "coinpaper_wayland/renamed.bin",
+                SYNTHETIC_AARCH64_ELF,
+            )
+            bad_arch = _make_universal_kit(root / "bad-arch")
+            manifest = _read_json(bad_arch / "manifest.json")
+            manifest["architectures"].pop("aarch64")
+            delivery.write_manifest(bad_arch, manifest)
+            top_arch = _make_universal_kit(root / "top-arch")
+            manifest = _read_json(top_arch / "manifest.json")
+            manifest["arch"] = "x86_64"
+            delivery.write_manifest(top_arch, manifest)
+
+            real_import = builtins.__import__
+
+            def guarded_import(name, *args, **kwargs):
+                if name == "coinpaper_wayland" or name.startswith(
+                    "coinpaper_wayland."
+                ):
+                    raise AssertionError(
+                        "precheck must not import the kit package"
+                    )
+                return real_import(name, *args, **kwargs)
+
+            cases = (
+                (valid, None),
+                (
+                    corrupt_checksum,
+                    "integrity mismatch",
+                ),
+                (
+                    corrupt_header,
+                    "invalid Layer Shell helper",
+                ),
+                (swapped, "architecture mismatch"),
+                (missing, "missing files"),
+                (extra_so, "allows only"),
+                (renamed_elf, "unexpected ELF"),
+                (bad_arch, "architectures"),
+                (top_arch, "structure"),
+            )
+            with patch(
+                "builtins.__import__", side_effect=guarded_import
+            ):
+                for kit, fragment in cases:
+                    with self.subTest(kit=kit.name):
+                        if fragment is None:
+                            module._precheck_kit(kit)
+                        else:
+                            with self.assertRaisesRegex(
+                                module._PrecheckError, fragment
+                            ):
+                                module._precheck_kit(kit)
+
+    def test_universal_install_selects_host_helper_and_uninstall(
+        self,
+    ) -> None:
+        with _isolated_env() as (_base, env), tempfile.TemporaryDirectory(
+            prefix="arm583-universal-install-"
+        ) as kdir:
+            kit = _make_universal_kit(Path(kdir))
+            selected_rel = _universal_helper_rel(kit, NATIVE_ARCH)
+            with _runtime_patches() as probe:
+                target = installer.install_kit(
+                    kit,
+                    env=env,
+                    python=sys.executable,
+                    output=lambda message: None,
+                )
+            self.assertEqual(probe.call_count, 1)
+            self.assertEqual(
+                Path(probe.call_args.args[2]), kit / selected_rel
+            )
+            manifest, metadata = _assert_universal_installed(
+                self, target, NATIVE_ARCH
+            )
+            self.assertNotIn(
+                "architectures", manifest
+            )
+            self.assertEqual(metadata["arch"], NATIVE_ARCH)
+            settings = (
+                Path(env["XDG_CONFIG_HOME"])
+                / "coinpaper-wayland"
+                / "settings.json"
+            )
+            settings.parent.mkdir(parents=True)
+            settings.write_bytes(b'{"version":1,"language":"en"}\n')
+            foreign = target / "foreign.txt"
+            foreign.write_bytes(b"keep universal\n")
+            with _runtime_patches():
+                installer.uninstall_kit(
+                    env=env, output=lambda message: None
+                )
+            self.assertFalse(installer.launcher_path(env).exists())
+            self.assertFalse((target / _installed_helper_rel()).exists())
+            self.assertFalse((target / HELPER_DIR_REL).exists())
+            self.assertEqual(foreign.read_bytes(), b"keep universal\n")
+            self.assertEqual(
+                settings.read_bytes(),
+                b'{"version":1,"language":"en"}\n',
+            )
+
+    def test_universal_install_rejects_damaged_missing_or_swapped_helpers(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="arm583-universal-reject-kits-"
+        ) as root_dir:
+            root = Path(root_dir)
+            cases = (
+                ("corrupted-unused", "checksum"),
+                ("corrupted-header", "header"),
+                ("swapped", "swap"),
+                ("missing-unused", "missing"),
+            )
+            for label, mode in cases:
+                with self.subTest(case=label), _isolated_env() as (
+                    _base,
+                    env,
+                ), tempfile.TemporaryDirectory(
+                    prefix="arm583-universal-reject-"
+                ) as kdir:
+                    kit = _make_universal_kit(Path(kdir))
+                    other_rel = _universal_helper_rel(kit, OTHER_ARCH)
+                    x86_rel = _universal_helper_rel(kit, "x86_64")
+                    arm_rel = _universal_helper_rel(kit, "aarch64")
+                    if mode == "checksum":
+                        (kit / other_rel).write_bytes(b"\x7fELF")
+                        fragment = "integrity mismatch"
+                    elif mode == "header":
+                        (kit / other_rel).write_bytes(b"\x7fELF")
+                        delivery.write_manifest(
+                            kit,
+                            delivery.build_manifest(kit, schema=3),
+                        )
+                        fragment = (
+                            f"invalid {OTHER_ARCH} Layer Shell helper"
+                        )
+                    elif mode == "swap":
+                        x86_bytes = (kit / x86_rel).read_bytes()
+                        arm_bytes = (kit / arm_rel).read_bytes()
+                        (kit / x86_rel).write_bytes(arm_bytes)
+                        (kit / arm_rel).write_bytes(x86_bytes)
+                        delivery.write_manifest(
+                            kit,
+                            delivery.build_manifest(kit, schema=3),
+                        )
+                        fragment = "architecture mismatch"
+                    else:
+                        (kit / other_rel).unlink()
+                        fragment = "missing files"
+                    probe = _unexpected_probe()
+                    with _runtime_patches(probe=probe):
+                        with self.assertRaises(
+                            (
+                                delivery.DeliveryError,
+                                installer.InstallError,
+                            )
+                        ) as raised:
+                            installer.install_kit(
+                                kit,
+                                env=env,
+                                python=sys.executable,
+                                output=lambda message: None,
+                            )
+                    self.assertIn(
+                        fragment, str(raised.exception)
+                    )
+                    probe.assert_not_called()
+                    _assert_clean_install_area(self, env)
+
+    def test_universal_install_rollback_after_launcher_failure(
+        self,
+    ) -> None:
+        with _isolated_env() as (_base, env), tempfile.TemporaryDirectory(
+            prefix="arm583-universal-install-rollback-"
+        ) as kdir:
+            kit = _make_universal_kit(Path(kdir))
+            with _runtime_patches(), patch.object(
+                installer.os,
+                "symlink",
+                side_effect=OSError(
+                    "simulated universal launcher link failure"
+                ),
+            ):
+                with self.assertRaises(installer.InstallError) as raised:
+                    installer.install_kit(
+                        kit,
+                        env=env,
+                        python=sys.executable,
+                        output=lambda message: None,
+                    )
+            self.assertIn(
+                "simulated universal launcher link failure",
+                str(raised.exception),
+            )
+            _assert_clean_install_area(self, env)
+            self.assertFalse(
+                (installer.install_dir(env) / HELPER_DIR_REL).exists()
+            )
+
+    def test_universal_update_schema2_repeated_and_rollback(
+        self,
+    ) -> None:
+        with _isolated_env() as (_base, env), tempfile.TemporaryDirectory(
+            prefix="arm583-universal-update-"
+        ) as kdir:
+            root = Path(kdir)
+            old_kit = _make_kit(
+                root / "old", arch=NATIVE_ARCH, schema=2
+            )
+            with _runtime_patches():
+                target = installer.install_kit(
+                    old_kit,
+                    env=env,
+                    python=sys.executable,
+                    output=lambda message: None,
+                )
+            settings = (
+                Path(env["XDG_CONFIG_HOME"])
+                / "coinpaper-wayland"
+                / "settings.json"
+            )
+            settings.parent.mkdir(parents=True)
+            settings.write_bytes(b'{"version":1,"language":"ru"}\n')
+            foreign = target / "foreign.txt"
+            foreign.write_bytes(b"keep across updates\n")
+            launcher = installer.launcher_path(env)
+            launcher_target = os.readlink(launcher)
+
+            for version in ("v1", "v2"):
+                update_kit = _make_universal_kit(
+                    root / f"universal-{version}",
+                    overrides={
+                        "launch.py": (
+                            f"# universal {version}\n".encode("utf-8")
+                        )
+                    },
+                )
+                selected_rel = _universal_helper_rel(
+                    update_kit, NATIVE_ARCH
+                )
+                with _runtime_patches() as probe:
+                    installer.update_kit(
+                        update_kit,
+                        env=env,
+                        python=sys.executable,
+                        output=lambda message: None,
+                    )
+                self.assertEqual(probe.call_count, 1)
+                self.assertEqual(
+                    Path(probe.call_args.args[2]),
+                    update_kit / selected_rel,
+                )
+                manifest, metadata = _assert_universal_installed(
+                    self, target, NATIVE_ARCH
+                )
+                self.assertEqual(
+                    (target / "launch.py").read_bytes(),
+                    f"# universal {version}\n".encode("utf-8"),
+                )
+                self.assertEqual(
+                    metadata["manifest_sha256"],
+                    hashlib.sha256(
+                        (target / "manifest.json").read_bytes()
+                    ).hexdigest(),
+                )
+                self.assertEqual(
+                    settings.read_bytes(),
+                    b'{"version":1,"language":"ru"}\n',
+                )
+                self.assertEqual(
+                    foreign.read_bytes(),
+                    b"keep across updates\n",
+                )
+                self.assertEqual(
+                    os.readlink(launcher), launcher_target
+                )
+
+            before_rollback = _snapshot_tree(target)
+            rollback_kit = _make_universal_kit(
+                root / "universal-v3",
+                overrides={"launch.py": b"# universal v3\n"},
+            )
+            real_write = installer._write_file_atomic
+            calls = {"count": 0}
+            failed = {"done": False}
+
+            def failing_write(
+                path: Path, data: bytes, mode: int
+            ) -> None:
+                calls["count"] += 1
+                if not failed["done"] and calls["count"] >= 2:
+                    failed["done"] = True
+                    raise OSError(
+                        "simulated universal rollback failure"
+                    )
+                real_write(path, data, mode)
+
+            with _runtime_patches() as probe, patch.object(
+                installer,
+                "_write_file_atomic",
+                side_effect=failing_write,
+            ):
+                with self.assertRaises(
+                    (OSError, installer.InstallError)
+                ) as raised:
+                    installer.update_kit(
+                        rollback_kit,
+                        env=env,
+                        output=lambda message: None,
+                    )
+            self.assertIn(
+                "simulated universal rollback failure",
+                str(raised.exception),
+            )
+            self.assertGreaterEqual(calls["count"], 2)
+            self.assertEqual(_snapshot_tree(target), before_rollback)
+            _assert_universal_installed(self, target, NATIVE_ARCH)
+            self.assertEqual(
+                (target / "launch.py").read_bytes(),
+                b"# universal v2\n",
+            )
+            self.assertEqual(probe.call_count, 1)
+
+    @unittest.skipUnless(
+        NATIVE_ARCH == "x86_64",
+        "legacy schema 1 installation is the released x86_64 contract",
+    )
+    def test_universal_update_from_schema1_installation(self) -> None:
+        with _isolated_env() as (_base, env), tempfile.TemporaryDirectory(
+            prefix="arm583-universal-schema1-"
+        ) as kdir:
+            root = Path(kdir)
+            old_kit = _make_kit(
+                root / "old", arch="x86_64", schema=1
+            )
+            with _runtime_patches():
+                target = installer.install_kit(
+                    old_kit,
+                    env=env,
+                    python=sys.executable,
+                    output=lambda message: None,
+                )
+                _write_metadata_schema1(target)
+            settings = (
+                Path(env["XDG_CONFIG_HOME"])
+                / "coinpaper-wayland"
+                / "settings.json"
+            )
+            settings.parent.mkdir(parents=True)
+            settings.write_bytes(b'{"version":1}\n')
+            foreign = target / "foreign.txt"
+            foreign.write_bytes(b"legacy foreign\n")
+            update_kit = _make_universal_kit(
+                root / "universal",
+                overrides={"launch.py": b"# universal from schema1\n"},
+            )
+            with _runtime_patches() as probe:
+                installer.update_kit(
+                    update_kit,
+                    env=env,
+                    output=lambda message: None,
+                )
+            self.assertEqual(probe.call_count, 1)
+            manifest, metadata = _assert_universal_installed(
+                self, target, "x86_64"
+            )
+            self.assertEqual(manifest["arch"], "x86_64")
+            self.assertEqual(metadata["arch"], "x86_64")
+            self.assertEqual(
+                (target / "launch.py").read_bytes(),
+                b"# universal from schema1\n",
+            )
+            self.assertEqual(
+                settings.read_bytes(), b'{"version":1}\n'
+            )
+            self.assertEqual(
+                foreign.read_bytes(), b"legacy foreign\n"
+            )
+
 
 class SimulatedArmArchitectureTests(unittest.TestCase):
     """ARM host/Python/kit modeling with synthetic ELF; no ARM execution."""
@@ -1562,6 +2122,198 @@ class SimulatedArmArchitectureTests(unittest.TestCase):
             )
             self.assertIn("x86_64", message)
             self.assertIn("aarch64", message)
+            probe.assert_not_called()
+            self.assertEqual(_snapshot_tree(target), snapshot)
+
+    def test_simulated_aarch64_universal_install_and_python_checks(
+        self,
+    ) -> None:
+        with _isolated_env() as (base, env), tempfile.TemporaryDirectory(
+            prefix="arm583-arm-universal-install-"
+        ) as kdir:
+            root = Path(kdir)
+            arm_python = _synthetic_python(
+                base / "synthetic-arm-python", "aarch64"
+            )
+            x86_python = _synthetic_python(
+                base / "synthetic-x86-python", "x86_64"
+            )
+            python_kit = _make_universal_kit(root / "python-kit")
+            probe = _unexpected_probe()
+            with _runtime_patches(
+                host_arch="aarch64", probe=probe
+            ):
+                with self.assertRaises(
+                    installer.InstallError
+                ) as raised:
+                    installer.install_kit(
+                        python_kit,
+                        env=env,
+                        python=str(x86_python),
+                        output=lambda message: None,
+                    )
+            message = str(raised.exception)
+            self.assertIn(
+                "selected Python architecture mismatch", message
+            )
+            self.assertIn("aarch64", message)
+            self.assertIn("x86_64", message)
+            probe.assert_not_called()
+            _assert_clean_install_area(self, env)
+
+            corrupt_kit = _make_universal_kit(root / "corrupt-kit")
+            x86_rel = _universal_helper_rel(
+                corrupt_kit, "x86_64"
+            )
+            (corrupt_kit / x86_rel).write_bytes(b"\x7fELF")
+            delivery.write_manifest(
+                corrupt_kit,
+                delivery.build_manifest(corrupt_kit, schema=3),
+            )
+            probe = _unexpected_probe()
+            with _runtime_patches(
+                host_arch="aarch64", probe=probe
+            ):
+                with self.assertRaises(
+                    (delivery.DeliveryError, installer.InstallError)
+                ) as raised:
+                    installer.install_kit(
+                        corrupt_kit,
+                        env=env,
+                        python=str(arm_python),
+                        output=lambda message: None,
+                    )
+            self.assertIn(
+                "invalid x86_64 Layer Shell helper",
+                str(raised.exception),
+            )
+            probe.assert_not_called()
+            _assert_clean_install_area(self, env)
+
+            kit = _make_universal_kit(root / "install-kit")
+            arm_rel = _universal_helper_rel(kit, "aarch64")
+            with _runtime_patches(
+                host_arch="aarch64"
+            ) as probe:
+                target = installer.install_kit(
+                    kit,
+                    env=env,
+                    python=str(arm_python),
+                    output=lambda message: None,
+                )
+            self.assertEqual(probe.call_count, 1)
+            self.assertEqual(
+                Path(probe.call_args.args[2]), kit / arm_rel
+            )
+            _assert_universal_installed(self, target, "aarch64")
+
+    def test_simulated_aarch64_universal_update_schema2(self) -> None:
+        with _isolated_env() as (base, env), tempfile.TemporaryDirectory(
+            prefix="arm583-arm-universal-update-"
+        ) as kdir:
+            root = Path(kdir)
+            arm_python = _synthetic_python(
+                base / "synthetic-arm-python", "aarch64"
+            )
+            old_kit = _make_kit(
+                root / "old-arm", arch="aarch64", schema=2
+            )
+            with _runtime_patches(host_arch="aarch64"):
+                target = installer.install_kit(
+                    old_kit,
+                    env=env,
+                    python=str(arm_python),
+                    output=lambda message: None,
+                )
+            settings = (
+                Path(env["XDG_CONFIG_HOME"])
+                / "coinpaper-wayland"
+                / "settings.json"
+            )
+            settings.parent.mkdir(parents=True)
+            settings.write_bytes(b'{"version":1}\n')
+            foreign = target / "foreign.txt"
+            foreign.write_bytes(b"keep arm foreign\n")
+            update_kit = _make_universal_kit(
+                root / "universal-arm",
+                overrides={
+                    "launch.py": b"# simulated arm universal\n"
+                },
+            )
+            arm_rel = _universal_helper_rel(
+                update_kit, "aarch64"
+            )
+            with _runtime_patches(
+                host_arch="aarch64"
+            ) as probe:
+                installer.update_kit(
+                    update_kit,
+                    env=env,
+                    python=str(arm_python),
+                    output=lambda message: None,
+                )
+            self.assertEqual(probe.call_count, 1)
+            self.assertEqual(
+                Path(probe.call_args.args[2]),
+                update_kit / arm_rel,
+            )
+            _assert_universal_installed(
+                self, target, "aarch64"
+            )
+            self.assertEqual(
+                (target / "launch.py").read_bytes(),
+                b"# simulated arm universal\n",
+            )
+            self.assertEqual(
+                settings.read_bytes(), b'{"version":1}\n'
+            )
+            self.assertEqual(
+                foreign.read_bytes(), b"keep arm foreign\n"
+            )
+
+    def test_universal_update_rejects_existing_other_arch_installation(
+        self,
+    ) -> None:
+        with _isolated_env() as (base, env), tempfile.TemporaryDirectory(
+            prefix="arm583-universal-other-arch-"
+        ) as kdir:
+            root = Path(kdir)
+            other_python = _synthetic_python(
+                base / "synthetic-other-python", OTHER_ARCH
+            )
+            other_kit = _make_kit(
+                root / "other-kit",
+                arch=OTHER_ARCH,
+                schema=2,
+            )
+            with _runtime_patches(host_arch=OTHER_ARCH):
+                target = installer.install_kit(
+                    other_kit,
+                    env=env,
+                    python=str(other_python),
+                    output=lambda message: None,
+                )
+            snapshot = _snapshot_tree(target)
+            universal = _make_universal_kit(
+                root / "universal-kit"
+            )
+            probe = _unexpected_probe()
+            with _runtime_patches(probe=probe):
+                with self.assertRaises(
+                    installer.InstallError
+                ) as raised:
+                    installer.update_kit(
+                        universal,
+                        env=env,
+                        output=lambda message: None,
+                    )
+            message = str(raised.exception)
+            self.assertIn(
+                "existing installation architecture mismatch",
+                message,
+            )
+            self.assertIn(OTHER_ARCH, message)
+            self.assertIn(NATIVE_ARCH, message)
             probe.assert_not_called()
             self.assertEqual(_snapshot_tree(target), snapshot)
 

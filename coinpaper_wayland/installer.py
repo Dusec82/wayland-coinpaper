@@ -33,9 +33,12 @@ from .delivery import (
     MANIFEST_NAME,
     MANIFEST_SCHEMA,
     MANIFEST_SCHEMA_V2,
+    MANIFEST_SCHEMA_V3,
     DeliveryError,
+    build_installed_manifest,
     read_regular_file,
     sha256_bytes,
+    universal_helper_path,
     validate_manifest,
     verify_kit,
 )
@@ -260,7 +263,10 @@ def _check_targets(env: Mapping[str, str]) -> tuple[Path, Path, Path]:
 
 
 def _kit_helper_path(
-    kit_root: Path, manifest: Mapping[str, Any]
+    kit_root: Path,
+    manifest: Mapping[str, Any],
+    *,
+    selected_arch: str | None = None,
 ) -> Path:
     root = Path(kit_root)
     try:
@@ -273,6 +279,31 @@ def _kit_helper_path(
             "verified kit is missing the Layer Shell helper source: "
             f"{_KIT_HELPER_SOURCE}: {error}"
         ) from error
+    if manifest.get("schema") == MANIFEST_SCHEMA_V3:
+        if selected_arch not in helper_arch.SUPPORTED_ARCHITECTURES:
+            raise InstallError(
+                "universal kit requires a selected canonical architecture "
+                f"(x86_64 or aarch64), got {selected_arch!r}"
+            )
+        expected = universal_helper_path(selected_arch, source)
+        architectures = manifest.get("architectures")
+        entry = (
+            architectures.get(selected_arch)
+            if isinstance(architectures, Mapping)
+            else None
+        )
+        declared = (
+            entry.get("helper")
+            if isinstance(entry, Mapping)
+            else None
+        )
+        if declared != expected:
+            raise InstallError(
+                "universal kit Layer Shell helper does not match its "
+                f"source digest for {selected_arch}: expected "
+                f"{expected}, got {declared!r}"
+            )
+        return root / declared
     expected = (
         f"{_KIT_HELPER_DIRECTORY}/{_KIT_HELPER_PREFIX}"
         f"{sha256_bytes(source)[:16]}.so"
@@ -306,6 +337,31 @@ def _kit_helper_path(
             f"found {', '.join(sorted(matches))}"
         )
     return root / matches[0]
+
+
+def _kit_target_arch(
+    manifest: Mapping[str, Any],
+    *,
+    source: str = "kit manifest",
+) -> str:
+    if manifest.get("schema") == MANIFEST_SCHEMA_V3:
+        architectures = manifest.get("architectures")
+        if (
+            not isinstance(architectures, Mapping)
+            or set(architectures)
+            != set(helper_arch.SUPPORTED_ARCHITECTURES)
+        ):
+            raise InstallError(
+                f"{source} architectures must contain canonical "
+                "x86_64 and aarch64"
+            )
+        host = _host_arch()
+        if host not in helper_arch.SUPPORTED_ARCHITECTURES:
+            raise InstallError(
+                f"unsupported host architecture for universal kit: {host}"
+            )
+        return host
+    return _manifest_arch(manifest, source=source)
 
 
 def _manifest_arch(
@@ -489,6 +545,73 @@ def _verify_kit_architecture(
     root: Path,
     manifest: Mapping[str, Any],
 ) -> dict[str, Any]:
+    if manifest.get("schema") == MANIFEST_SCHEMA_V3:
+        host = _host_arch()
+        if host not in helper_arch.SUPPORTED_ARCHITECTURES:
+            raise InstallError(
+                f"unsupported host architecture for universal kit: {host}"
+            )
+        try:
+            source = read_regular_file(
+                root / _KIT_HELPER_SOURCE,
+                "Layer Shell helper source",
+            )
+        except DeliveryError as error:
+            raise InstallError(
+                "verified universal kit is missing the Layer Shell helper "
+                f"source: {_KIT_HELPER_SOURCE}: {error}"
+            ) from error
+        architectures = manifest.get("architectures")
+        if (
+            not isinstance(architectures, Mapping)
+            or set(architectures)
+            != set(helper_arch.SUPPORTED_ARCHITECTURES)
+        ):
+            raise InstallError(
+                "universal kit manifest must contain canonical x86_64 "
+                "and aarch64 helper entries"
+            )
+        verified: dict[str, tuple[Path, str]] = {}
+        for arch_name in helper_arch.SUPPORTED_ARCHITECTURES:
+            entry = architectures.get(arch_name)
+            if not isinstance(entry, Mapping) or set(entry) != {"helper"}:
+                raise InstallError(
+                    f"universal kit manifest architectures.{arch_name} "
+                    "has invalid structure"
+                )
+            relative = entry.get("helper")
+            expected = universal_helper_path(arch_name, source)
+            if relative != expected:
+                raise InstallError(
+                    "universal kit Layer Shell helper does not match its "
+                    f"source digest for {arch_name}: expected {expected}, "
+                    f"got {relative!r}"
+                )
+            helper_path = root / relative
+            helper_actual = _read_helper_elf_arch(
+                helper_path,
+                f"universal kit {arch_name} Layer Shell helper",
+            )
+            if helper_actual != arch_name:
+                raise InstallError(
+                    "kit Layer Shell helper architecture mismatch: "
+                    f"manifest architectures.{arch_name} requires "
+                    f"{arch_name}, helper ELF is {helper_actual} "
+                    f"({helper_path})"
+                )
+            verified[arch_name] = (helper_path, helper_actual)
+        selected_arch = host
+        selected_path, selected_actual = verified[selected_arch]
+        return {
+            "manifest": selected_arch,
+            "helper": selected_actual,
+            "host": host,
+            "helper_path": selected_path,
+            "architectures": {
+                arch_name: path.relative_to(root).as_posix()
+                for arch_name, (path, _actual) in verified.items()
+            },
+        }
     manifest_arch = _manifest_arch(manifest, source="kit manifest")
     helper_path = _kit_helper_path(root, manifest)
     helper_actual = _read_helper_elf_arch(
@@ -826,22 +949,111 @@ def _metadata_bytes(
     ).encode("utf-8")
 
 
+def _installed_manifest(
+    kit_root: Path,
+    manifest: dict[str, Any],
+    selected_arch: str,
+) -> tuple[dict[str, Any], bytes, dict[str, str]]:
+    root = Path(kit_root)
+    if manifest.get("schema") == MANIFEST_SCHEMA_V3:
+        try:
+            installed = build_installed_manifest(
+                manifest, selected_arch
+            )
+        except DeliveryError as error:
+            raise InstallError(
+                "cannot derive installed manifest for "
+                f"{selected_arch}: {error}"
+            ) from error
+        installed_bytes = (
+            json.dumps(
+                installed,
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        ).encode("utf-8")
+        architectures = manifest.get("architectures")
+        entry = (
+            architectures.get(selected_arch)
+            if isinstance(architectures, Mapping)
+            else None
+        )
+        selected_source = (
+            entry.get("helper")
+            if isinstance(entry, Mapping)
+            else None
+        )
+        if not isinstance(selected_source, str):
+            raise InstallError(
+                "universal kit manifest is missing the selected "
+                f"{selected_arch} Layer Shell helper"
+            )
+        installed_helper = (
+            f"{_KIT_HELPER_DIRECTORY}/"
+            f"{PurePosixPath(selected_source).name}"
+        )
+        installed_paths = {
+            item["path"] for item in installed["files"]
+        }
+        if installed_helper not in installed_paths:
+            raise InstallError(
+                "installed manifest is missing the selected Layer Shell "
+                f"helper: {installed_helper}"
+            )
+        return (
+            installed,
+            installed_bytes,
+            {installed_helper: selected_source},
+        )
+    manifest_bytes = _read_regular_or_install_error(
+        root / MANIFEST_NAME, "kit manifest"
+    )
+    return manifest, manifest_bytes, {}
+
+
 def _copy_verified_kit(
     kit_root: Path,
     staging: Path,
     manifest: dict[str, Any],
+    installed_manifest: dict[str, Any],
+    installed_manifest_bytes: bytes,
+    source_map: Mapping[str, str],
 ) -> None:
-    for entry in sorted(manifest["files"], key=lambda item: item["path"]):
+    source_entries = {
+        entry["path"]: entry for entry in manifest["files"]
+    }
+    for entry in sorted(
+        installed_manifest["files"], key=lambda item: item["path"]
+    ):
         relative = entry["path"]
+        source_relative = source_map.get(relative, relative)
+        source_entry = source_entries.get(source_relative)
+        if source_entry is None:
+            raise InstallError(
+                "verified kit manifest is missing file: "
+                f"{source_relative}"
+            )
         data = read_regular_file(
-            kit_root / relative, f"kit file {relative}"
+            kit_root / source_relative,
+            f"kit file {source_relative}",
         )
+        if (
+            len(data) != source_entry["size"]
+            or sha256_bytes(data) != source_entry["sha256"]
+        ):
+            raise DeliveryError(
+                "kit integrity mismatch: content differs for "
+                f"{source_relative}"
+            )
         if (
             len(data) != entry["size"]
             or sha256_bytes(data) != entry["sha256"]
         ):
             raise DeliveryError(
-                f"kit integrity mismatch: content differs for {relative}"
+                "installed manifest integrity mismatch: content differs "
+                f"for {relative}"
             )
         target = staging / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -850,12 +1062,9 @@ def _copy_verified_kit(
         os.chmod(
             target, 0o755 if entry["mode"] == "100755" else 0o644
         )
-    manifest_bytes = read_regular_file(
-        kit_root / MANIFEST_NAME, "kit manifest"
-    )
     target = staging / MANIFEST_NAME
     with target.open("xb") as stream:
-        stream.write(manifest_bytes)
+        stream.write(installed_manifest_bytes)
     os.chmod(target, 0o644)
 
 
@@ -1354,26 +1563,47 @@ def _new_kit_files(
     manifest: dict[str, Any],
     selected_python: Path,
     versions: Mapping[str, str],
+    selected_arch: str,
 ) -> dict[str, tuple[bytes, int]]:
-    manifest_bytes = _read_regular_or_install_error(
-        kit_root / MANIFEST_NAME, "kit manifest"
+    installed_manifest, manifest_bytes, source_map = _installed_manifest(
+        kit_root, manifest, selected_arch
     )
     wrapper_bytes = _wrapper_script(selected_python).encode("utf-8")
     metadata_bytes = _metadata_bytes(
-        manifest, selected_python, versions, manifest_bytes
+        installed_manifest, selected_python, versions, manifest_bytes
     )
+    source_entries = {
+        entry["path"]: entry for entry in manifest["files"]
+    }
     files: dict[str, tuple[bytes, int]] = {}
-    for entry in manifest["files"]:
+    for entry in installed_manifest["files"]:
         relative = entry["path"]
+        source_relative = source_map.get(relative, relative)
+        source_entry = source_entries.get(source_relative)
+        if source_entry is None:
+            raise InstallError(
+                "verified kit manifest is missing file: "
+                f"{source_relative}"
+            )
         data = _read_regular_or_install_error(
-            kit_root / relative, f"kit file {relative}"
+            kit_root / source_relative,
+            f"kit file {source_relative}",
         )
+        if (
+            len(data) != source_entry["size"]
+            or sha256_bytes(data) != source_entry["sha256"]
+        ):
+            raise DeliveryError(
+                "kit integrity mismatch: content differs for "
+                f"{source_relative}"
+            )
         if (
             len(data) != entry["size"]
             or sha256_bytes(data) != entry["sha256"]
         ):
             raise DeliveryError(
-                f"kit integrity mismatch: content differs for {relative}"
+                "installed manifest integrity mismatch: content differs "
+                f"for {relative}"
             )
         files[relative] = (
             data,
@@ -2230,9 +2460,11 @@ def _update_kit_locked(
     existing_arch = _manifest_arch(
         existing["manifest"], source="existing installation manifest"
     )
-    new_arch = _manifest_arch(manifest, source="kit manifest")
+    new_arch = _kit_target_arch(manifest, source="kit manifest")
     _verify_existing_arch_matches_new(existing_arch, new_arch)
-    helper_path = _kit_helper_path(root, manifest)
+    helper_path = _kit_helper_path(
+        root, manifest, selected_arch=new_arch
+    )
     selected_python = _select_update_python(python, existing["python"])
     _verify_python_arch(selected_python, new_arch)
     versions = _probe_python(
@@ -2241,7 +2473,7 @@ def _update_kit_locked(
     old_files: dict[str, tuple[bytes, int]] = existing["files"]
     old_dirs: set[str] = existing["dirs"]
     new_files = _new_kit_files(
-        root, manifest, selected_python, versions
+        root, manifest, selected_python, versions, new_arch
     )
     new_dirs = _expected_directories(
         {relative: "" for relative in new_files}
@@ -2464,7 +2696,7 @@ def _precheck_update_architecture(
 ) -> None:
     """Check existing installation and selected Python arch before locking."""
     _check_existing_installation_paths(target_dir)
-    new_arch = _manifest_arch(manifest, source="kit manifest")
+    new_arch = _kit_target_arch(manifest, source="kit manifest")
     manifest_path = target_dir / MANIFEST_NAME
     manifest_raw = _read_regular_or_install_error(
         manifest_path, "existing installation manifest"
@@ -3588,18 +3820,23 @@ def install_kit(
     versions = _probe_python(
         selected_python, values, helper_path
     )
-    manifest_bytes = read_regular_file(
-        root / MANIFEST_NAME, "kit manifest"
+    installed_manifest, installed_manifest_bytes, source_map = (
+        _installed_manifest(root, manifest, expected_arch)
     )
     wrapper_bytes = _wrapper_script(selected_python).encode("utf-8")
     metadata_bytes = _metadata_bytes(
-        manifest, selected_python, versions, manifest_bytes
+        installed_manifest,
+        selected_python,
+        versions,
+        installed_manifest_bytes,
     )
     expected_files = {
         entry["path"]: entry["sha256"]
-        for entry in manifest["files"]
+        for entry in installed_manifest["files"]
     }
-    expected_files[MANIFEST_NAME] = sha256_bytes(manifest_bytes)
+    expected_files[MANIFEST_NAME] = sha256_bytes(
+        installed_manifest_bytes
+    )
     expected_files[LAUNCHER_NAME] = sha256_bytes(wrapper_bytes)
     expected_files[INSTALL_METADATA_NAME] = sha256_bytes(metadata_bytes)
     expected_dirs = _expected_directories(expected_files)
@@ -3630,7 +3867,14 @@ def install_kit(
                 f"cannot create staging directory: {error}"
             ) from error
         staging_identity = _directory_identity(staging)
-        _copy_verified_kit(root, staging, manifest)
+        _copy_verified_kit(
+            root,
+            staging,
+            manifest,
+            installed_manifest,
+            installed_manifest_bytes,
+            source_map,
+        )
         wrapper = staging / LAUNCHER_NAME
         wrapper.write_bytes(wrapper_bytes)
         os.chmod(wrapper, 0o755)
